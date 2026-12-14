@@ -804,6 +804,11 @@ pub fn current_is_wayland() -> bool {
 
 #[inline]
 pub fn get_new_version() -> String {
+    #[cfg(all(feature = "flutter", target_arch = "x86_64", any(windows, target_os = "linux")))]
+    return SOFTWARE_UPDATE_URL.lock().ok()
+        .and_then(|url| url.rsplit('/').nth(1).map(str::to_owned))
+        .unwrap_or_default();
+    #[cfg(not(all(feature = "flutter", target_arch = "x86_64", any(windows, target_os = "linux"))))]
     SOFTWARE_UPDATE_URL
         .lock()
         .unwrap()

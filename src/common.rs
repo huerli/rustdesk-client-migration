@@ -1215,6 +1215,12 @@ fn process_software_update_check_response(bytes: Bytes) -> ResultType<()> {
     Ok(())
 }
 
+#[cfg(all(feature = "flutter", target_arch = "x86_64", any(windows, target_os = "linux")))]
+pub fn do_check_software_update() -> ResultType<()> {
+    crate::updater::toolbox::check().map_err(hbb_common::anyhow::Error::msg)
+}
+
+#[cfg(not(all(feature = "flutter", target_arch = "x86_64", any(windows, target_os = "linux"))))]
 // No need to check `danger_accept_invalid_cert` for now.
 // Because the url is always `https://api.rustdesk.com/version/latest`.
 #[tokio::main(flavor = "current_thread")]

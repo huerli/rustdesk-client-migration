@@ -9,6 +9,9 @@ import 'package:url_launcher/url_launcher.dart';
 
 const _eventKeyUpdateMe = 'update-me';
 
+bool isToolboxUpdate(String url) => url.startsWith(
+    'https://64.81.112.231:9443/rustdesk-client-migration/releases/');
+
 Future<void> _handleUpdateMe(
     String releasePageUrl, Map<String, dynamic> evt) async {
   platformFFI.unregisterEventHandler(_eventKeyUpdateMe, _eventKeyUpdateMe);
@@ -100,7 +103,7 @@ void _showUpdateError(String releasePageUrl, String error) {
   debugPrint('Update error: $error');
   gFFI.dialogManager.dismissAll();
   msgBox(gFFI.sessionId, 'custom-nocancel-nook-hasclose', 'Error', error,
-      releasePageUrl, gFFI.dialogManager);
+      isToolboxUpdate(releasePageUrl) ? '' : releasePageUrl, gFFI.dialogManager);
 }
 
 class UpdateProgress extends StatefulWidget {
@@ -140,6 +143,9 @@ class UpdateProgressState extends State<UpdateProgress> {
   @override
   void dispose() {
     cancelQueryTimer();
+    if (!_downloadFinished && widget.downloadId.value.startsWith('toolbox-')) {
+      bind.mainSetCommon(key: 'cancel-downloader', value: widget.downloadId.value);
+    }
     platformFFI.unregisterEventHandler(
         _eventKeyDownloadNewVersion, _eventKeyDownloadNewVersion);
     platformFFI.unregisterEventHandler(_eventKeyUpdateMe, _eventKeyUpdateMe);
@@ -153,6 +159,7 @@ class UpdateProgressState extends State<UpdateProgress> {
 
   Future<void> handleDownloadNewVersion(Map<String, dynamic> evt) async {
     if (evt.containsKey('id')) {
+      cancelQueryTimer();
       widget.downloadId.value = evt['id'] as String;
       _timer = Timer.periodic(const Duration(milliseconds: 300), (timer) {
         _updateDownloadData();
@@ -192,7 +199,8 @@ class UpdateProgressState extends State<UpdateProgress> {
     }
 
     final List<Widget> buttons = [
-      dialogButton('Download', onPressed: jumplink),
+      if (!isToolboxUpdate(releasePageUrl))
+        dialogButton('Download', onPressed: jumplink),
       dialogButton('Retry', onPressed: retry),
       dialogButton('Close', onPressed: close),
     ];
@@ -201,7 +209,8 @@ class UpdateProgressState extends State<UpdateProgress> {
       (setState, close, context) => CustomAlertDialog(
         title: null,
         content: SelectionArea(
-            child: msgboxContent(msgBoxType, msgBoxTitle, msgBoxText)),
+            child: msgboxContent(msgBoxType, msgBoxTitle,
+                isToolboxUpdate(releasePageUrl) ? error : msgBoxText)),
         actions: buttons,
       ),
       tag: '$msgBoxType-$msgBoxTitle-$msgBoxTitle',

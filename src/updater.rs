@@ -1,5 +1,7 @@
 mod artifact;
 mod download;
+#[cfg(all(feature = "flutter", target_arch = "x86_64", any(windows, target_os = "linux")))]
+pub(crate) mod toolbox;
 
 use crate::common::do_check_software_update;
 use artifact::verified_update_artifact_from_release_page_url;
@@ -153,18 +155,13 @@ fn start_auto_update_check() -> Sender<UpdateMsg> {
 }
 
 fn start_auto_update_check_(rx_msg: Receiver<UpdateMsg>) {
-    std::thread::sleep(INITIAL_CHECK_DELAY);
-    if let Err(e) = check_update(false) {
-        log::error!("Error checking for updates: {}", e);
-    }
-
-    let mut last_check_time = Instant::now();
-    let mut check_interval = DUR_ONE_DAY;
+    let mut last_check_time: Option<Instant> = None;
+    let mut check_interval = INITIAL_CHECK_DELAY;
     loop {
         let recv_res = rx_msg.recv_timeout(check_interval);
         match &recv_res {
-            Ok(UpdateMsg::CheckUpdate) | Err(_) => {
-                if last_check_time.elapsed() < MIN_INTERVAL {
+            Ok(UpdateMsg::CheckUpdate) | Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                if last_check_time.is_some_and(|time| time.elapsed() < MIN_INTERVAL) {
                     // log::debug!("Update check skipped due to minimum interval.");
                     continue;
                 }
@@ -177,15 +174,28 @@ fn start_auto_update_check_(rx_msg: Receiver<UpdateMsg>) {
                     log::error!("Error checking for updates: {}", e);
                     check_interval = RETRY_INTERVAL;
                 } else {
-                    last_check_time = Instant::now();
+                    last_check_time = Some(Instant::now());
                     check_interval = DUR_ONE_DAY;
                 }
             }
-            Ok(UpdateMsg::Exit) => break,
+            Ok(UpdateMsg::Exit) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
         }
     }
 }
 
+#[cfg(all(feature = "flutter", target_arch = "x86_64", windows))]
+fn check_update(manually: bool) -> ResultType<()> {
+    if crate::is_custom_client() || !crate::platform::is_msi_installed()? {
+        return Ok(());
+    }
+    let enabled = || manually || config::Config::get_bool_option(keys::OPTION_ALLOW_AUTO_UPDATE);
+    if !enabled() || !has_no_active_conns() {
+        return Ok(());
+    }
+    toolbox::automatic(enabled).map_err(hbb_common::anyhow::Error::msg)
+}
+
+#[cfg(not(all(feature = "flutter", target_arch = "x86_64", windows)))]
 fn check_update(manually: bool) -> ResultType<()> {
     // On macOS, auto-update is handled by check_update_as_root() in the service process.
     // The shared check_update() path is only used for manual update checks from the GUI.
