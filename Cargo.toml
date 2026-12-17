@@ -262,6 +262,11 @@ webrtc = { git = "ssh://git@github.com/huerli/rustdesk-client-migration.git", re
 webrtc-util = { git = "ssh://git@github.com/huerli/rustdesk-client-migration.git", rev = "f7e914854dd17687f42343a26c58c0bdac057d1f" }
 webrtc-sctp = { git = "ssh://git@github.com/huerli/rustdesk-client-migration.git", rev = "f7e914854dd17687f42343a26c58c0bdac057d1f" }
 
+# Serve UTF-8 plain-text aliases (text/plain;charset=utf-8, text/plain, TEXT, STRING)
+# when X11 clipboard fallback handles SelectionRequest, fixing Wayland Chrome paste on GNOME.
+[patch."https://github.com/rustdesk-org/arboard"]
+arboard = { path = "libs/arboard" }
+
 [package.metadata.winres]
 LegalCopyright = "Copyright © 2026 Purslane Tech Pte. Ltd. All rights reserved."
 ProductName = "RustDesk"
