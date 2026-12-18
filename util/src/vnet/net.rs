@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::str::FromStr;
 use std::sync::atomic::Ordering;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
 use ipnet::IpNet;
@@ -23,6 +23,17 @@ use crate::{conn, ifaces, Conn};
 
 pub(crate) const LO0_STR: &str = "lo0";
 pub(crate) const UDP_STR: &str = "udp";
+
+/// Optional application routing policy for real ICE sockets, before the first packet.
+pub static UDP_SOCKET_HOOK: OnceLock<fn(&UdpSocket)> = OnceLock::new();
+
+async fn bind_udp(addr: SocketAddr) -> Result<UdpSocket> {
+    let socket = UdpSocket::bind(addr).await?;
+    if let Some(configure) = UDP_SOCKET_HOOK.get() {
+        configure(&socket);
+    }
+    Ok(socket)
+}
 
 lazy_static! {
     pub static ref MAC_ADDR_COUNTER: AtomicU64 = AtomicU64::new(0xBEEFED910200);
@@ -520,7 +531,7 @@ impl Net {
                 let net = vnet.lock().await;
                 net.bind(addr).await
             }
-            Net::Ifs(_) => Ok(Arc::new(UdpSocket::bind(addr).await?)),
+            Net::Ifs(_) => Ok(Arc::new(bind_udp(addr).await?)),
         }
     }
 
@@ -542,7 +553,7 @@ impl Net {
                 };
                 let local_addr = SocketAddr::new(any_ip, 0);
 
-                let conn = UdpSocket::bind(local_addr).await?;
+                let conn = bind_udp(local_addr).await?;
                 conn.connect(remote_addr).await?;
 
                 Ok(Arc::new(conn))
