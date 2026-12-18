@@ -152,6 +152,12 @@ set_target_properties(${BINARY_NAME}
 # them to the application.
 include(flutter/generated_plugins.cmake)
 
+# Keep the pinned plugin's Dart API, exported ABI and packaging. Build our
+# lifetime-safe Linux implementation without editing Flutter's shared pub cache.
+get_target_property(RGBA_PLUGIN_DIR texture_rgba_renderer_plugin SOURCE_DIR)
+set_property(TARGET texture_rgba_renderer_plugin PROPERTY SOURCES
+  "${CMAKE_CURRENT_SOURCE_DIR}/rgba_texture.cc")
+target_include_directories(texture_rgba_renderer_plugin PRIVATE "${RGBA_PLUGIN_DIR}/include")
 
 # === Installation ===
 # By default, "installing" just makes a relocatable bundle in the build

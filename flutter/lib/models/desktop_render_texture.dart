@@ -29,9 +29,11 @@ class _PixelbufferTexture {
 
     textureRenderer.createTexture(_textureKey).then((id) async {
       _id = id;
-      if (id != -1) {
-        ffi.textureModel.setRgbaTextureId(display: d, id: id);
+      if (id != -1 && !_destroying && _textureKey != -1) {
         final ptr = await textureRenderer.getTexturePtr(_textureKey);
+        // A display switch may already have replaced this texture.
+        if (_destroying || _textureKey == -1 || ptr == 0) return;
+        ffi.textureModel.setRgbaTextureId(display: d, id: id);
         platformFFI.registerPixelbufferTexture(sessionId, display, ptr);
         debugPrint(
             "create pixelbuffer texture: peerId: ${ffi.id} display:$_display, textureId:$id, texturePtr:$ptr");
