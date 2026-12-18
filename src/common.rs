@@ -2828,6 +2828,7 @@ async fn stun_ipv6_test(stun_server: String) -> ResultType<(SocketAddr, String)>
     use stunclient::StunClient;
     let local_addr = SocketAddr::from(([0u16; 8], 0)); // [::]:0
     let socket = UdpSocket::bind(&local_addr).await?;
+    socket_client::configure_udp(&socket);
     // Resolve via tokio so DNS never blocks the async runtime worker.
     let Some(stun_addr) = tokio::net::lookup_host(&stun_server)
         .await?
@@ -2859,6 +2860,7 @@ const STUN_IPV6_TIMEOUT_MS: u64 = 5_000;
 async fn test_bind_ipv6() -> ResultType<SocketAddr> {
     let local_addr = SocketAddr::from(([0u16; 8], 0)); // [::]:0
     let socket = UdpSocket::bind(local_addr).await?;
+    socket_client::configure_udp(&socket);
     // Nothing is sent - `connect` only makes the kernel pick a route and a source address - so
     // the target can be any global address, and given as a number it is: this is awaited on the
     // connection path, and resolving a STUN host's name first was the one thing on it that
@@ -3276,7 +3278,9 @@ pub async fn bind_multiport_udp_sockets(
     let bind_addr = SocketAddr::new(bind_addr.ip(), 0);
     let mut sockets = Vec::with_capacity(count);
     for _ in 0..count {
-        sockets.push(Arc::new(UdpSocket::bind(bind_addr).await?));
+        let socket = UdpSocket::bind(bind_addr).await?;
+        socket_client::configure_udp(&socket);
+        sockets.push(Arc::new(socket));
     }
     Ok(sockets)
 }
@@ -3675,6 +3679,7 @@ pub async fn get_ipv6_socket() -> Option<(Arc<UdpSocket>, bytes::Bytes)> {
             log::warn!("Failed to create UDP socket for IPv6: {err}");
         }
         Ok(socket) => {
+            socket_client::configure_udp(&socket);
             if let Ok(local_addr_v6) = socket.local_addr() {
                 return Some((
                     Arc::new(socket),

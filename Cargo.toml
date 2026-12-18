@@ -131,6 +131,9 @@ windows = { version = "0.61", features = [
     "Wdk_Storage_FileSystem",
     "Win32",
     "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_Networking_WinSock",
     "Win32_Security",
     "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",
@@ -258,9 +261,9 @@ tungstenite = { git = "https://github.com/rustdesk-org/tungstenite-rs", rev = "e
 # webrtc: SettingEngine cannot reach the ICE agent's max_binding_requests, which decides how
 # long the answerer keeps checking a pair that has not answered yet. This fork also keeps retrying
 # direct pairs while a TURN pair remains selected, so relay-first sessions can upgrade later.
-webrtc = { git = "ssh://git@github.com/huerli/rustdesk-client-migration.git", rev = "f7e914854dd17687f42343a26c58c0bdac057d1f" }
-webrtc-util = { git = "ssh://git@github.com/huerli/rustdesk-client-migration.git", rev = "f7e914854dd17687f42343a26c58c0bdac057d1f" }
-webrtc-sctp = { git = "ssh://git@github.com/huerli/rustdesk-client-migration.git", rev = "f7e914854dd17687f42343a26c58c0bdac057d1f" }
+webrtc = { git = "ssh://git@github.com/huerli/rustdesk-client-migration.git", rev = "7848d1d6b7bd27c3746420372ff852ec4c606060" }
+webrtc-util = { git = "ssh://git@github.com/huerli/rustdesk-client-migration.git", rev = "7848d1d6b7bd27c3746420372ff852ec4c606060" }
+webrtc-sctp = { git = "ssh://git@github.com/huerli/rustdesk-client-migration.git", rev = "7848d1d6b7bd27c3746420372ff852ec4c606060" }
 
 # Serve UTF-8 plain-text aliases (text/plain;charset=utf-8, text/plain, TEXT, STRING)
 # when X11 clipboard fallback handles SelectionRequest, fixing Wayland Chrome paste on GNOME.
