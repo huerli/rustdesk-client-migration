@@ -4,7 +4,7 @@
 
 ## 新增与改进
 
-- Windows 和 Linux 客户端检测到 Clash 或 Mihomo 的 TUN 网卡时，默认为新建的远程连接、打洞及中继选择物理网络出口，无需 Flow 常驻。保留显式代理设置，不修改系统路由或 Clash 配置。
+- Windows、Linux 和 macOS 客户端检测到 Clash 或 Mihomo 的 TUN 网卡时，默认为新建的远程连接、打洞及中继选择物理网络出口，无需 Flow 常驻。保留显式代理设置，不修改系统路由或 Clash 配置。
 
 ## 问题修复
 

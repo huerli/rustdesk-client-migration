@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::os::fd::AsRawFd as SocketHandle;
 #[cfg(windows)]
 use std::os::windows::io::AsRawSocket as SocketHandle;
@@ -42,8 +42,23 @@ fn proxy_tun(interface: &Interface) -> bool {
         })
 }
 
+#[cfg(target_os = "macos")]
+fn proxy_tun(interface: &Interface) -> bool {
+    // macOS utun names cannot identify the proxy owner; match Clash/Mihomo default TUN ranges.
+    interface.is_tun()
+        && interface.name.starts_with("utun")
+        && (interface
+            .ipv4
+            .iter()
+            .any(|net| matches!(net.addr.octets(), [198, 18..=19, _, _]))
+            || interface
+                .ipv6
+                .iter()
+                .any(|net| net.addr.segments()[..3] == [0xfdfe, 0xdcba, 0x9876]))
+}
+
 impl Routes {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn tunnel_ips(interfaces: &[Interface]) -> Vec<IpAddr> {
         let mut tunnel_ips = Vec::new();
         for interface in interfaces.iter().filter(|i| proxy_tun(i)) {
@@ -56,16 +71,19 @@ impl Routes {
     fn detect(interfaces: &[Interface]) -> Self {
         #[cfg(windows)]
         let tunnel_ips = os::tunnel_ips(interfaces);
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         let tunnel_ips = Self::tunnel_ips(interfaces);
         if tunnel_ips.is_empty() {
             return Self::default();
         }
-        Self {
-            v4: os::default_device(true),
-            v6: os::default_device(false),
-            tunnel_ips,
-        }
+        #[cfg(target_os = "macos")]
+        let (v4, v6) = (
+            os::default_device(true, interfaces),
+            os::default_device(false, interfaces),
+        );
+        #[cfg(not(target_os = "macos"))]
+        let (v4, v6) = (os::default_device(true), os::default_device(false));
+        Self { v4, v6, tunnel_ips }
     }
 
     fn device(&self, ip: IpAddr) -> Option<&os::Device> {
@@ -82,7 +100,7 @@ fn routes() -> &'static RwLock<Routes> {
     ROUTES.get_or_init(|| {
         #[cfg(windows)]
         let interfaces = [];
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         let interfaces = default_net::get_interfaces();
         RwLock::new(Routes::detect(&interfaces))
     })
@@ -325,6 +343,177 @@ mod os {
                 libc::SO_BINDTODEVICE,
                 name.as_ptr().cast(),
                 name.as_bytes_with_nul().len() as libc::socklen_t,
+            )
+        };
+        if result == 0 {
+            Ok(())
+        } else {
+            Err(io::Error::last_os_error())
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod os {
+    use super::SocketHandle;
+    use default_net::{interface::InterfaceType, Interface};
+    use hbb_common::libc;
+    use std::{io, mem, ptr};
+
+    pub(super) type Device = u32;
+
+    const NET_RT_DUMP2: libc::c_int = 7;
+    const RTF_REJECT: libc::c_int = 0x8;
+    const RTF_BLACKHOLE: libc::c_int = 0x1000;
+    const RTF_CONDEMNED: libc::c_int = 0x2000000;
+    const RTF_DEAD: libc::c_int = 0x20000000;
+
+    fn roundup(len: usize) -> usize {
+        if len == 0 {
+            4
+        } else {
+            (len + 3) & !3
+        }
+    }
+
+    fn is_physical(interface: &Interface, v4: bool) -> bool {
+        let has_addr = if v4 {
+            !interface.ipv4.is_empty()
+        } else {
+            !interface.ipv6.is_empty()
+        };
+        has_addr
+            && interface.is_up()
+            && !interface.is_loopback()
+            && !interface.is_tun()
+            && matches!(
+                interface.if_type,
+                InterfaceType::Ethernet | InterfaceType::Wireless80211 | InterfaceType::Ppp
+            )
+    }
+
+    fn dump_routes(af: libc::c_int) -> Option<Vec<u8>> {
+        let mut mib = [libc::CTL_NET, libc::PF_ROUTE, 0, af, NET_RT_DUMP2, 0];
+        for _ in 0..3 {
+            let mut len: libc::size_t = 0;
+            let rc = unsafe {
+                libc::sysctl(
+                    mib.as_mut_ptr(),
+                    mib.len() as libc::c_uint,
+                    ptr::null_mut(),
+                    &mut len,
+                    ptr::null_mut(),
+                    0,
+                )
+            };
+            if rc != 0 || len == 0 {
+                return None;
+            }
+            let mut buf = vec![0u8; len.saturating_add(1024)];
+            let mut out_len = buf.len();
+            let rc = unsafe {
+                libc::sysctl(
+                    mib.as_mut_ptr(),
+                    mib.len() as libc::c_uint,
+                    buf.as_mut_ptr().cast(),
+                    &mut out_len,
+                    ptr::null_mut(),
+                    0,
+                )
+            };
+            if rc == 0 {
+                buf.truncate(out_len);
+                return Some(buf);
+            }
+            if io::Error::last_os_error().raw_os_error() != Some(libc::ENOMEM) {
+                return None;
+            }
+        }
+        None
+    }
+
+    fn is_default_route(af: libc::c_int, addrs: libc::c_int, payload: &[u8]) -> bool {
+        let (addr_off, addr_end) = if af == libc::AF_INET { (4, 8) } else { (8, 24) };
+        let mut pos = 0usize;
+        let mut dst_zero = false;
+        let mut mask_zero = (addrs & libc::RTA_NETMASK) == 0;
+        for bit in [libc::RTA_DST, libc::RTA_GATEWAY, libc::RTA_NETMASK] {
+            if addrs & bit == 0 {
+                continue;
+            }
+            if pos >= payload.len() {
+                return false;
+            }
+            let sa_len = payload[pos] as usize;
+            let step = roundup(sa_len);
+            if pos.saturating_add(step) > payload.len() {
+                return false;
+            }
+            let end = sa_len.min(addr_end);
+            if bit == libc::RTA_DST {
+                dst_zero = if sa_len == 0 {
+                    true
+                } else if sa_len >= 2 && payload[pos + 1] as libc::c_int == af {
+                    end <= addr_off || payload[pos + addr_off..pos + end].iter().all(|&b| b == 0)
+                } else {
+                    false
+                };
+            } else if bit == libc::RTA_NETMASK {
+                mask_zero =
+                    sa_len == 0 || end <= addr_off || payload[pos + addr_off..pos + end].iter().all(|&b| b == 0);
+            }
+            pos += step;
+        }
+        dst_zero && mask_zero
+    }
+
+    pub(super) fn default_device(v4: bool, interfaces: &[Interface]) -> Option<Device> {
+        let af = if v4 { libc::AF_INET } else { libc::AF_INET6 };
+        let buf = dump_routes(af)?;
+        let hdr_size = mem::size_of::<libc::rt_msghdr2>();
+        let required = libc::RTF_UP | libc::RTF_GATEWAY;
+        let excluded = libc::RTF_HOST | RTF_REJECT | RTF_BLACKHOLE | RTF_CONDEMNED | RTF_DEAD;
+        let mut offset = 0usize;
+        let mut scoped_fallback = None;
+        while offset.saturating_add(hdr_size) <= buf.len() {
+            let rtm = unsafe { ptr::read_unaligned(buf.as_ptr().add(offset).cast::<libc::rt_msghdr2>()) };
+            let msglen = usize::from(rtm.rtm_msglen);
+            if msglen < hdr_size || offset.saturating_add(msglen) > buf.len() {
+                break;
+            }
+            if (rtm.rtm_flags & required) == required
+                && (rtm.rtm_flags & excluded) == 0
+                && is_default_route(af, rtm.rtm_addrs, &buf[offset + hdr_size..offset + msglen])
+            {
+                let idx = u32::from(rtm.rtm_index);
+                if interfaces.iter().any(|i| i.index == idx && is_physical(i, v4)) {
+                    if rtm.rtm_flags & libc::RTF_IFSCOPE == 0 {
+                        return Some(idx);
+                    }
+                    if scoped_fallback.is_none() {
+                        scoped_fallback = Some(idx);
+                    }
+                }
+            }
+            offset += msglen;
+        }
+        scoped_fallback
+    }
+
+    pub(super) fn bind(socket: &impl SocketHandle, index: &Device, v4: bool) -> io::Result<()> {
+        let (level, option) = if v4 {
+            (libc::IPPROTO_IP, libc::IP_BOUND_IF)
+        } else {
+            (libc::IPPROTO_IPV6, libc::IPV6_BOUND_IF)
+        };
+        let value: libc::c_uint = *index;
+        let result = unsafe {
+            libc::setsockopt(
+                socket.as_raw_fd(),
+                level,
+                option,
+                (&value as *const libc::c_uint).cast(),
+                mem::size_of::<libc::c_uint>() as libc::socklen_t,
             )
         };
         if result == 0 {

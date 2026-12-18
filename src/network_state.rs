@@ -6,7 +6,7 @@ use std::{
 
 use hbb_common::{config::Config, log, tokio::runtime::Builder, webrtc::WebRTCStream};
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod tun;
 
 const POLL_INTERVAL: Duration = Duration::from_secs(3);
@@ -58,7 +58,7 @@ impl ChangeDetector {
 fn network_fingerprint() -> Option<String> {
     let mut parts = BTreeSet::new();
     let interfaces = default_net::get_interfaces();
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     tun::refresh(&interfaces);
     for interface in interfaces {
         if !interface.is_up() || interface.is_loopback() || interface.is_tun() {
@@ -137,7 +137,7 @@ pub fn start_monitor() {
     if MONITOR_STARTED.swap(true, Ordering::SeqCst) {
         return;
     }
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     tun::install();
     std::thread::spawn(|| {
         let mut changes = ChangeDetector::new(network_fingerprint());
