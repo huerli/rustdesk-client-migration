@@ -66,8 +66,7 @@ fn offered_version(url: &str) -> Result<String> {
     Ok(version.to_string())
 }
 
-// A desktop GUI can be separate from the process handling incoming sessions.
-// Query that process on the download worker, never on the Flutter isolate.
+// A background updater outside the server process must also check incoming sessions.
 fn server_is_idle() -> Result<bool> {
     match crate::ipc::get_config("update-session-idle") {
         Ok(Some(value)) if value == "true" => return Ok(true),
@@ -91,23 +90,58 @@ fn server_is_idle() -> Result<bool> {
     Err("Cannot check remote sessions. Restart the RustDesk service and retry.".into())
 }
 
-fn install(root: &Path, version: &str, package: &Value, quiet: bool) -> Result<()> {
+#[cfg(target_os = "linux")]
+fn restart_linux_client() -> std::io::Result<()> {
+    use hbb_common::libc;
+    use std::{io, os::unix::process::CommandExt, process::Command};
+
+    // Flutter leaves its event loops and asset directory open across exec.
+    // Mark descriptors on the worker's private table, keeping stdio and leaving
+    // the running desktop intact if the new binary cannot be started.
+    let flags = libc::CLOSE_RANGE_UNSHARE | libc::CLOSE_RANGE_CLOEXEC;
+    // SAFETY: close_range takes only integers. No descriptor is closed before exec.
+    if unsafe { libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, flags) } < 0 {
+        // Older kernels lack CLOSE_RANGE_CLOEXEC. A descriptor can disappear
+        // while enumerating /proc if another thread finishes its work.
+        for entry in std::fs::read_dir("/proc/self/fd")? {
+            let Ok(fd) = entry?.file_name().to_string_lossy().parse::<i32>() else {
+                continue;
+            };
+            if fd <= libc::STDERR_FILENO {
+                continue;
+            }
+            // SAFETY: F_SETFD expects an integer flag and reports invalid fds via errno.
+            if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
+                let err = io::Error::last_os_error();
+                if err.raw_os_error() != Some(libc::EBADF) {
+                    return Err(err);
+                }
+            }
+        }
+    }
+    // Use the DEB entry point, not the deleted executable or its session arguments.
+    Err(Command::new("/usr/bin/rustdesk").exec())
+}
+
+fn install(root: tempfile::TempDir, version: &str, package: &Value, automatic: bool) -> Result<()> {
     let path = package["installer_path"]
         .as_str()
         .ok_or("Missing installer")?;
-    let verified = updater::verify_downloaded(&CONFIG, root, version, Path::new(path), &|| Ok(()))?;
-    let server_idle = quiet || crate::common::is_server_running() || server_is_idle()?;
-    if !server_idle
-        || !super::has_no_active_conns()
-        || !crate::flutter::sessions::get_sessions().is_empty()
+    let verified =
+        updater::verify_downloaded(&CONFIG, root.path(), version, Path::new(path), &|| Ok(()))?;
+    // Only a foreground download has explicit consent to interrupt a session.
+    if automatic
+        && (!super::has_no_active_conns()
+            || !crate::flutter::sessions::get_sessions().is_empty()
+            || (!crate::common::is_server_running() && !server_is_idle()?))
     {
-        return Err("Close remote sessions before installing the update.".into());
+        return Err("Automatic update deferred".into());
     }
     #[cfg(windows)]
     {
         let hash = verified["sha256"].as_str().ok_or("Missing SHA-256")?;
         let size = verified["size"].as_u64().ok_or("Missing installer size")?;
-        let result = if quiet {
+        let result = if automatic {
             crate::platform::update_me_msi(path, hash, true)
         } else {
             crate::platform::update_to_verified(path, hash, size)
@@ -116,8 +150,18 @@ fn install(root: &Path, version: &str, package: &Value, quiet: bool) -> Result<(
     }
     #[cfg(target_os = "linux")]
     {
-        let _ = (quiet, verified);
-        updater::launch_installer(&CONFIG, Path::new(path)).map(|_| ())
+        let _ = verified;
+        if updater::launch_installer(&CONFIG, Path::new(path))?
+            == updater::InstallOutcome::RestartApp
+        {
+            // exec skips destructors, so release the downloaded files first.
+            drop(root);
+            if let Err(err) = restart_linux_client() {
+                hbb_common::log::error!("Update installed, failed to restart RustDesk: {err}");
+            }
+        }
+        // The existing installed event prompts for a manual restart if exec failed.
+        Ok(())
     }
 }
 
@@ -140,7 +184,7 @@ pub fn automatic(enabled: impl Fn() -> bool) -> Result<()> {
     };
     let package = updater::download_update(&CONFIG, root.path(), version, &cancel, &|_| {})?;
     cancel()?;
-    install(root.path(), version, &package, true)
+    install(root, version, &package, true)
 }
 
 // One bounded transfer per GUI process. The worker owns the temporary directory,
@@ -193,7 +237,7 @@ fn download(id: &str, version: &str, confirm: mpsc::Receiver<()>) -> Result<()> 
     })?;
     if confirm.recv_timeout(Duration::from_secs(120)).is_ok() {
         with_job(id, |_| ())?;
-        match install(root.path(), version, &package, false) {
+        match install(root, version, &package, false) {
             Ok(()) => emit(json!({"name":"update-me","installed":cfg!(target_os = "linux")})),
             Err(error) => emit(json!({"name":"update-me","error":error})),
         }

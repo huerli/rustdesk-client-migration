@@ -864,5 +864,6 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Searching for LAN devices...", "正在查找局域网设备…"),
         ("No devices found on this LAN", "未发现同一局域网中的设备"),
         ("Copy IP address", "复制 IP 地址"),
+        ("Installing the update will disconnect active remote sessions. Reconnect after the update finishes.", "安装会断开当前的远程会话。请先保存工作，更新完成后重新连接。"),
     ].iter().cloned().collect();
 }

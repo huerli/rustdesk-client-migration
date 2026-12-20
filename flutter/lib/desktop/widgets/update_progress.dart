@@ -426,10 +426,24 @@ class UpdateProgressState extends State<UpdateProgress> {
       final confirmed = await gFFI.dialogManager.show<bool>(
         (setState, close, context) => CustomAlertDialog(
           title: Text(translate('{$appName} Update')),
-          content: Text(translate('Install the downloaded update now?')),
+          // A new connection can start while this confirmation is open.
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(translate('Install the downloaded update now?')),
+              const SizedBox(height: 10),
+              Text(translate(
+                  'Installing the update will disconnect active remote sessions. Reconnect after the update finishes.')),
+            ],
+          ),
           onCancel: () => close(false),
           actions: [
-            dialogButton('Cancel', onPressed: () => close(false), isOutline: true),
+            OutlinedButton(
+              autofocus: true,
+              onPressed: () => close(false),
+              child: Text(translate('Cancel')),
+            ),
             dialogButton('Install', onPressed: () => close(true)),
           ],
         ),

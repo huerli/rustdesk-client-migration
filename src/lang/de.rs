@@ -864,5 +864,6 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Searching for LAN devices...", "Geräte im LAN werden gesucht…"),
         ("No devices found on this LAN", "Keine Geräte in diesem LAN gefunden"),
         ("Copy IP address", "IP-Adresse kopieren"),
+        ("Installing the update will disconnect active remote sessions. Reconnect after the update finishes.", ""),
     ].iter().cloned().collect();
 }

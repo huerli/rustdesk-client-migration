@@ -864,5 +864,6 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Searching for LAN devices...", "LAN 기기를 찾는 중…"),
         ("No devices found on this LAN", "이 LAN에서 기기를 찾을 수 없습니다"),
         ("Copy IP address", "IP 주소 복사"),
+        ("Installing the update will disconnect active remote sessions. Reconnect after the update finishes.", ""),
     ].iter().cloned().collect();
 }
