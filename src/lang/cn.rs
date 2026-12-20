@@ -847,5 +847,18 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Enable remote shutdown", "允许远程关机"),
         ("Shutdown remote device", "关闭远程电脑"),
         ("Are you sure you want to shutdown", "确定要关机"),
+        ("Automatically bypass TUN", "自动绕过 TUN"),
+        ("tun-bypass-tip", "检测到 Clash 或 Mihomo 的 TUN 网卡时，新连接优先使用物理网卡。手动设置的代理仍然生效。"),
+        ("Check for updates", "检查更新"),
+        ("New version available", "检测到新版本"),
+        ("No installer for this platform", "当前平台暂无可用安装包"),
+        ("No updates available", "当前平台暂无更高版本"),
+        ("Restart the app to use the new version.", "安装成功，请重启客户端以使用新版本。"),
+        ("Install the downloaded update now?", "现在安装已下载的更新吗？"),
+        ("Close remote sessions before installing the update.", "请先结束远程会话，再安装更新。"),
+        ("Cannot check remote sessions. Restart the RustDesk service and retry.", "无法确认远程会话状态，请重启 RustDesk 服务后重试。"),
+        ("Update expired. Check for updates again.", "安装包已过期，请重新检查更新。"),
+        ("Update already in progress", "已有更新任务正在进行。"),
+        ("Update changed, please check again", "可用版本已变更，请重新检查更新。"),
     ].iter().cloned().collect();
 }

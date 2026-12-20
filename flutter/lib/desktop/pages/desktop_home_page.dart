@@ -79,6 +79,10 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   Widget buildLeftPane(BuildContext context) {
     final isIncomingOnly = bind.isIncomingOnly();
     final isOutgoingOnly = bind.isOutgoingOnly();
+    final hasUpdater = !isWeb &&
+        (isWindows || isLinux) &&
+        !bind.isCustomClient() &&
+        bind.mainGetCommonSync(key: 'toolbox-updater') == 'true';
     final children = <Widget>[
       if (!isOutgoingOnly) buildPresetPasswordWarning(),
       if (bind.isCustomClient())
@@ -114,6 +118,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     ];
     if (isIncomingOnly) {
       children.addAll([
+        if (hasUpdater) const ToolboxUpdateButton(),
         Divider(),
         OnlineStatusWidget(
           onSvcStatusChanged: () {
@@ -137,6 +142,9 @@ class _DesktopHomePageState extends State<DesktopHomePage>
             Column(
               children: [
                 Flexible(
+                  fit: hasUpdater && !isIncomingOnly
+                      ? FlexFit.tight
+                      : FlexFit.loose,
                   child: SingleChildScrollView(
                     controller: _leftPaneScrollController,
                     child: Column(
@@ -145,6 +153,9 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                     ),
                   ),
                 ),
+                if (hasUpdater && !isIncomingOnly)
+                  const ToolboxUpdateButton()
+                      .paddingOnly(left: isOutgoingOnly ? 36 : 0),
               ],
             ),
             if (isOutgoingOnly)
@@ -445,10 +456,10 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     }
     if (!bind.isCustomClient() &&
         updateUrl.isNotEmpty &&
+        !isToolboxUpdate(updateUrl) &&
         !isCardClosed &&
         bind.mainUriPrefixSync().contains('rustdesk')) {
-      final toolbox = isToolboxUpdate(updateUrl);
-      final isToUpdate = toolbox || ((isWindows || isMacOS) && bind.mainIsInstalled());
+      final isToUpdate = (isWindows || isMacOS) && bind.mainIsInstalled();
       String btnText = isToUpdate ? 'Update' : 'Download';
       GestureTapCallback onPressed = () async {
         final Uri url = Uri.parse('https://rustdesk.com/download');
@@ -465,8 +476,8 @@ class _DesktopHomePageState extends State<DesktopHomePage>
           btnText,
           onPressed,
           closeButton: true,
-          help: isToUpdate && !toolbox ? 'Changelog' : null,
-          link: isToUpdate && !toolbox
+          help: isToUpdate ? 'Changelog' : null,
+          link: isToUpdate
               ? 'https://github.com/rustdesk/rustdesk/releases/tag/${bind.mainGetNewVersion()}'
               : null);
     }

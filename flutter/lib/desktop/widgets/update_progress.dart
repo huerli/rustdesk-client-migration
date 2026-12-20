@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
+import 'package:flutter_hbb/models/state_model.dart';
 import 'package:get/get.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -12,11 +13,104 @@ const _eventKeyUpdateMe = 'update-me';
 bool isToolboxUpdate(String url) => url.startsWith(
     'https://64.81.112.231:9443/rustdesk-client-migration/releases/');
 
+class ToolboxUpdateButton extends StatelessWidget {
+  const ToolboxUpdateButton({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Obx(() {
+      final url = stateGlobal.updateUrl.value;
+      final available = isToolboxUpdate(url);
+      final label = available
+          ? '${translate('New version available')} ${bind.mainGetNewVersion()}'
+          : translate('Check for updates');
+      final color = Theme.of(context).colorScheme.primary;
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        child: TextButton.icon(
+          style: TextButton.styleFrom(
+            foregroundColor: available ? color : Theme.of(context).hintColor,
+            backgroundColor: available ? color.withOpacity(0.10) : null,
+          ),
+          icon: Icon(available ? Icons.system_update_alt : Icons.refresh,
+              size: 16),
+          label: Text(label, textAlign: TextAlign.center),
+          onPressed: () => _showToolboxUpdate(context),
+        ),
+      );
+    });
+  }
+}
+
+Future<Map<String, dynamic>> _checkToolboxUpdate() async {
+  final raw = await bind.mainGetCommon(key: 'toolbox-check-update');
+  if (raw.startsWith('error:')) throw raw.substring(6);
+  return jsonDecode(raw) as Map<String, dynamic>;
+}
+
+Future<void> _showToolboxUpdate(BuildContext context) async {
+  // Subscribe in the same frame that starts the request, even on a fast error.
+  Future<Map<String, dynamic>>? check;
+  final selected = await showDialog<String>(
+    context: context,
+    builder: (context) => StatefulBuilder(
+      builder: (context, refresh) => FutureBuilder<Map<String, dynamic>>(
+        future: check ??= _checkToolboxUpdate(),
+        builder: (context, snapshot) {
+          final checking = snapshot.connectionState != ConnectionState.done;
+          final info = snapshot.data;
+          final url = info?['url'] as String? ?? '';
+          final available = isToolboxUpdate(url);
+          final notes = info?['notes'] as String? ?? '';
+          void close() => Navigator.pop(context);
+          return CustomAlertDialog(
+            title: Text(translate('Check for updates')),
+            content: checking
+                ? const SizedBox(width: 320, child: LinearProgressIndicator())
+                : snapshot.hasError
+                    ? Text(snapshot.error.toString())
+                    : Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('${translate('Version')}  v${info?['current_version']}'
+                              '${available ? " → v${info?['latest_version']}" : ""}'),
+                          const SizedBox(height: 10),
+                          Text(translate(available
+                              ? 'New version available'
+                              : info?['status'] == 'no_release'
+                                  ? 'No installer for this platform'
+                                  : 'No updates available')),
+                          if (available && notes.isNotEmpty)
+                            SelectableText(notes).paddingOnly(top: 10),
+                        ],
+                      ),
+            onCancel: close,
+            actions: [
+              dialogButton('Close', onPressed: close, isOutline: true),
+              if (!checking && snapshot.hasError)
+                dialogButton('Retry', onPressed: () => refresh(() => check = null)),
+              if (!checking && available)
+                dialogButton('Download new version',
+                    onPressed: () => Navigator.pop(context, url)),
+            ],
+          );
+        },
+      ),
+    ),
+  );
+  if (selected != null) await handleUpdate(selected);
+}
+
 Future<void> _handleUpdateMe(
     String releasePageUrl, Map<String, dynamic> evt) async {
   platformFFI.unregisterEventHandler(_eventKeyUpdateMe, _eventKeyUpdateMe);
   if (evt.containsKey('error')) {
     _showUpdateError(releasePageUrl, evt['error'] as String);
+  } else if (evt['installed'] == true && isToolboxUpdate(releasePageUrl)) {
+    stateGlobal.updateUrl.value = '';
+    msgBox(gFFI.sessionId, 'custom-nocancel-nook-hasclose', 'Update',
+        'Restart the app to use the new version.', '', gFFI.dialogManager);
   }
 }
 
@@ -54,6 +148,10 @@ Future<void> handleUpdate(String releasePageUrl) async {
         actions: [
           dialogButton('Cancel', onPressed: () async {
             onCanceled.value();
+            if (isToolboxUpdate(releasePageUrl)) {
+              close();
+              return;
+            }
             await bind.mainSetCommon(
                 key: 'cancel-downloader', value: downloadId.value);
             // Wait for the downloader to be removed.
@@ -125,15 +223,18 @@ class UpdateProgressState extends State<UpdateProgress> {
   int? _totalSize;
   int _downloadedSize = 0;
   bool _downloadFinished = false;
+  bool _cancelled = false;
   int _getDataFailedCount = 0;
   final String _eventKeyDownloadNewVersion = 'download-new-version';
 
   @override
   void initState() {
     super.initState();
-    widget.onCanceled.value = () {
-      cancelQueryTimer();
-    };
+    widget.onCanceled.value = _cancel;
+    if (isToolboxUpdate(widget.releasePageUrl)) {
+      _startToolboxDownload(widget.downloadUrl);
+      return;
+    }
     platformFFI.registerEventHandler(_eventKeyDownloadNewVersion,
         _eventKeyDownloadNewVersion, handleDownloadNewVersion,
         replace: true);
@@ -142,14 +243,49 @@ class UpdateProgressState extends State<UpdateProgress> {
 
   @override
   void dispose() {
+    _cancel();
+    if (!isToolboxUpdate(widget.releasePageUrl)) {
+      platformFFI.unregisterEventHandler(
+          _eventKeyDownloadNewVersion, _eventKeyDownloadNewVersion);
+    }
+    super.dispose();
+  }
+
+  void _cancel() {
+    if (_cancelled) return;
+    _cancelled = true;
     cancelQueryTimer();
     if (!_downloadFinished && widget.downloadId.value.startsWith('toolbox-')) {
       bind.mainSetCommon(key: 'cancel-downloader', value: widget.downloadId.value);
     }
-    platformFFI.unregisterEventHandler(
-        _eventKeyDownloadNewVersion, _eventKeyDownloadNewVersion);
-    platformFFI.unregisterEventHandler(_eventKeyUpdateMe, _eventKeyUpdateMe);
-    super.dispose();
+  }
+
+  Future<void> _startToolboxDownload(String url) async {
+    try {
+      final id = await bind.mainGetCommon(key: 'toolbox-download-$url');
+      if (_cancelled || !mounted) {
+        // Cancel can happen before Rust has returned the transfer id.
+        if (id.startsWith('toolbox-')) {
+          await bind.mainSetCommon(key: 'cancel-downloader', value: id);
+        }
+        return;
+      }
+      if (id.startsWith('error:')) {
+        _onError(id.substring(6));
+        return;
+      }
+      _startPolling(id);
+    } catch (error) {
+      if (mounted && !_cancelled) _onError(error.toString());
+    }
+  }
+
+  void _startPolling(String id) {
+    cancelQueryTimer();
+    widget.downloadId.value = id;
+    _timer = Timer.periodic(const Duration(milliseconds: 300), (timer) {
+      _updateDownloadData();
+    });
   }
 
   void cancelQueryTimer() {
@@ -158,12 +294,9 @@ class UpdateProgressState extends State<UpdateProgress> {
   }
 
   Future<void> handleDownloadNewVersion(Map<String, dynamic> evt) async {
+    if (!mounted || _cancelled) return;
     if (evt.containsKey('id')) {
-      cancelQueryTimer();
-      widget.downloadId.value = evt['id'] as String;
-      _timer = Timer.periodic(const Duration(milliseconds: 300), (timer) {
-        _updateDownloadData();
-      });
+      _startPolling(evt['id'] as String);
     } else {
       if (evt.containsKey('error')) {
         _onError(evt['error'] as String);
@@ -256,8 +389,10 @@ class UpdateProgressState extends State<UpdateProgress> {
           _totalSize != null &&
           _downloadedSize >= _totalSize!) {
         cancelQueryTimer();
-        bind.mainSetCommon(
-            key: 'remove-downloader', value: widget.downloadId.value);
+        if (!isToolboxUpdate(widget.releasePageUrl)) {
+          bind.mainSetCommon(
+              key: 'remove-downloader', value: widget.downloadId.value);
+        }
         if (_totalSize == 0) {
           _onError('The download file size is 0.');
         } else {
@@ -270,9 +405,43 @@ class UpdateProgressState extends State<UpdateProgress> {
     }
   }
 
-  void updateMsgBox() {
+  Future<void> updateMsgBox() async {
     final releasePageUrl = widget.releasePageUrl;
-    final downloadUrl = widget.downloadUrl;
+    final toolbox = isToolboxUpdate(releasePageUrl);
+    final value = toolbox ? widget.downloadId.value as String : widget.downloadUrl;
+    Future<void> submit() async {
+      platformFFI.registerEventHandler(_eventKeyUpdateMe, _eventKeyUpdateMe,
+          (evt) => _handleUpdateMe(releasePageUrl, evt),
+          replace: true);
+      try {
+        await bind.mainSetCommon(key: 'update-me', value: value);
+      } catch (error) {
+        platformFFI.unregisterEventHandler(_eventKeyUpdateMe, _eventKeyUpdateMe);
+        _showUpdateError(releasePageUrl, error.toString());
+      }
+    }
+
+    if (toolbox) {
+      gFFI.dialogManager.dismissAll();
+      final confirmed = await gFFI.dialogManager.show<bool>(
+        (setState, close, context) => CustomAlertDialog(
+          title: Text(translate('{$appName} Update')),
+          content: Text(translate('Install the downloaded update now?')),
+          onCancel: () => close(false),
+          actions: [
+            dialogButton('Cancel', onPressed: () => close(false), isOutline: true),
+            dialogButton('Install', onPressed: () => close(true)),
+          ],
+        ),
+      );
+      if (confirmed == true) {
+        await submit();
+      } else {
+        await bind.mainSetCommon(key: 'cancel-downloader', value: value);
+      }
+      return;
+    }
+
     msgBox(
       gFFI.sessionId,
       'custom-nocancel',
@@ -280,19 +449,7 @@ class UpdateProgressState extends State<UpdateProgress> {
       '{$appName}-to-update-tip',
       '',
       gFFI.dialogManager,
-      onSubmit: () async {
-        debugPrint('Downloaded, update to new version now');
-        platformFFI.registerEventHandler(_eventKeyUpdateMe, _eventKeyUpdateMe,
-            (evt) => _handleUpdateMe(releasePageUrl, evt),
-            replace: true);
-        try {
-          await bind.mainSetCommon(key: 'update-me', value: downloadUrl);
-        } catch (error) {
-          platformFFI.unregisterEventHandler(
-              _eventKeyUpdateMe, _eventKeyUpdateMe);
-          _showUpdateError(releasePageUrl, error.toString());
-        }
-      },
+      onSubmit: submit,
       submitTimeout: 5,
     );
   }

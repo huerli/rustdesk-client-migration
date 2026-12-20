@@ -1,4 +1,5 @@
 //! Per-socket routing for Clash/Mihomo. Never modify system routes or proxy profiles.
+use base::config::keys::OPTION_ENABLE_TUN_BYPASS as OPTION;
 use default_net::Interface;
 use hbb_common::{
     config::{self, Config},
@@ -16,7 +17,6 @@ use std::os::fd::AsRawFd as SocketHandle;
 #[cfg(windows)]
 use std::os::windows::io::AsRawSocket as SocketHandle;
 
-const OPTION: &str = "enable-tun-bypass";
 static ROUTES: OnceLock<RwLock<Routes>> = OnceLock::new();
 
 #[derive(Default, PartialEq)]

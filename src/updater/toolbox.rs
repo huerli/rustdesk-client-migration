@@ -20,36 +20,30 @@ const CONFIG: updater::UpdaterConfig = updater::UpdaterConfig {
 
 type Result<T> = std::result::Result<T, String>;
 
-fn latest() -> Result<Option<(String, String)>> {
+fn latest() -> Result<(Value, String)> {
     let info = updater::check_update(&CONFIG, crate::VERSION, &|| Ok(()))?;
     if info["status"] != "available" || info["supported"] != true {
-        return Ok(None);
+        return Ok((info, String::new()));
     }
-    let version = info["latest_version"]
-        .as_str()
-        .ok_or("Invalid release version")?;
     let tag = info["release_url"]
         .as_str()
         .and_then(|s| s.rsplit('/').next())
         .ok_or("Missing release tag")?;
     let asset = info["asset"].as_str().ok_or("Missing installer")?;
-    Ok(Some((
-        version.to_owned(),
-        updater::release_asset_url(&CONFIG, tag, asset)?,
-    )))
+    let url = updater::release_asset_url(&CONFIG, tag, asset)?;
+    Ok((info, url))
 }
 
 pub fn check() -> Result<()> {
-    let result = latest();
-    let url = result
-        .as_ref()
-        .ok()
-        .and_then(Option::as_ref)
-        .map(|(_, url)| url.clone())
-        .unwrap_or_default();
+    check_now().map(|_| ())
+}
+
+fn check_now() -> Result<Value> {
+    let (mut info, url) = latest()?;
     *SOFTWARE_UPDATE_URL.lock().map_err(|e| e.to_string())? = url.clone();
     emit(json!({"name":"check_software_update_finish", "url": url}));
-    result.map(|_| ())
+    info["url"] = Value::String(url);
+    Ok(info)
 }
 
 fn emit(event: Value) {
@@ -72,13 +66,42 @@ fn offered_version(url: &str) -> Result<String> {
     Ok(version.to_string())
 }
 
+// A desktop GUI can be separate from the process handling incoming sessions.
+// Query that process on the download worker, never on the Flutter isolate.
+fn server_is_idle() -> Result<bool> {
+    match crate::ipc::get_config("update-session-idle") {
+        Ok(Some(value)) if value == "true" => return Ok(true),
+        Ok(Some(value)) if value == "false" => return Ok(false),
+        Ok(_) => hbb_common::log::warn!("No update session state from the RustDesk service"),
+        Err(err) => {
+            // A portable client can run without a local server.
+            if !crate::platform::is_installed()
+                && err.downcast_ref::<std::io::Error>().is_some_and(|e| {
+                    matches!(
+                        e.kind(),
+                        std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+                    )
+                })
+            {
+                return Ok(true);
+            }
+            hbb_common::log::warn!("Cannot check server sessions before update: {err}");
+        }
+    }
+    Err("Cannot check remote sessions. Restart the RustDesk service and retry.".into())
+}
+
 fn install(root: &Path, version: &str, package: &Value, quiet: bool) -> Result<()> {
     let path = package["installer_path"]
         .as_str()
         .ok_or("Missing installer")?;
     let verified = updater::verify_downloaded(&CONFIG, root, version, Path::new(path), &|| Ok(()))?;
-    if !super::has_no_active_conns() {
-        return Err("Active remote sessions, update deferred".into());
+    let server_idle = quiet || crate::common::is_server_running() || server_is_idle()?;
+    if !server_idle
+        || !super::has_no_active_conns()
+        || !crate::flutter::sessions::get_sessions().is_empty()
+    {
+        return Err("Close remote sessions before installing the update.".into());
     }
     #[cfg(windows)]
     {
@@ -100,9 +123,13 @@ fn install(root: &Path, version: &str, package: &Value, quiet: bool) -> Result<(
 
 #[cfg(windows)]
 pub fn automatic(enabled: impl Fn() -> bool) -> Result<()> {
-    let Some((version, _)) = latest()? else {
+    let (info, url) = latest()?;
+    if url.is_empty() {
         return Ok(());
-    };
+    }
+    let version = info["latest_version"]
+        .as_str()
+        .ok_or("Invalid release version")?;
     let root = tempfile::tempdir().map_err(|e| e.to_string())?;
     let cancel = || {
         if enabled() && super::has_no_active_conns() {
@@ -111,18 +138,17 @@ pub fn automatic(enabled: impl Fn() -> bool) -> Result<()> {
             Err("Automatic update deferred".into())
         }
     };
-    let package = updater::download_update(&CONFIG, root.path(), &version, &cancel, &|_| {})?;
+    let package = updater::download_update(&CONFIG, root.path(), version, &cancel, &|_| {})?;
     cancel()?;
-    install(root.path(), &version, &package, true)
+    install(root.path(), version, &package, true)
 }
 
 // One bounded transfer per GUI process. The worker owns the temporary directory,
 // including while Flutter displays the existing install confirmation.
 struct Job {
     id: String,
-    url: String,
     progress: Value,
-    confirm: mpsc::SyncSender<()>,
+    confirm: Option<mpsc::SyncSender<()>>,
 }
 static JOB: Mutex<Option<Job>> = Mutex::new(None);
 
@@ -167,8 +193,9 @@ fn download(id: &str, version: &str, confirm: mpsc::Receiver<()>) -> Result<()> 
     })?;
     if confirm.recv_timeout(Duration::from_secs(120)).is_ok() {
         with_job(id, |_| ())?;
-        if let Err(error) = install(root.path(), version, &package, false) {
-            emit(json!({"name":"update-me","error":error}));
+        match install(root.path(), version, &package, false) {
+            Ok(()) => emit(json!({"name":"update-me","installed":cfg!(target_os = "linux")})),
+            Err(error) => emit(json!({"name":"update-me","error":error})),
         }
     }
     Ok(())
@@ -197,15 +224,20 @@ fn start(url: &str) -> Result<String> {
         .map_err(|e| e.to_string())?;
     *guard = Some(Job {
         id: id.clone(),
-        url: url.to_owned(),
         progress: json!({"downloaded_size":0,"finished":false}),
-        confirm: tx,
+        confirm: Some(tx),
     });
     Ok(id)
 }
 
 pub fn get(key: &str) -> Option<String> {
-    let result = if let Some(url) = key.strip_prefix("verified-download-url-") {
+    let result = if key == "toolbox-updater" {
+        Ok("true".to_owned())
+    } else if key == "toolbox-check-update" {
+        check_now().map(|info| info.to_string())
+    } else if let Some(url) = key.strip_prefix("toolbox-download-") {
+        start(url)
+    } else if let Some(url) = key.strip_prefix("verified-download-url-") {
         offered_version(url).map(|_| url.to_owned())
     } else {
         let id = key.strip_prefix("download-data-")?;
@@ -219,21 +251,15 @@ pub fn get(key: &str) -> Option<String> {
 
 pub fn set(key: &str, value: &str) -> bool {
     match key {
-        "download-new-version" => match start(value) {
-            Ok(id) => emit(json!({"name":key,"id":id})),
-            Err(error) => emit(json!({"name":key,"error":error})),
-        },
         "cancel-downloader" if value.starts_with("toolbox-") => remove(value),
-        "remove-downloader" if value.starts_with("toolbox-") => (),
-        "update-me" => {
-            let sent = JOB.lock().ok().and_then(|guard| {
-                guard
-                    .as_ref()
-                    .filter(|job| job.url == value && job.progress["finished"] == true)
-                    .and_then(|job| job.confirm.try_send(()).ok())
+        "update-me" if value.starts_with("toolbox-") => {
+            // Confirmation belongs to one transfer, even when the same URL is retried.
+            let sent = with_job(value, |job| {
+                job.progress["finished"] == true
+                    && job.confirm.take().is_some_and(|tx| tx.try_send(()).is_ok())
             });
-            if sent.is_none() {
-                emit(json!({"name":key,"error":"Update expired, please retry"}));
+            if !matches!(sent, Ok(true)) {
+                emit(json!({"name":key,"error":"Update expired. Check for updates again."}));
             }
         }
         _ => return false,

@@ -2850,9 +2850,11 @@ pub fn main_get_common_sync(key: String) -> SyncReturn<String> {
         };
         return SyncReturn(response.to_string());
     }
-    // Metadata verification performs blocking network requests. Keep this key on
-    // the asynchronous FFI path to avoid blocking the calling Flutter isolate.
-    if key.starts_with("verified-download-url-") {
+    // Keep checks and transfer creation on the asynchronous FFI path.
+    if key == "toolbox-check-update"
+        || key.starts_with("toolbox-download-")
+        || key.starts_with("verified-download-url-")
+    {
         return SyncReturn("error:unsupported".to_owned());
     }
     SyncReturn(main_get_common(key))

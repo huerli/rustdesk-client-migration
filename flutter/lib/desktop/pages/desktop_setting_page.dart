@@ -737,6 +737,16 @@ class _GeneralState extends State<_General> {
         ).marginOnly(left: _kCheckBoxLeftMargin * 3),
       ));
     }
+    if (!isWeb && (isWindows || isLinux || isMacOS)) {
+      children.add(Tooltip(
+        message: translate('tun-bypass-tip'),
+        child: _OptionCheckBox(
+          context,
+          'Automatically bypass TUN',
+          kOptionEnableTunBypass,
+        ),
+      ));
+    }
     return _Card(title: 'Other', children: children);
   }
 

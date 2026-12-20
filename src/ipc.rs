@@ -997,6 +997,15 @@ async fn handle(data: Data, stream: &mut Connection) {
                 .count();
             allow_err!(stream.send(&Data::VideoConnCount(Some(n))).await);
         }
+        #[cfg(all(
+            feature = "flutter",
+            target_arch = "x86_64",
+            any(windows, target_os = "linux")
+        ))]
+        Data::Config((name, None)) if name == "update-session-idle" => {
+            let idle = crate::updater::has_no_active_conns();
+            allow_err!(stream.send_config(&name, idle.to_string()).await);
+        }
         Data::Config((name, value)) => match value {
             None => {
                 let value;

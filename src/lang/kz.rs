@@ -847,5 +847,18 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Enable remote shutdown", ""),
         ("Shutdown remote device", ""),
         ("Are you sure you want to shutdown", ""),
+        ("Automatically bypass TUN", ""),
+        ("tun-bypass-tip", ""),
+        ("Check for updates", ""),
+        ("New version available", ""),
+        ("No installer for this platform", ""),
+        ("No updates available", ""),
+        ("Restart the app to use the new version.", ""),
+        ("Install the downloaded update now?", ""),
+        ("Close remote sessions before installing the update.", ""),
+        ("Cannot check remote sessions. Restart the RustDesk service and retry.", ""),
+        ("Update expired. Check for updates again.", ""),
+        ("Update already in progress", ""),
+        ("Update changed, please check again", ""),
     ].iter().cloned().collect();
 }
