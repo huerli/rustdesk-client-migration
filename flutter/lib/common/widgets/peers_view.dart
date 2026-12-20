@@ -54,6 +54,9 @@ class PeersModelName {
 /// for peer search text, global obs value
 final peerSearchText = "".obs;
 
+Future<void> refreshLanPeers() =>
+    bind.mainSetCommon(key: 'refresh-lan-peers', value: '');
+
 /// for peer sort, global obs value
 RxString? _peerSort;
 RxString get peerSort {
@@ -107,15 +110,19 @@ class _PeersViewState extends State<_PeersView>
 
   final _scrollController = ScrollController();
 
-  _PeersViewState() {
-    _startCheckOnlines();
-  }
+  bool get _desktopLan => isDesktop && widget.peerTabIndex == PeerTabIndex.lan;
 
   @override
   void initState() {
+    super.initState();
     windowManager.addListener(this);
     WidgetsBinding.instance.addObserver(this);
-    super.initState();
+    if (_desktopLan) {
+      // LAN availability is determined by peer replies, not the ID server.
+      bind.mainDiscover();
+    } else {
+      _startCheckOnlines();
+    }
   }
 
   @override
@@ -123,6 +130,7 @@ class _PeersViewState extends State<_PeersView>
     windowManager.removeListener(this);
     WidgetsBinding.instance.removeObserver(this);
     _exit = true;
+    _scrollController.dispose();
     super.dispose();
   }
 
@@ -187,6 +195,27 @@ class _PeersViewState extends State<_PeersView>
       child: Consumer<Peers>(builder: (context, peers, child) {
         if (peers.peers.isEmpty) {
           gFFI.peerTabModel.setCurrentTabCachedPeers([]);
+          if (_desktopLan) {
+            return Center(
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Icon(Icons.explore_outlined,
+                    color: Theme.of(context).colorScheme.primary, size: 40),
+                const SizedBox(height: 10),
+                Text(
+                  translate(peers.discovering
+                      ? 'Searching for LAN devices...'
+                      : 'No devices found on this LAN'),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 8),
+                TextButton.icon(
+                  onPressed: peers.discovering ? null : refreshLanPeers,
+                  icon: const Icon(Icons.refresh, size: 18),
+                  label: Text(translate('Find LAN devices')),
+                ),
+              ]),
+            );
+          }
           return Center(
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
@@ -291,7 +320,7 @@ class _PeersViewState extends State<_PeersView>
                           return buildOnePeer(peers[index], false);
                         }));
 
-            if (updateEvent == UpdateEvent.load) {
+            if (!_desktopLan && updateEvent == UpdateEvent.load) {
               _curPeers.clear();
               _curPeers.addAll(peers.map((e) => e.id));
               _queryOnlines(true);
@@ -360,6 +389,10 @@ class _PeersViewState extends State<_PeersView>
 
   Future<List<Peer>>? matchPeers(
       String searchText, String sortedBy, List<Peer> peers) async {
+    if (_desktopLan) {
+      peers = peers.toList();
+      if (sortedBy == PeerSortType.status) sortedBy = PeerSortType.remoteId;
+    }
     if (widget.peerFilter != null) {
       peers = peers.where((peer) => widget.peerFilter!(peer)).toList();
     }
@@ -392,6 +425,13 @@ class _PeersViewState extends State<_PeersView>
       }
     }
 
+    if (_desktopLan) {
+      peers = [
+        ...peers.where((peer) => peer.online),
+        ...peers.where((peer) => !peer.online),
+      ];
+    }
+
     searchText = searchText.trim();
     if (searchText.isEmpty) {
       return peers;
@@ -401,7 +441,9 @@ class _PeersViewState extends State<_PeersView>
         peers.map((peer) => matchPeer(searchText, peer, widget.peerTabIndex)));
     final filteredList = List<Peer>.empty(growable: true);
     for (var i = 0; i < peers.length; i++) {
-      if (matches[i]) {
+      if (matches[i] ||
+          (_desktopLan &&
+              peers[i].lanAddresses.any((ip) => ip.contains(searchText)))) {
         filteredList.add(peers[i]);
       }
     }
@@ -505,8 +547,10 @@ class DiscoveredPeersView extends BasePeersView {
   @override
   Widget build(BuildContext context) {
     final widget = super.build(context);
-    bind.mainLoadLanPeers();
-    bind.mainDiscover();
+    if (!isDesktop) {
+      bind.mainLoadLanPeers();
+      bind.mainDiscover();
+    }
     return widget;
   }
 }

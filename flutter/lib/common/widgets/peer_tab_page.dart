@@ -250,6 +250,35 @@ class _PeerTabPageState extends State<PeerTabPage>
     );
   }
 
+  Widget _lanRefresh() {
+    final peers = gFFI.lanPeersModel;
+    return ListenableBuilder(
+      listenable: peers,
+      builder: (context, _) => Tooltip(
+        message: translate(peers.discovering
+            ? 'Searching for LAN devices...'
+            : 'Find LAN devices'),
+        child: SizedBox(
+          width: 28,
+          height: 26,
+          child: peers.discovering
+              ? const Center(
+                  child: SizedBox.square(
+                    dimension: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                )
+              : RefreshWidget(
+                  onPressed: refreshLanPeers,
+                  child: Icon(Icons.refresh,
+                      size: 18,
+                      color: Theme.of(context).textTheme.titleLarge?.color),
+                ),
+        ),
+      ),
+    );
+  }
+
   Widget _createPeerViewTypeSwitch(BuildContext context) {
     return PeerViewDropdown();
   }
@@ -591,6 +620,8 @@ class _PeerTabPageState extends State<PeerTabPage>
     final model = Provider.of<PeerTabModel>(context);
     return [
       const PeerSearchBar().marginOnly(right: 13),
+      if (isDesktop && model.currentTab == PeerTabIndex.lan.index)
+        _lanRefresh(),
       _createRefresh(
           index: PeerTabIndex.ab, loading: gFFI.abModel.currentAbLoading),
       _createRefresh(

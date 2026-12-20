@@ -860,5 +860,9 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Update expired. Check for updates again.", "安裝套件已過期，請重新檢查更新。"),
         ("Update already in progress", "已有更新工作正在進行。"),
         ("Update changed, please check again", "可用版本已變更，請重新檢查更新。"),
+        ("Find LAN devices", "搜尋區域網路裝置"),
+        ("Searching for LAN devices...", "正在搜尋區域網路裝置…"),
+        ("No devices found on this LAN", "找不到同一區域網路上的裝置"),
+        ("Copy IP address", "複製 IP 位址"),
     ].iter().cloned().collect();
 }

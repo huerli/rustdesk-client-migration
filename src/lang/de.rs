@@ -860,5 +860,9 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Update expired. Check for updates again.", ""),
         ("Update already in progress", ""),
         ("Update changed, please check again", ""),
+        ("Find LAN devices", "Geräte im LAN suchen"),
+        ("Searching for LAN devices...", "Geräte im LAN werden gesucht…"),
+        ("No devices found on this LAN", "Keine Geräte in diesem LAN gefunden"),
+        ("Copy IP address", "IP-Adresse kopieren"),
     ].iter().cloned().collect();
 }

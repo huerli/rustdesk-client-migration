@@ -155,6 +155,21 @@ class _PeerCardState extends State<_PeerCard>
     return peerTabShowNote(widget.tab) && peer.note.isNotEmpty;
   }
 
+  bool get _desktopLan => isDesktop && widget.tab == PeerTabIndex.lan;
+
+  Widget _lanAddress(Peer peer, TextStyle? style) {
+    final addresses = peer.lanAddresses;
+    return Tooltip(
+      message: addresses.join('\n'),
+      child: Text(
+        addresses.join(' · '),
+        style: style,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+    );
+  }
+
   makeChild(bool isPortrait, Peer peer) {
     final name = hideUsernameOnCard == true
         ? peer.hostname
@@ -207,7 +222,8 @@ class _PeerCardState extends State<_PeerCard>
                   child: Column(
                     children: [
                       Row(children: [
-                        getOnline(isPortrait ? 4 : 8, peer.online),
+                        getOnline(isPortrait ? 4 : 8, peer.online,
+                            lan: _desktopLan),
                         Expanded(
                             child: Text(
                           peer.alias.isEmpty ? formatID(peer.id) : peer.alias,
@@ -232,6 +248,11 @@ class _PeerCardState extends State<_PeerCard>
                               ),
                             ),
                           ),
+                          if (_desktopLan && peer.lanAddresses.isNotEmpty)
+                            Flexible(
+                              child: _lanAddress(peer, greyStyle)
+                                  .paddingOnly(left: 4),
+                            ),
                           if (showNote)
                             Expanded(
                               child: Tooltip(
@@ -304,6 +325,7 @@ class _PeerCardState extends State<_PeerCard>
 
   Widget _buildPeerCard(
       BuildContext context, Peer peer, Rx<BoxDecoration?> deco) {
+    final showAddress = _desktopLan && peer.lanAddresses.isNotEmpty;
     hideUsernameOnCard ??=
         bind.mainGetBuildinOption(key: kHideUsernameOnCard) == 'Y';
     final name = hideUsernameOnCard == true
@@ -336,8 +358,8 @@ class _PeerCardState extends State<_PeerCard>
                             children: [
                               Container(
                                 padding: const EdgeInsets.all(6),
-                                child:
-                                    getPlatformImage(peer.platform, size: 60),
+                                child: getPlatformImage(peer.platform,
+                                    size: showAddress ? 46 : 60),
                               ),
                               Row(
                                 children: [
@@ -357,6 +379,11 @@ class _PeerCardState extends State<_PeerCard>
                                   ),
                                 ],
                               ),
+                              if (showAddress)
+                                _lanAddress(
+                                    peer,
+                                    const TextStyle(
+                                        color: Colors.white, fontSize: 12)),
                               if (_showNote(peer))
                                 Row(
                                   children: [
@@ -389,7 +416,7 @@ class _PeerCardState extends State<_PeerCard>
                     children: [
                       Expanded(
                           child: Row(children: [
-                        getOnline(8, peer.online),
+                        getOnline(8, peer.online, lan: _desktopLan),
                         Expanded(
                             child: Text(
                           peer.alias.isEmpty ? formatID(peer.id) : peer.alias,
@@ -1259,6 +1286,19 @@ class DiscoveredPeerCard extends BasePeerCard {
 
     final menuItems = await _buildConnectionMenuItems(context);
     menuItems.add(MenuEntryDivider());
+    if (isDesktop && peer.lanAddresses.isNotEmpty) {
+      menuItems.add(MenuEntryButton<String>(
+        childBuilder: (TextStyle? style) =>
+            Text(translate('Copy IP address'), style: style),
+        proc: () async {
+          await Clipboard.setData(
+              ClipboardData(text: peer.lanAddresses.join('\n')));
+          showToast(translate('Copied'));
+        },
+        padding: menuPadding,
+        dismissOnClicked: true,
+      ));
+    }
     menuItems.add(_wolAction(peer.id));
     if (isWindows) {
       menuItems.add(_createShortCutAction(peer.id));
@@ -1572,14 +1612,19 @@ void _rdpDialog(String id) async {
   });
 }
 
-Widget getOnline(double rightPadding, bool online) {
+Widget getOnline(double rightPadding, bool online, {bool lan = false}) {
   return Tooltip(
       message: translate(online ? 'Online' : 'Offline'),
       waitDuration: const Duration(seconds: 1),
       child: Padding(
           padding: EdgeInsets.fromLTRB(0, 4, rightPadding, 4),
           child: CircleAvatar(
-              radius: 3, backgroundColor: online ? Colors.green : kColorWarn)));
+              radius: 3,
+              backgroundColor: online
+                  ? Colors.green
+                  : lan
+                      ? Colors.grey
+                      : kColorWarn)));
 }
 
 Widget build_more(BuildContext context,

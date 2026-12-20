@@ -19,6 +19,8 @@ class Peer {
   String rdpUsername;
   bool online = false;
   String ipAddresses = '';
+  List<String> get lanAddresses =>
+      online && ipAddresses.isNotEmpty ? ipAddresses.split(',') : const [];
   String loginName; //login username
   String device_group_name;
   String note;
@@ -184,6 +186,7 @@ class Peers extends ChangeNotifier {
   List<String> restPeerIds = List.empty(growable: true);
   final GetInitPeers? getInitPeers;
   UpdateEvent event = UpdateEvent.load;
+  bool discovering = false;
   static const _cbQueryOnlines = 'callback_query_onlines';
 
   Peers(
@@ -250,6 +253,9 @@ class Peers extends ChangeNotifier {
   }
 
   void _updatePeers(Map<String, dynamic> evt) {
+    if (loadEvent == 'load_lan_peers') {
+      discovering = evt['discovering'] == 'true';
+    }
     final onlineStates = _getOnlineStates();
     if (getInitPeers != null) {
       peers = getInitPeers?.call() ?? [];
@@ -288,7 +294,9 @@ class Peers extends ChangeNotifier {
         final decoded = Peer.fromJson(peer as Map<String, dynamic>);
         if (loadEvent == 'load_lan_peers') {
           decoded.online = peer['online'] == 'true';
-          decoded.ipAddresses = peer['ip_addresses'] ?? '';
+          final addresses = (peer['ip_addresses'] as String? ?? '').split(',')
+            ..sort();
+          decoded.ipAddresses = addresses.join(',');
         }
         return decoded;
       }).toList();

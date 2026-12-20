@@ -1622,6 +1622,8 @@ pub fn main_load_fav_peers() {
 pub fn main_load_lan_peers() {
     let data = HashMap::from([
         ("name", "load_lan_peers".to_owned()),
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        ("discovering", crate::lan::is_discovering().to_string()),
         (
             "peers",
             serde_json::to_string(&get_lan_peers()).unwrap_or_default(),
@@ -2882,6 +2884,13 @@ fn verified_update_artifact_for_release_page_url(
 }
 
 pub fn main_set_common(_key: String, _value: String) {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    if _key == "refresh-lan-peers" {
+        if !config::is_incoming_only() && get_local_option("disable-discovery-panel".into()) != "Y" {
+            crate::lan::refresh();
+        }
+        return;
+    }
     #[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
     if crate::updater::toolbox::set(&_key, &_value) {
         return;

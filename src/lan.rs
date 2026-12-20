@@ -8,18 +8,28 @@ use hbb_common::{
     log,
     protobuf::Message as _,
     rendezvous_proto::*,
-    tokio::{
-        self,
-        sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender},
-    },
     ResultType,
 };
+#[cfg(any(target_os = "android", target_os = "ios"))]
+use hbb_common::tokio::{
+    self,
+    sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender},
+};
 
+use std::net::{IpAddr, SocketAddr, ToSocketAddrs, UdpSocket};
+#[cfg(any(target_os = "android", target_os = "ios"))]
 use std::{
     collections::{HashMap, HashSet},
-    net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs, UdpSocket},
+    net::Ipv4Addr,
     time::Instant,
 };
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod desktop;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub(crate) use desktop::discover;
+#[cfg(all(feature = "flutter", not(any(target_os = "android", target_os = "ios"))))]
+pub(crate) use desktop::{is_discovering, refresh};
 
 type Message = RendezvousMessage;
 
@@ -73,6 +83,7 @@ pub(super) fn start_listening() -> ResultType<()> {
     }
 }
 
+#[cfg(any(target_os = "android", target_os = "ios"))]
 #[tokio::main(flavor = "current_thread")]
 pub async fn discover() -> ResultType<()> {
     let sockets = send_query()?;
@@ -161,6 +172,7 @@ fn get_ipaddr_by_peer<A: ToSocketAddrs>(peer: A) -> Option<IpAddr> {
     };
 }
 
+#[cfg(any(target_os = "android", target_os = "ios"))]
 fn create_broadcast_sockets() -> Vec<UdpSocket> {
     let mut ipv4s = Vec::new();
     // TODO: maybe we should use a better way to get ipv4 addresses.
@@ -185,6 +197,7 @@ fn create_broadcast_sockets() -> Vec<UdpSocket> {
     sockets
 }
 
+#[cfg(any(target_os = "android", target_os = "ios"))]
 fn send_query() -> ResultType<Vec<UdpSocket>> {
     let sockets = create_broadcast_sockets();
     if sockets.is_empty() {
@@ -218,6 +231,7 @@ fn send_query() -> ResultType<Vec<UdpSocket>> {
     Ok(sockets)
 }
 
+#[cfg(any(target_os = "android", target_os = "ios"))]
 fn wait_response(
     socket: UdpSocket,
     timeout: Option<std::time::Duration>,
@@ -295,6 +309,7 @@ fn wait_response(
     Ok(())
 }
 
+#[cfg(any(target_os = "android", target_os = "ios"))]
 fn spawn_wait_responses(sockets: Vec<UdpSocket>) -> UnboundedReceiver<config::DiscoveryPeer> {
     let (tx, rx) = unbounded_channel::<_>();
     for socket in sockets {
@@ -310,6 +325,7 @@ fn spawn_wait_responses(sockets: Vec<UdpSocket>) -> UnboundedReceiver<config::Di
     rx
 }
 
+#[cfg(any(target_os = "android", target_os = "ios"))]
 async fn handle_received_peers(mut rx: UnboundedReceiver<config::DiscoveryPeer>) -> ResultType<()> {
     let mut peers = config::LanPeers::load().peers;
     peers.iter_mut().for_each(|peer| {
