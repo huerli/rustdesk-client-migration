@@ -2852,11 +2852,8 @@ pub fn main_get_common_sync(key: String) -> SyncReturn<String> {
         };
         return SyncReturn(response.to_string());
     }
-    // Keep checks and transfer creation on the asynchronous FFI path.
-    if key == "toolbox-check-update"
-        || key.starts_with("toolbox-download-")
-        || key.starts_with("verified-download-url-")
-    {
+    // Creating the native update window needs the Flutter UI thread to keep pumping events.
+    if key.starts_with("toolbox-update-dialog-") || key.starts_with("verified-download-url-") {
         return SyncReturn("error:unsupported".to_owned());
     }
     SyncReturn(main_get_common(key))
@@ -2889,10 +2886,6 @@ pub fn main_set_common(_key: String, _value: String) {
         if !config::is_incoming_only() && get_local_option("disable-discovery-panel".into()) != "Y" {
             crate::lan::refresh();
         }
-        return;
-    }
-    #[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
-    if crate::updater::toolbox::set(&_key, &_value) {
         return;
     }
     #[cfg(target_os = "windows")]

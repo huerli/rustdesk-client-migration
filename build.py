@@ -340,10 +340,13 @@ def get_features(args):
     return features
 
 
-def generate_control_file(version):
+def generate_control_file(version, *, flutter=False):
     control_file_path = "../res/DEBIAN/control"
     system2('/bin/rm -rf %s' % control_file_path)
 
+    extra = get_deb_extra_depends()
+    if flutter and get_deb_arch() == 'amd64':
+        extra += ', libwebkit2gtk-4.1-0 (>= 2.38)'
     content = """Package: rustdesk
 Section: net
 Priority: optional
@@ -357,7 +360,7 @@ Conflicts: rustdesk-unattended-wayland
 Replaces: rustdesk-unattended-wayland
 Description: A remote control software.
 
-""" % (version, get_deb_arch(), get_deb_extra_depends())
+""" % (version, get_deb_arch(), extra)
     file = open(control_file_path, "w")
     file.write(content)
     file.close()
@@ -698,7 +701,7 @@ def build_flutter_deb(version, features):
         stage_libdrmtap_into_deb(build_libdrmtap_so())
 
     system2('mkdir -p tmpdeb/DEBIAN')
-    generate_control_file(version)
+    generate_control_file(version, flutter=True)
     system2('cp -a ../res/DEBIAN/* tmpdeb/DEBIAN/')
     md5_file_folder("tmpdeb/")
     # The service and its libraries must not inherit the build user's UID/GID.

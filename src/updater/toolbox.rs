@@ -1,11 +1,17 @@
 use crate::common::SOFTWARE_UPDATE_URL;
 use serde_json::{json, Value};
-use std::{
-    path::Path,
-    sync::{mpsc, Mutex},
-    time::Duration,
-};
+use std::path::Path;
 use toolbox_updater as updater;
+
+mod dialog;
+#[cfg(windows)]
+mod downloads;
+#[cfg(windows)]
+pub(crate) use downloads::clean_abandoned;
+#[cfg(windows)]
+use downloads::DownloadRoot;
+#[cfg(target_os = "linux")]
+use tempfile::TempDir as DownloadRoot;
 
 const CONFIG: updater::UpdaterConfig = updater::UpdaterConfig {
     slug: "rustdesk-client-migration",
@@ -20,8 +26,52 @@ const CONFIG: updater::UpdaterConfig = updater::UpdaterConfig {
 
 type Result<T> = std::result::Result<T, String>;
 
-fn latest() -> Result<(Value, String)> {
-    let info = updater::check_update(&CONFIG, crate::VERSION, &|| Ok(()))?;
+// Startup and dialog checks can overlap in one process. Once the last
+// caller leaves, the next check gets fresh data.
+fn shared_check(cancel: &dyn Fn() -> Result<()>) -> Result<Value> {
+    use std::sync::{Arc, Mutex, TryLockError, Weak};
+    type Check = Mutex<Option<Result<Value>>>;
+    static ACTIVE: Mutex<Weak<Check>> = Mutex::new(Weak::new());
+
+    let check = {
+        let mut slot = ACTIVE.lock().map_err(|e| e.to_string())?;
+        slot.upgrade().unwrap_or_else(|| {
+            let check = Arc::new(Check::new(None));
+            *slot = Arc::downgrade(&check);
+            check
+        })
+    };
+    loop {
+        cancel()?;
+        match check.try_lock() {
+            Ok(mut result) => {
+                if let Some(info) = result.as_ref() {
+                    return info.clone();
+                }
+                let info = updater::check_update(&CONFIG, crate::VERSION, &|| {
+                    // Closing the first dialog must not cancel another caller.
+                    if Arc::strong_count(&check) > 1 {
+                        Ok(())
+                    } else {
+                        cancel()
+                    }
+                });
+                // A caller arriving during cancellation can start a fresh check.
+                if info.is_ok() || cancel().is_ok() {
+                    *result = Some(info.clone());
+                }
+                return info;
+            }
+            Err(TryLockError::WouldBlock) => {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            Err(TryLockError::Poisoned(e)) => return Err(e.to_string()),
+        }
+    }
+}
+
+fn latest(cancel: &dyn Fn() -> Result<()>) -> Result<(Value, String)> {
+    let info = shared_check(cancel)?;
     if info["status"] != "available" || info["supported"] != true {
         return Ok((info, String::new()));
     }
@@ -35,11 +85,12 @@ fn latest() -> Result<(Value, String)> {
 }
 
 pub fn check() -> Result<()> {
-    check_now().map(|_| ())
+    check_now(&|| Ok(())).map(|_| ())
 }
 
-fn check_now() -> Result<Value> {
-    let (mut info, url) = latest()?;
+fn check_now(cancel: &dyn Fn() -> Result<()>) -> Result<Value> {
+    let (mut info, url) = latest(cancel)?;
+    cancel()?;
     *SOFTWARE_UPDATE_URL.lock().map_err(|e| e.to_string())? = url.clone();
     emit(json!({"name":"check_software_update_finish", "url": url}));
     info["url"] = Value::String(url);
@@ -48,6 +99,17 @@ fn check_now() -> Result<Value> {
 
 fn emit(event: Value) {
     let _ = crate::flutter::push_global_event(crate::flutter::APP_TYPE_MAIN, event.to_string());
+}
+
+fn clear_installed(url: &str) {
+    let Ok(mut current) = SOFTWARE_UPDATE_URL.lock() else {
+        return;
+    };
+    if *current == url {
+        current.clear();
+        drop(current);
+        emit(json!({"name":"check_software_update_finish", "url":""}));
+    }
 }
 
 fn offered_version(url: &str) -> Result<String> {
@@ -123,12 +185,16 @@ fn restart_linux_client() -> std::io::Result<()> {
     Err(Command::new("/usr/bin/rustdesk").exec())
 }
 
-fn install(root: tempfile::TempDir, version: &str, package: &Value, automatic: bool) -> Result<()> {
+fn install(
+    root: &Path,
+    version: &str,
+    package: &Value,
+    automatic: bool,
+) -> Result<updater::InstallOutcome> {
     let path = package["installer_path"]
         .as_str()
         .ok_or("Missing installer")?;
-    let verified =
-        updater::verify_downloaded(&CONFIG, root.path(), version, Path::new(path), &|| Ok(()))?;
+    let verified = updater::verify_downloaded(&CONFIG, root, version, Path::new(path), &|| Ok(()))?;
     // Only a foreground download has explicit consent to interrupt a session.
     if automatic
         && (!super::has_no_active_conns()
@@ -146,35 +212,27 @@ fn install(root: tempfile::TempDir, version: &str, package: &Value, automatic: b
         } else {
             crate::platform::update_to_verified(path, hash, size)
         };
-        result.map_err(|e| e.to_string())
+        result
+            .map(|_| updater::InstallOutcome::ExitApp)
+            .map_err(|e| e.to_string())
     }
     #[cfg(target_os = "linux")]
     {
         let _ = verified;
-        if updater::launch_installer(&CONFIG, Path::new(path))?
-            == updater::InstallOutcome::RestartApp
-        {
-            // exec skips destructors, so release the downloaded files first.
-            drop(root);
-            if let Err(err) = restart_linux_client() {
-                hbb_common::log::error!("Update installed, failed to restart RustDesk: {err}");
-            }
-        }
-        // The existing installed event prompts for a manual restart if exec failed.
-        Ok(())
+        updater::launch_installer(&CONFIG, Path::new(path))
     }
 }
 
 #[cfg(windows)]
 pub fn automatic(enabled: impl Fn() -> bool) -> Result<()> {
-    let (info, url) = latest()?;
+    let (info, url) = latest(&|| Ok(()))?;
     if url.is_empty() {
         return Ok(());
     }
     let version = info["latest_version"]
         .as_str()
         .ok_or("Invalid release version")?;
-    let root = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let root = DownloadRoot::new().map_err(|e| e.to_string())?;
     let cancel = || {
         if enabled() && super::has_no_active_conns() {
             Ok(())
@@ -184,129 +242,15 @@ pub fn automatic(enabled: impl Fn() -> bool) -> Result<()> {
     };
     let package = updater::download_update(&CONFIG, root.path(), version, &cancel, &|_| {})?;
     cancel()?;
-    install(root, version, &package, true)
-}
-
-// One bounded transfer per GUI process. The worker owns the temporary directory,
-// including while Flutter displays the existing install confirmation.
-struct Job {
-    id: String,
-    progress: Value,
-    confirm: Option<mpsc::SyncSender<()>>,
-}
-static JOB: Mutex<Option<Job>> = Mutex::new(None);
-
-fn with_job<T>(id: &str, f: impl FnOnce(&mut Job) -> T) -> Result<T> {
-    let mut guard = JOB.lock().map_err(|e| e.to_string())?;
-    guard
-        .as_mut()
-        .filter(|job| job.id == id)
-        .map(f)
-        .ok_or_else(|| "Downloader not found".into())
-}
-
-fn remove(id: &str) {
-    if let Ok(mut guard) = JOB.lock() {
-        if guard.as_ref().is_some_and(|job| job.id == id) {
-            *guard = None;
-        }
-    }
-}
-
-fn download(id: &str, version: &str, confirm: mpsc::Receiver<()>) -> Result<()> {
-    let root = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let package = updater::download_update(
-        &CONFIG,
-        root.path(),
-        version,
-        &|| with_job(id, |_| ()),
-        &|progress| {
-            if let (Some(current), Some(total)) =
-                (progress["current"].as_u64(), progress["total"].as_u64())
-            {
-                let _ = with_job(id, |job| {
-                    job.progress =
-                        json!({"downloaded_size":current,"total_size":total,"finished":false})
-                });
-            }
-        },
-    )?;
-    let size = package["size"].as_u64().ok_or("Invalid download size")?;
-    with_job(id, |job| {
-        job.progress = json!({"downloaded_size":size,"total_size":size,"finished":true})
-    })?;
-    if confirm.recv_timeout(Duration::from_secs(120)).is_ok() {
-        with_job(id, |_| ())?;
-        match install(root, version, &package, false) {
-            Ok(()) => emit(json!({"name":"update-me","installed":cfg!(target_os = "linux")})),
-            Err(error) => emit(json!({"name":"update-me","error":error})),
-        }
-    }
-    Ok(())
-}
-
-fn start(url: &str) -> Result<String> {
-    let version = offered_version(url)?;
-    let id = format!("toolbox-{}", uuid::Uuid::new_v4());
-    let (tx, rx) = mpsc::sync_channel(1);
-    let mut guard = JOB.lock().map_err(|e| e.to_string())?;
-    if guard
-        .as_ref()
-        .is_some_and(|job| job.progress["error"].is_null())
-    {
-        return Err("Update already in progress".into());
-    }
-    let worker_id = id.clone();
-    std::thread::Builder::new()
-        .name("toolbox-update".into())
-        .spawn(move || match download(&worker_id, &version, rx) {
-            Ok(()) => remove(&worker_id),
-            Err(error) => {
-                let _ = with_job(&worker_id, |job| job.progress = json!({"error":error}));
-            }
-        })
-        .map_err(|e| e.to_string())?;
-    *guard = Some(Job {
-        id: id.clone(),
-        progress: json!({"downloaded_size":0,"finished":false}),
-        confirm: Some(tx),
-    });
-    Ok(id)
+    install(root.path(), version, &package, true).map(|_| ())
 }
 
 pub fn get(key: &str) -> Option<String> {
-    let result = if key == "toolbox-updater" {
-        Ok("true".to_owned())
-    } else if key == "toolbox-check-update" {
-        check_now().map(|info| info.to_string())
-    } else if let Some(url) = key.strip_prefix("toolbox-download-") {
-        start(url)
-    } else if let Some(url) = key.strip_prefix("verified-download-url-") {
-        offered_version(url).map(|_| url.to_owned())
-    } else {
-        let id = key.strip_prefix("download-data-")?;
-        if !id.starts_with("toolbox-") {
-            return None;
-        }
-        with_job(id, |job| job.progress.to_string())
+    let result = match key {
+        "toolbox-updater" => return Some("true".into()),
+        "toolbox-update-dialog-dark" => dialog::open(true),
+        "toolbox-update-dialog-light" => dialog::open(false),
+        _ => return None,
     };
-    Some(result.unwrap_or_else(|e| format!("error:{e}")))
-}
-
-pub fn set(key: &str, value: &str) -> bool {
-    match key {
-        "cancel-downloader" if value.starts_with("toolbox-") => remove(value),
-        "update-me" if value.starts_with("toolbox-") => {
-            // Confirmation belongs to one transfer, even when the same URL is retried.
-            let sent = with_job(value, |job| {
-                job.progress["finished"] == true
-                    && job.confirm.take().is_some_and(|tx| tx.try_send(()).is_ok())
-            });
-            if !matches!(sent, Ok(true)) {
-                emit(json!({"name":key,"error":"Update expired. Check for updates again."}));
-            }
-        }
-        _ => return false,
-    }
-    true
+    Some(result.map_or_else(|e| format!("error:{e}"), |_| String::new()))
 }

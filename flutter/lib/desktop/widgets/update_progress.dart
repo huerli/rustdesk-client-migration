@@ -42,64 +42,19 @@ class ToolboxUpdateButton extends StatelessWidget {
   }
 }
 
-Future<Map<String, dynamic>> _checkToolboxUpdate() async {
-  final raw = await bind.mainGetCommon(key: 'toolbox-check-update');
-  if (raw.startsWith('error:')) throw raw.substring(6);
-  return jsonDecode(raw) as Map<String, dynamic>;
-}
-
 Future<void> _showToolboxUpdate(BuildContext context) async {
-  // Subscribe in the same frame that starts the request, even on a fast error.
-  Future<Map<String, dynamic>>? check;
-  final selected = await showDialog<String>(
-    context: context,
-    builder: (context) => StatefulBuilder(
-      builder: (context, refresh) => FutureBuilder<Map<String, dynamic>>(
-        future: check ??= _checkToolboxUpdate(),
-        builder: (context, snapshot) {
-          final checking = snapshot.connectionState != ConnectionState.done;
-          final info = snapshot.data;
-          final url = info?['url'] as String? ?? '';
-          final available = isToolboxUpdate(url);
-          final notes = info?['notes'] as String? ?? '';
-          void close() => Navigator.pop(context);
-          return CustomAlertDialog(
-            title: Text(translate('Check for updates')),
-            content: checking
-                ? const SizedBox(width: 320, child: LinearProgressIndicator())
-                : snapshot.hasError
-                    ? Text(snapshot.error.toString())
-                    : Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('${translate('Version')}  v${info?['current_version']}'
-                              '${available ? " → v${info?['latest_version']}" : ""}'),
-                          const SizedBox(height: 10),
-                          Text(translate(available
-                              ? 'New version available'
-                              : info?['status'] == 'no_release'
-                                  ? 'No installer for this platform'
-                                  : 'No updates available')),
-                          if (available && notes.isNotEmpty)
-                            SelectableText(notes).paddingOnly(top: 10),
-                        ],
-                      ),
-            onCancel: close,
-            actions: [
-              dialogButton('Close', onPressed: close, isOutline: true),
-              if (!checking && snapshot.hasError)
-                dialogButton('Retry', onPressed: () => refresh(() => check = null)),
-              if (!checking && available)
-                dialogButton('Download new version',
-                    onPressed: () => Navigator.pop(context, url)),
-            ],
-          );
-        },
-      ),
-    ),
-  );
-  if (selected != null) await handleUpdate(selected);
+  final dark = Theme.of(context).brightness == Brightness.dark;
+  try {
+    final result = await bind.mainGetCommon(
+        key: dark
+            ? 'toolbox-update-dialog-dark'
+            : 'toolbox-update-dialog-light');
+    if (result.startsWith('error:')) {
+      _showUpdateError('', result.substring(6));
+    }
+  } catch (error) {
+    _showUpdateError('', error.toString());
+  }
 }
 
 Future<void> _handleUpdateMe(
@@ -107,10 +62,6 @@ Future<void> _handleUpdateMe(
   platformFFI.unregisterEventHandler(_eventKeyUpdateMe, _eventKeyUpdateMe);
   if (evt.containsKey('error')) {
     _showUpdateError(releasePageUrl, evt['error'] as String);
-  } else if (evt['installed'] == true && isToolboxUpdate(releasePageUrl)) {
-    stateGlobal.updateUrl.value = '';
-    msgBox(gFFI.sessionId, 'custom-nocancel-nook-hasclose', 'Update',
-        'Restart the app to use the new version.', '', gFFI.dialogManager);
   }
 }
 
@@ -148,10 +99,6 @@ Future<void> handleUpdate(String releasePageUrl) async {
         actions: [
           dialogButton('Cancel', onPressed: () async {
             onCanceled.value();
-            if (isToolboxUpdate(releasePageUrl)) {
-              close();
-              return;
-            }
             await bind.mainSetCommon(
                 key: 'cancel-downloader', value: downloadId.value);
             // Wait for the downloader to be removed.
@@ -201,7 +148,7 @@ void _showUpdateError(String releasePageUrl, String error) {
   debugPrint('Update error: $error');
   gFFI.dialogManager.dismissAll();
   msgBox(gFFI.sessionId, 'custom-nocancel-nook-hasclose', 'Error', error,
-      isToolboxUpdate(releasePageUrl) ? '' : releasePageUrl, gFFI.dialogManager);
+      releasePageUrl, gFFI.dialogManager);
 }
 
 class UpdateProgress extends StatefulWidget {
@@ -231,10 +178,6 @@ class UpdateProgressState extends State<UpdateProgress> {
   void initState() {
     super.initState();
     widget.onCanceled.value = _cancel;
-    if (isToolboxUpdate(widget.releasePageUrl)) {
-      _startToolboxDownload(widget.downloadUrl);
-      return;
-    }
     platformFFI.registerEventHandler(_eventKeyDownloadNewVersion,
         _eventKeyDownloadNewVersion, handleDownloadNewVersion,
         replace: true);
@@ -244,10 +187,8 @@ class UpdateProgressState extends State<UpdateProgress> {
   @override
   void dispose() {
     _cancel();
-    if (!isToolboxUpdate(widget.releasePageUrl)) {
-      platformFFI.unregisterEventHandler(
-          _eventKeyDownloadNewVersion, _eventKeyDownloadNewVersion);
-    }
+    platformFFI.unregisterEventHandler(
+        _eventKeyDownloadNewVersion, _eventKeyDownloadNewVersion);
     super.dispose();
   }
 
@@ -255,29 +196,6 @@ class UpdateProgressState extends State<UpdateProgress> {
     if (_cancelled) return;
     _cancelled = true;
     cancelQueryTimer();
-    if (!_downloadFinished && widget.downloadId.value.startsWith('toolbox-')) {
-      bind.mainSetCommon(key: 'cancel-downloader', value: widget.downloadId.value);
-    }
-  }
-
-  Future<void> _startToolboxDownload(String url) async {
-    try {
-      final id = await bind.mainGetCommon(key: 'toolbox-download-$url');
-      if (_cancelled || !mounted) {
-        // Cancel can happen before Rust has returned the transfer id.
-        if (id.startsWith('toolbox-')) {
-          await bind.mainSetCommon(key: 'cancel-downloader', value: id);
-        }
-        return;
-      }
-      if (id.startsWith('error:')) {
-        _onError(id.substring(6));
-        return;
-      }
-      _startPolling(id);
-    } catch (error) {
-      if (mounted && !_cancelled) _onError(error.toString());
-    }
   }
 
   void _startPolling(String id) {
@@ -332,8 +250,7 @@ class UpdateProgressState extends State<UpdateProgress> {
     }
 
     final List<Widget> buttons = [
-      if (!isToolboxUpdate(releasePageUrl))
-        dialogButton('Download', onPressed: jumplink),
+      dialogButton('Download', onPressed: jumplink),
       dialogButton('Retry', onPressed: retry),
       dialogButton('Close', onPressed: close),
     ];
@@ -342,8 +259,7 @@ class UpdateProgressState extends State<UpdateProgress> {
       (setState, close, context) => CustomAlertDialog(
         title: null,
         content: SelectionArea(
-            child: msgboxContent(msgBoxType, msgBoxTitle,
-                isToolboxUpdate(releasePageUrl) ? error : msgBoxText)),
+            child: msgboxContent(msgBoxType, msgBoxTitle, msgBoxText)),
         actions: buttons,
       ),
       tag: '$msgBoxType-$msgBoxTitle-$msgBoxTitle',
@@ -389,10 +305,8 @@ class UpdateProgressState extends State<UpdateProgress> {
           _totalSize != null &&
           _downloadedSize >= _totalSize!) {
         cancelQueryTimer();
-        if (!isToolboxUpdate(widget.releasePageUrl)) {
-          bind.mainSetCommon(
-              key: 'remove-downloader', value: widget.downloadId.value);
-        }
+        bind.mainSetCommon(
+            key: 'remove-downloader', value: widget.downloadId.value);
         if (_totalSize == 0) {
           _onError('The download file size is 0.');
         } else {
@@ -407,53 +321,17 @@ class UpdateProgressState extends State<UpdateProgress> {
 
   Future<void> updateMsgBox() async {
     final releasePageUrl = widget.releasePageUrl;
-    final toolbox = isToolboxUpdate(releasePageUrl);
-    final value = toolbox ? widget.downloadId.value as String : widget.downloadUrl;
     Future<void> submit() async {
       platformFFI.registerEventHandler(_eventKeyUpdateMe, _eventKeyUpdateMe,
           (evt) => _handleUpdateMe(releasePageUrl, evt),
           replace: true);
       try {
-        await bind.mainSetCommon(key: 'update-me', value: value);
+        await bind.mainSetCommon(key: 'update-me', value: widget.downloadUrl);
       } catch (error) {
-        platformFFI.unregisterEventHandler(_eventKeyUpdateMe, _eventKeyUpdateMe);
+        platformFFI.unregisterEventHandler(
+            _eventKeyUpdateMe, _eventKeyUpdateMe);
         _showUpdateError(releasePageUrl, error.toString());
       }
-    }
-
-    if (toolbox) {
-      gFFI.dialogManager.dismissAll();
-      final confirmed = await gFFI.dialogManager.show<bool>(
-        (setState, close, context) => CustomAlertDialog(
-          title: Text(translate('{$appName} Update')),
-          // A new connection can start while this confirmation is open.
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(translate('Install the downloaded update now?')),
-              const SizedBox(height: 10),
-              Text(translate(
-                  'Installing the update will disconnect active remote sessions. Reconnect after the update finishes.')),
-            ],
-          ),
-          onCancel: () => close(false),
-          actions: [
-            OutlinedButton(
-              autofocus: true,
-              onPressed: () => close(false),
-              child: Text(translate('Cancel')),
-            ),
-            dialogButton('Install', onPressed: () => close(true)),
-          ],
-        ),
-      );
-      if (confirmed == true) {
-        await submit();
-      } else {
-        await bind.mainSetCommon(key: 'cancel-downloader', value: value);
-      }
-      return;
     }
 
     msgBox(
