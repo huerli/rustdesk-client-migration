@@ -296,12 +296,29 @@ impl<T: Subscriber + From<ConnInner>> ServiceTmpl<T> {
         F: 'static + FnMut(Svc) -> ResultType<()> + Send,
         Svc: 'static + Clone + Send + DerefMut<Target = ServiceTmpl<T>>,
     {
+        Self::run_with_scope(svc, callback, || (), |_| ());
+    }
+
+    // Construct thread-affine resources on the worker, outside the restart
+    // loop, and drop them on that same worker before its thread exits.
+    // Notify once when a group of subscribed runs ends, including shutdown.
+    pub(super) fn run_with_scope<F, Svc, Scope>(
+        svc: &Svc,
+        mut callback: F,
+        enter: impl 'static + FnOnce() -> Scope + Send,
+        on_idle: impl 'static + Fn(&Svc) + Send,
+    ) where
+        F: 'static + FnMut(Svc) -> ResultType<()> + Send,
+        Svc: 'static + Clone + Send + DerefMut<Target = ServiceTmpl<T>>,
+    {
         let sp = svc.clone();
-        let mut callback = callback;
         let thread = thread::spawn(move || {
+            let _scope = enter();
             let mut error_timeout = HIBERNATE_TIMEOUT;
+            let mut was_subscribed = false;
             while sp.active() {
                 if sp.has_subscribes() {
+                    was_subscribed = true;
                     log::debug!("Enter {} service inner loop", sp.name());
                     let tm = time::Instant::now();
                     if let Err(err) = callback(sp.clone()) {
@@ -320,8 +337,14 @@ impl<T: Subscriber + From<ConnInner>> ServiceTmpl<T> {
                     } else {
                         log::debug!("Exit {} service inner loop", sp.name());
                     }
+                } else if was_subscribed {
+                    on_idle(&sp);
+                    was_subscribed = false;
                 }
                 thread::sleep(time::Duration::from_millis(HIBERNATE_TIMEOUT));
+            }
+            if was_subscribed {
+                on_idle(&sp);
             }
             log::info!("Service {} exit", sp.name());
         });

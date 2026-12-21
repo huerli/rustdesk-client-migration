@@ -297,5 +297,7 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("login-wayland-drm-tip", "To access the Wayland login screen, try DRM screen capture or switch it to X11."),
         ("unicode-input-tip", "Capture Unicode text sent by tools such as KeePassXC Auto-Type. Requires input source 1."),
         ("tun-bypass-tip", "Prefer a physical network adapter for new connections when a Clash or Mihomo TUN adapter is detected. Explicit proxy settings still apply."),
+        ("frame_timing_short", "Cap/Enc/Q/Dec/Submit"),
+        ("frame_timing_note", "One-second averages. Capture includes waiting and conversion. Send queue is averaged across displays. Submit excludes screen refresh. A dash means no sample."),
     ].iter().cloned().collect();
 }

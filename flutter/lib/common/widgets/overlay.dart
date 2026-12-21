@@ -10,6 +10,7 @@ import '../../consts.dart';
 import '../../desktop/widgets/tabbar_widget.dart';
 import '../../models/chat_model.dart';
 import '../../models/model.dart';
+import '../../models/video_timing.dart';
 import 'chat_page.dart';
 
 class DraggableChatWindow extends StatelessWidget {
@@ -562,6 +563,44 @@ class QualityMonitor extends StatelessWidget {
   final QualityMonitorModel qualityMonitorModel;
   QualityMonitor(this.qualityMonitorModel);
 
+  Widget _timing(BuildContext context, Map<int, VideoTiming?> timings) {
+    // The floating monitor must stay compact in multi-screen mode. Show
+    // the busiest receive queue here and all screens in session details.
+    final entry = timings.entries.reduce(
+        (a, b) => (a.value?.queue ?? -1) >= (b.value?.queue ?? -1) ? a : b);
+    final sample = entry.value;
+    final size = MediaQuery.sizeOf(context);
+    const style = TextStyle(fontSize: 12, color: Colors.white);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Divider(height: 8, color: Colors.white38),
+        AutoSizeText(
+          '#${entry.key + 1}  ${sample?.path ?? translate("Idle")}'
+          '${sample == null ? "" : "   ${translate('Skipped')} ${sample.skipped}"}',
+          style: style,
+          maxLines: 1,
+          textAlign: TextAlign.center,
+        ),
+        if (size.width >= 480 && size.height >= 360 && sample != null)
+          AutoSizeText(
+            '${translate("frame_timing_short")} '
+            '${[
+              sample.capture,
+              sample.encode,
+              sample.queue,
+              sample.decode,
+              sample.submit
+            ].map(VideoTiming.ms).join("/")} ms',
+            style: style,
+            maxLines: 1,
+            minFontSize: 9,
+            textAlign: TextAlign.center,
+          ),
+      ],
+    );
+  }
+
   Widget _row(String info, String? value, {Color? rightColor}) {
     return Row(
       children: [
@@ -588,7 +627,7 @@ class QualityMonitor extends StatelessWidget {
           builder: (context, qualityMonitorModel, child) => qualityMonitorModel
                   .show
               ? Container(
-                  constraints: BoxConstraints(maxWidth: 200),
+                  constraints: BoxConstraints(maxWidth: isWindows ? 240 : 200),
                   padding: const EdgeInsets.all(8),
                   color: MyTheme.canvasColor.withAlpha(150),
                   child: Column(
@@ -596,19 +635,17 @@ class QualityMonitor extends StatelessWidget {
                     children: [
                       _row("Speed", qualityMonitorModel.data.speed ?? '-'),
                       _row("FPS", qualityMonitorModel.data.fps ?? '-'),
-                      // let delay be 0 if fps is 0
-                      _row(
-                          "Delay",
-                          "${qualityMonitorModel.data.delay == null ? '-' : (qualityMonitorModel.data.fps ?? "").replaceAll(' ', '').replaceAll('0', '').isEmpty ? 0 : qualityMonitorModel.data.delay}ms",
-                          rightColor: Colors.green),
+                      _row("RTT", qualityMonitorModel.data.rttLabel,
+                          rightColor: Colors.greenAccent),
                       _row("Target Bitrate",
                           "${qualityMonitorModel.data.targetBitrate ?? '-'}kb"),
                       _row(
                           "Codec", qualityMonitorModel.data.codecFormat ?? '-'),
                       _row("Chroma", qualityMonitorModel.data.chroma ?? '-'),
                       if (qualityMonitorModel.webrtcTransport != null)
-                        _row("Transport",
-                            qualityMonitorModel.webrtcTransport!),
+                        _row("Transport", qualityMonitorModel.webrtcTransport!),
+                      if (qualityMonitorModel.visibleTimings.isNotEmpty)
+                        _timing(context, qualityMonitorModel.visibleTimings),
                     ],
                   ),
                 )

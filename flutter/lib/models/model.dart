@@ -12,6 +12,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_hbb/common/widgets/peers_view.dart';
 import 'package:flutter_hbb/consts.dart';
+import 'package:flutter_hbb/models/video_timing.dart';
 import 'package:flutter_hbb/models/ab_model.dart';
 import 'package:flutter_hbb/models/chat_model.dart';
 import 'package:flutter_hbb/models/cm_file_model.dart';
@@ -349,6 +350,7 @@ class FfiModel with ChangeNotifier {
       } else if (name == 'connection_log') {
         parent.target?.connectionLogModel.add(evt['line'] ?? '');
       } else if (name == 'connection_ready') {
+        parent.target?.qualityMonitorModel.resetTiming();
         setConnectionType(peerId, evt['secure'] == 'true',
             evt['direct'] == 'true', evt['stream_type'] ?? '');
         resetRestartReconnectState();
@@ -3934,12 +3936,21 @@ class CursorModel with ChangeNotifier {
 }
 
 class QualityMonitorData {
+  Map<int, VideoTiming>? timing;
+  int? sendWaitUs;
+  int? rttUs;
   String? speed;
   String? fps;
   String? delay;
   String? targetBitrate;
   String? codecFormat;
   String? chroma;
+
+  String get rttLabel {
+    if ((rttUs ?? 0) > 0) return '${VideoTiming.ms(rttUs)} ms';
+    final ms = int.tryParse(delay ?? '');
+    return ms != null && ms > 0 ? '$ms ms' : '—';
+  }
 }
 
 class QualityMonitorModel with ChangeNotifier {
@@ -3951,6 +3962,29 @@ class QualityMonitorModel with ChangeNotifier {
 
   bool get show => _show;
   QualityMonitorData get data => _data;
+
+  void resetTiming() {
+    _data.timing = null;
+    _data.sendWaitUs = null;
+    _data.rttUs = null;
+    _data.delay = null;
+    _data.fps = null;
+    notifyListeners();
+  }
+
+  // Keep screen order stable when a monitor goes idle. An empty timing
+  // object clears samples while an absent field is a partial RTT update.
+  Map<int, VideoTiming?> get visibleTimings {
+    final samples = data.timing;
+    final peer = parent.target?.ffiModel.pi;
+    if (samples == null || peer == null) return const {};
+    if (peer.currentDisplay != kAllDisplayValue) {
+      return {peer.currentDisplay: samples[peer.currentDisplay]};
+    }
+    return {
+      for (int i = 0; i < peer.displays.length; i++) i: samples[i],
+    };
+  }
 
   // Only a WebRTC session on the web names its transport here: web has no
   // session tab to show it on (the desktop tab's tooltip already does), and
@@ -4002,6 +4036,7 @@ class QualityMonitorModel with ChangeNotifier {
       }
       if (evt.containsKey('delay') && (evt['delay'] as String).isNotEmpty) {
         _data.delay = evt['delay'];
+        _data.rttUs = int.tryParse(evt['rtt_us'] ?? '');
       }
       if (evt.containsKey('target_bitrate') &&
           (evt['target_bitrate'] as String).isNotEmpty) {
@@ -4013,6 +4048,17 @@ class QualityMonitorModel with ChangeNotifier {
       }
       if (evt.containsKey('chroma') && (evt['chroma'] as String).isNotEmpty) {
         _data.chroma = evt['chroma'];
+      }
+      if (isWindows) {
+        final timing = evt['video_timing'];
+        if (timing is String && timing.isNotEmpty) {
+          _data.timing = VideoTiming.parse(timing);
+        }
+        final wait = evt['video_send_wait_us'];
+        if (wait is String && wait.isNotEmpty) {
+          final micros = int.tryParse(wait);
+          _data.sendWaitUs = micros != null && micros > 0 ? micros : null;
+        }
       }
       notifyListeners();
     } catch (e) {

@@ -54,11 +54,8 @@ pub struct VRamEncoder {
     bitrate: u32,
 }
 
-impl EncoderApi for VRamEncoder {
-    fn new(cfg: EncoderCfg, _i444: bool) -> ResultType<Self>
-    where
-        Self: Sized,
-    {
+impl VRamEncoder {
+    pub(crate) fn new_with_fps(cfg: EncoderCfg, fps: i32) -> ResultType<Self> {
         match cfg {
             EncoderCfg::VRAM(config) => {
                 let bitrate = Self::bitrate(
@@ -75,7 +72,7 @@ impl EncoderApi for VRamEncoder {
                         width: config.width as _,
                         height: config.height as _,
                         kbitrate: bitrate as _,
-                        framerate: 30,
+                        framerate: fps,
                         gop,
                     },
                 };
@@ -91,6 +88,12 @@ impl EncoderApi for VRamEncoder {
             }
             _ => Err(anyhow!("encoder type mismatch")),
         }
+    }
+}
+
+impl EncoderApi for VRamEncoder {
+    fn new(cfg: EncoderCfg, _i444: bool) -> ResultType<Self> {
+        Self::new_with_fps(cfg, crate::hwcodec::DEFAULT_FPS)
     }
 
     fn encode_to_message(
@@ -113,13 +116,16 @@ impl EncoderApi for VRamEncoder {
             bail!("rotation not supported");
         }
         let mut vf = VideoFrame::new();
-        let mut frames = Vec::new();
         let result = if repeated {
             self.encode_repeat(ms)
         } else {
             self.encode(texture, ms)
         };
-        for frame in result.with_context(|| "Failed to encode")? {
+        let packets = result.with_context(|| "Failed to encode")?;
+        let mut frames = Vec::new();
+        #[cfg(windows)]
+        frames.reserve_exact(packets.len());
+        for frame in packets {
             frames.push(EncodedVideoFrame {
                 data: Bytes::from(frame.data),
                 pts: frame.pts,
@@ -313,9 +319,71 @@ impl VRamEncoder {
 
 pub struct VRamDecoder {
     decoder: Decoder,
+    #[cfg(windows)]
+    device: Option<crate::dxgi::DecoderDevice>,
+}
+
+// hwcodec waits for D3D11 completion with Sleep(1) after its short poll.
+// A coarse Windows timer can turn that wait into an entire display interval.
+// Limit the request to this decode batch, including all error returns.
+#[cfg(windows)]
+struct DecodeTimer;
+
+#[cfg(windows)]
+impl DecodeTimer {
+    const PERIOD_MS: u32 = 1;
+
+    fn request() -> Option<Self> {
+        let rc = unsafe { winapi::um::timeapi::timeBeginPeriod(Self::PERIOD_MS) };
+        if rc == winapi::um::mmsystem::TIMERR_NOERROR {
+            Some(Self)
+        } else {
+            hbb_common::throttled_log!(
+                std::time::Duration::from_secs(30),
+                warn,
+                "D3D11 decode timer unavailable ({rc}), using the default resolution"
+            );
+            None
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for DecodeTimer {
+    fn drop(&mut self) {
+        let rc = unsafe { winapi::um::timeapi::timeEndPeriod(Self::PERIOD_MS) };
+        if rc != winapi::um::mmsystem::TIMERR_NOERROR {
+            hbb_common::throttled_log!(
+                std::time::Duration::from_secs(30),
+                warn,
+                "Failed to release D3D11 decode timer ({rc})"
+            );
+        }
+    }
+}
+
+// Each display has a dedicated video thread. Its synchronous presentation
+// callback and subsequent decoder resets must agree until that thread exits.
+thread_local! {
+    static OUTPUT_FAILED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static REGISTRATION_FAILED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 impl VRamDecoder {
+    pub fn mark_output_failed() -> bool {
+        !OUTPUT_FAILED.replace(true)
+    }
+
+    pub fn output_failed() -> bool {
+        OUTPUT_FAILED.get() || REGISTRATION_FAILED.get()
+    }
+
+    // Refreshed from the display's live renderer at each keyframe. A new
+    // window can register successfully even after the previous one failed.
+    pub fn set_registration_failed(failed: bool) {
+        REGISTRATION_FAILED.set(failed);
+    }
+
     pub fn try_get(format: CodecFormat, luid: Option<i64>) -> Option<DecodeContext> {
         let v: Vec<_> = Self::available(format, luid);
         if v.len() > 0 {
@@ -361,7 +429,11 @@ impl VRamDecoder {
         let ctx = Self::try_get(format, luid).ok_or(anyhow!("Failed to get decode context"))?;
         log::info!("try create vram decoder: {ctx:?}");
         match Decoder::new(ctx) {
-            Ok(decoder) => Ok(Self { decoder }),
+            Ok(decoder) => Ok(Self {
+                decoder,
+                #[cfg(windows)]
+                device: None,
+            }),
             Err(_) => {
                 HwCodecConfig::clear(true, false);
                 Err(anyhow!(format!(
@@ -371,6 +443,80 @@ impl VRamDecoder {
             }
         }
     }
+
+    #[cfg(windows)]
+    pub(crate) fn reopen(mut self, format: CodecFormat, luid: Option<i64>) -> Option<Self> {
+        if Self::output_failed()
+            || !enable_vram_option(false)
+            || Some(self.decoder.ctx.luid) != luid
+        {
+            return None;
+        }
+        let device = self.device.take()?;
+        let mut ctx = Self::try_get(format, luid)?;
+        if ctx.vendor != Driver::NV || ctx.driver != Driver::FFMPEG {
+            return None;
+        }
+        drop(self);
+        ctx.device = Some(device.prepare()?);
+        // hwcodec takes its own COM reference. A failure here must still let
+        // the caller try a fresh device before falling back to RAM.
+        match Decoder::new(ctx) {
+            Ok(decoder) => Some(Self {
+                decoder,
+                device: Some(device),
+            }),
+            Err(_) => {
+                hbb_common::throttled_log!(
+                    std::time::Duration::from_secs(30),
+                    warn,
+                    "Could not reuse D3D11 device for {format:?}, retrying with a new device"
+                );
+                None
+            }
+        }
+    }
+
+    pub(crate) fn decode_texture(
+        &mut self,
+        frames: &EncodedVideoFrames,
+    ) -> ResultType<crate::ImageTexture> {
+        // Keep decoding queued delta frames until the requested keyframe.
+        // Starting a fresh RAM decoder with a delta would disable the codec.
+        if Self::output_failed() && frames.frames.iter().any(|f| f.key) {
+            bail!("D3D11 presentation failed");
+        }
+        #[cfg(windows)]
+        let _timer = DecodeTimer::request();
+        #[cfg(windows)]
+        let device = self.device.take();
+        let mut image = crate::ImageTexture::default();
+        for packet in &frames.frames {
+            let decoded = self.decoder.decode(&packet.data).map_err(|e| anyhow!(e))?;
+            // A subsequent decode can replace the texture pool on a resolution change.
+            let frame = decoded.last().context("no D3D11 frame")?;
+            if frame.texture.is_null() || frame.width <= 0 || frame.height <= 0 {
+                bail!("invalid D3D11 frame");
+            }
+            image = crate::ImageTexture {
+                texture: frame.texture,
+                w: frame.width as _,
+                h: frame.height as _,
+            };
+        }
+        if image.texture.is_null() {
+            bail!("empty D3D11 frame batch");
+        }
+        #[cfg(windows)]
+        if self.decoder.ctx.vendor == Driver::NV && self.decoder.ctx.driver == Driver::FFMPEG {
+            // Only retain a healthy device after successful decoding. The
+            // texture pointer is valid until the next call into hwcodec.
+            self.device = device
+                .or_else(|| unsafe { crate::dxgi::DecoderDevice::from_texture(image.texture) });
+        }
+        Ok(image)
+    }
+
     pub fn decode<'a>(&'a mut self, data: &[u8]) -> ResultType<Vec<VRamDecoderImage<'a>>> {
         match self.decoder.decode(data) {
             Ok(v) => Ok(v.iter().map(|f| VRamDecoderImage { frame: f }).collect()),

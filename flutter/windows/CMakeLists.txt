@@ -70,6 +70,18 @@ add_subdirectory("runner")
 # them to the application.
 include(flutter/generated_plugins.cmake)
 
+# Keep the pinned plugin's channel and C API, but own each window's DXGI
+# adapter and the lifetime of its asynchronous texture callbacks.
+set(GPU_PLUGIN flutter_gpu_texture_renderer_plugin)
+get_target_property(GPU_SOURCES ${GPU_PLUGIN} SOURCES)
+get_target_property(GPU_SOURCE_DIR ${GPU_PLUGIN} SOURCE_DIR)
+list(REMOVE_ITEM GPU_SOURCES "d3d11_output.cpp"
+  "flutter_gpu_texture_renderer_plugin.cpp"
+  "flutter_gpu_texture_renderer_plugin_c_api.cpp")
+set_property(TARGET ${GPU_PLUGIN} PROPERTY SOURCES ${GPU_SOURCES}
+  "${CMAKE_CURRENT_SOURCE_DIR}/d3d11_output.cpp")
+target_include_directories(${GPU_PLUGIN} PRIVATE "${GPU_SOURCE_DIR}")
+
 
 # === Installation ===
 # Support files are copied into place next to the executable, so that it can

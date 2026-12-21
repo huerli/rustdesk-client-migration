@@ -136,6 +136,7 @@ class PlatformFFI {
   void registerGpuTexture(SessionID sessionId, int display, int ptr) =>
       _ffiBind.sessionRegisterGpuTexture(
           sessionId: sessionId, display: display, ptr: ptr);
+  void gpuTextureRegistrationFailed(SessionID sessionId, int display) {}
 
   Future<void> init(String appType) async {
     Completer completer = Completer();

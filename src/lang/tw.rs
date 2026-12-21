@@ -876,5 +876,15 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("The new display could not extend the original desktop.", ""),
         ("Cannot remove the only active display.", ""),
         ("Cannot uniquely identify the Amyuni virtual display.", ""),
+        ("Frame timing", "畫面耗時"),
+        ("Capture and prep", "擷取準備"),
+        ("Encode", "編碼"),
+        ("Send queue", "傳送排隊"),
+        ("Receive queue", "接收排隊"),
+        ("Decode", "解碼"),
+        ("Submit", "顯示提交"),
+        ("Idle", "閒置"),
+        ("frame_timing_short", "擷/編/排/解/提"),
+        ("frame_timing_note", "每秒顯示各段均值。擷取含等待與轉換，傳送排隊為連線平均值，顯示提交不含螢幕更新。缺少資料時顯示「—」。"),
     ].iter().cloned().collect();
 }

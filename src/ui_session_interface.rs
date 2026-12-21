@@ -1716,6 +1716,10 @@ pub trait InvokeUiSession: Send + Sync + Clone + 'static + Sized + Default {
     fn next_rgba(&self, display: usize);
     #[cfg(all(feature = "vram", feature = "flutter"))]
     fn on_texture(&self, display: usize, texture: *mut c_void);
+    #[cfg(all(feature = "vram", feature = "flutter"))]
+    fn gpu_registration_failed(&self, _display: usize) -> bool {
+        false
+    }
     fn set_multiple_windows_session(&self, sessions: Vec<WindowsSession>);
     fn set_current_display(&self, disp_idx: i32);
     #[cfg(feature = "flutter")]
@@ -1892,7 +1896,9 @@ impl<T: InvokeUiSession> Interface for Session<T> {
         if !t.from_client {
             self.update_quality_status(QualityStatus {
                 delay: Some(t.last_delay as _),
+                rtt_us: Some(t.last_delay_us),
                 target_bitrate: Some(t.target_bitrate as _),
+                video_send_wait_us: Some(t.video_send_wait_us),
                 ..Default::default()
             });
             handle_test_delay(t, peer).await;

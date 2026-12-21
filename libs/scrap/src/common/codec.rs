@@ -619,6 +619,24 @@ impl Decoder {
         }
     }
 
+    pub fn reset(&mut self, format: CodecFormat, luid: Option<i64>) {
+        #[cfg(all(windows, feature = "vram"))]
+        if matches!(format, CodecFormat::H264 | CodecFormat::H265) {
+            let old = self.h264_vram.take().or_else(|| self.h265_vram.take());
+            if let Some(decoder) = old.and_then(|v| v.reopen(format, luid)) {
+                if format == CodecFormat::H264 {
+                    self.h264_vram = Some(decoder);
+                } else {
+                    self.h265_vram = Some(decoder);
+                }
+                self.format = format;
+                self.valid = true;
+                return;
+            }
+        }
+        *self = Self::new(format, luid);
+    }
+
     pub fn format(&self) -> CodecFormat {
         self.format
     }
@@ -662,13 +680,17 @@ impl Decoder {
             video_frame::Union::H264s(h264s) => {
                 *chroma = Some(Chroma::I420);
                 #[cfg(feature = "vram")]
-                if let Some(decoder) = &mut self.h264_vram {
-                    *_pixelbuffer = false;
-                    return Decoder::handle_vram_video_frame(decoder, h264s, _texture);
+                if self.h264_vram.is_some() {
+                    return self.handle_vram_video_frame(h264s, rgb, _texture, _pixelbuffer);
                 }
                 #[cfg(feature = "hwcodec")]
                 if let Some(decoder) = &mut self.h264_ram {
-                    return Decoder::handle_hwram_video_frame(decoder, h264s, rgb, &mut self.i420);
+                    return Decoder::handle_hwram_video_frame(
+                        decoder,
+                        &h264s.frames,
+                        rgb,
+                        &mut self.i420,
+                    );
                 }
                 Err(anyhow!("don't support h264!"))
             }
@@ -676,13 +698,17 @@ impl Decoder {
             video_frame::Union::H265s(h265s) => {
                 *chroma = Some(Chroma::I420);
                 #[cfg(feature = "vram")]
-                if let Some(decoder) = &mut self.h265_vram {
-                    *_pixelbuffer = false;
-                    return Decoder::handle_vram_video_frame(decoder, h265s, _texture);
+                if self.h265_vram.is_some() {
+                    return self.handle_vram_video_frame(h265s, rgb, _texture, _pixelbuffer);
                 }
                 #[cfg(feature = "hwcodec")]
                 if let Some(decoder) = &mut self.h265_ram {
-                    return Decoder::handle_hwram_video_frame(decoder, h265s, rgb, &mut self.i420);
+                    return Decoder::handle_hwram_video_frame(
+                        decoder,
+                        &h265s.frames,
+                        rgb,
+                        &mut self.i420,
+                    );
                 }
                 Err(anyhow!("don't support h265!"))
             }
@@ -766,12 +792,12 @@ impl Decoder {
     #[cfg(feature = "hwcodec")]
     fn handle_hwram_video_frame(
         decoder: &mut HwRamDecoder,
-        frames: &EncodedVideoFrames,
+        frames: &[base::message_proto::EncodedVideoFrame],
         rgb: &mut ImageRgb,
         i420: &mut Vec<u8>,
     ) -> ResultType<bool> {
         let mut ret = false;
-        for h264 in frames.frames.iter() {
+        for h264 in frames {
             for image in decoder.decode(&h264.data)? {
                 // TODO: just process the last frame
                 if image.to_fmt(rgb, i420).is_ok() {
@@ -784,22 +810,54 @@ impl Decoder {
 
     #[cfg(feature = "vram")]
     fn handle_vram_video_frame(
-        decoder: &mut VRamDecoder,
+        &mut self,
         frames: &EncodedVideoFrames,
+        rgb: &mut ImageRgb,
         texture: &mut ImageTexture,
+        pixelbuffer: &mut bool,
     ) -> ResultType<bool> {
-        let mut ret = false;
-        for h26x in frames.frames.iter() {
-            for image in decoder.decode(&h26x.data)? {
-                *texture = ImageTexture {
-                    texture: image.frame.texture,
-                    w: image.frame.width as _,
-                    h: image.frame.height as _,
+        let (vram, ram) = match self.format {
+            CodecFormat::H264 => (&mut self.h264_vram, &mut self.h264_ram),
+            CodecFormat::H265 => (&mut self.h265_vram, &mut self.h265_ram),
+            _ => bail!("unsupported texture format"),
+        };
+        *texture = ImageTexture::default();
+        let decoder = vram
+            .as_mut()
+            .ok_or_else(|| anyhow!("missing VRAM decoder"))?;
+        match decoder.decode_texture(frames) {
+            Ok(image) => {
+                *texture = image;
+                *pixelbuffer = false;
+                Ok(true)
+            }
+            // The client marks the whole codec unsupported on a first-frame failure.
+            // Retry a self-contained frame before that happens, keeping other displays intact.
+            Err(err) => {
+                let Some(first_key) = frames.frames.iter().position(|frame| frame.key) else {
+                    return Err(err);
                 };
-                ret = true;
+                hbb_common::throttled_log!(
+                    std::time::Duration::from_secs(30),
+                    warn,
+                    "VRAM {:?} key frame failed ({err}), retrying with RAM output",
+                    self.format
+                );
+                *vram = None;
+                *pixelbuffer = true;
+                self.valid = false;
+                let decoder = ram.insert(HwRamDecoder::new(self.format)?);
+                self.valid = true;
+                // Only the new decoder needs a clean start. The recorder can
+                // still use the whole batch when no packets were lost.
+                Self::handle_hwram_video_frame(
+                    decoder,
+                    &frames.frames[first_key..],
+                    rgb,
+                    &mut self.i420,
+                )
             }
         }
-        return Ok(ret);
     }
 
     // rgb [in/out] fmt and stride must be set in ImageRgb

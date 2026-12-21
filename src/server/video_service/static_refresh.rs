@@ -236,7 +236,9 @@ impl<'a> StaticRefresh<'a> {
                 Ok(())
             })?;
 
+            let encode_started = Instant::now();
             let result = encoder.encode_to_message(frame, ms);
+            let encode_us = super::elapsed_us(encode_started);
             self.last_encode = if matches!(self.codec_format, CodecFormat::VP8 | CodecFormat::VP9) {
                 Instant::now()
             } else {
@@ -252,7 +254,10 @@ impl<'a> StaticRefresh<'a> {
                     self.repeat_no_outputs += 1;
                     return Ok(());
                 }
-                Ok(vf) => vf,
+                Ok(mut vf) => {
+                    vf.encode_us = encode_us;
+                    vf
+                }
                 Err(error) => {
                     self.repeat_no_outputs += 1;
                     self.repeat_failures += 1;

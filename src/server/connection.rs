@@ -424,6 +424,7 @@ pub struct Connection<'a> {
     control_permissions: Option<ControlPermissions>,
     last_test_delay: Option<Instant>,
     network_delay: u32,
+    network_delay_us: u32,
     lock_after_session_end: bool,
     show_remote_cursor: bool,
     // by peer
@@ -613,6 +614,7 @@ impl Connection<'_> {
         let (tx_to_cm, rx_to_cm) = mpsc::unbounded_channel::<ipc::Data>();
         let (tx, mut rx) = mpsc::unbounded_channel::<(Instant, Arc<Message>)>();
         let (tx_video, mut rx_video) = mpsc::unbounded_channel::<(Instant, Arc<Message>)>();
+        let (mut video_wait_us, mut video_wait_count) = (0u64, 0u64);
         let (tx_input, _rx_input) = std_mpsc::channel();
         let (tx_from_authed, mut rx_from_authed) = mpsc::unbounded_channel::<ipc::Data>();
         let mut hbbs_rx = crate::hbbs_http::sync::signal_receiver();
@@ -665,6 +667,7 @@ impl Connection<'_> {
             control_permissions,
             last_test_delay: None,
             network_delay: 0,
+            network_delay_us: 0,
             lock_after_session_end: false,
             show_remote_cursor: false,
             follow_remote_cursor: false,
@@ -1160,6 +1163,12 @@ impl Connection<'_> {
                     }
                 }
                 Some((instant, value)) = rx_video.recv() => {
+                    if matches!(&value.union, Some(message::Union::VideoFrame(_))) {
+                        video_wait_us = video_wait_us.saturating_add(
+                            instant.elapsed().as_micros().clamp(1, u32::MAX as u128) as u64,
+                        );
+                        video_wait_count = video_wait_count.saturating_add(1);
+                    }
                     if !conn.video_ack_required {
                         if let Some(message::Union::VideoFrame(vf)) = &value.union {
                             video_service::notify_video_frame_fetched(vf.display as usize, id, Some(instant.into()));
@@ -1293,9 +1302,12 @@ impl Connection<'_> {
                         let mut msg_out = Message::new();
                         msg_out.set_test_delay(TestDelay{
                             last_delay: conn.network_delay,
+                            last_delay_us: conn.network_delay_us,
                             target_bitrate: video_service::VIDEO_QOS.lock().unwrap().bitrate(),
+                            video_send_wait_us: video_wait_us.checked_div(video_wait_count).unwrap_or(0) as u32,
                             ..Default::default()
                         });
+                        (video_wait_us, video_wait_count) = (0, 0);
                         conn.send(msg_out.into()).await;
                     }
                     if conn.is_authed_remote_conn() || conn.view_camera {
@@ -3347,7 +3359,9 @@ impl Connection<'_> {
             } else {
                 if let Some(tm) = self.last_test_delay {
                     self.last_test_delay = None;
-                    let new_delay = tm.elapsed().as_millis() as u32;
+                    let elapsed = tm.elapsed();
+                    let new_delay = elapsed.as_millis() as u32;
+                    self.network_delay_us = elapsed.as_micros().clamp(1, u32::MAX as u128) as u32;
                     video_service::VIDEO_QOS
                         .lock()
                         .unwrap()

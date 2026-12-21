@@ -63,6 +63,7 @@ class PlatformFFI {
   void setBindingForTesting(RustdeskImpl binding) => _ffiBind = binding;
 
   F3? _session_get_rgba;
+  void Function(Pointer<Utf8>, int)? _gpuRegistrationFailed;
 
   static get localeName => Platform.localeName;
 
@@ -134,6 +135,17 @@ class PlatformFFI {
       _ffiBind.sessionRegisterGpuTexture(
           sessionId: sessionId, display: display, ptr: ptr);
 
+  void gpuTextureRegistrationFailed(SessionID sessionId, int display) {
+    final report = _gpuRegistrationFailed;
+    if (report == null) return;
+    final id = sessionId.toString().toNativeUtf8();
+    try {
+      report(id, display);
+    } finally {
+      malloc.free(id);
+    }
+  }
+
   /// Init the FFI class, loads the native Rust core library.
   Future<void> init(String appType) async {
     _appType = appType;
@@ -153,6 +165,12 @@ class PlatformFFI {
     debugPrint('initializing FFI $_appType');
     try {
       _session_get_rgba = dylib.lookupFunction<F3Dart, F3>("session_get_rgba");
+      const failed = 'session_gpu_texture_registration_failed';
+      if (isWindows && dylib.providesSymbol(failed)) {
+        _gpuRegistrationFailed = dylib.lookupFunction<
+            Void Function(Pointer<Utf8>, IntPtr),
+            void Function(Pointer<Utf8>, int)>(failed);
+      }
       try {
         // SYSTEM user failed
         _dir = (await getApplicationDocumentsDirectory()).path;

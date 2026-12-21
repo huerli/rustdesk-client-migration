@@ -41,7 +41,7 @@ class _PixelbufferTexture {
     });
   }
 
-  destroy(bool unregisterTexture, FFI ffi) async {
+  Future<void> destroy(bool unregisterTexture) async {
     if (!_destroying && _textureKey != -1 && _sessionId != null) {
       _destroying = true;
       if (unregisterTexture) {
@@ -53,64 +53,79 @@ class _PixelbufferTexture {
       _textureKey = -1;
       _destroying = false;
       debugPrint(
-          "destroy pixelbuffer texture: peerId: ${ffi.id} display:$_display, textureId:$_id");
+          "destroy pixelbuffer texture: display:$_display, textureId:$_id");
     }
   }
 }
 
 class _GpuTexture {
-  int _textureId = -1;
-  SessionID? _sessionId;
+  int? _textureId;
+  late final SessionID _sessionId;
   final support = bind.mainHasGpuTextureRender();
-  bool _destroying = false;
-  int _display = 0;
-  int? _id;
-  int? _output;
-
-  int get display => _display;
+  bool _closed = false;
+  bool _reportedFailure = false;
+  Future<void>? _registration;
+  late final int _display;
 
   final gpuTextureRenderer = FlutterGpuTextureRenderer();
 
-  _GpuTexture();
+  Future<void> create(int d, SessionID sessionId, FFI ffi) =>
+      _registration ??= _register(d, sessionId, ffi);
 
-  create(int d, SessionID sessionId, FFI ffi) {
-    if (support) {
-      _sessionId = sessionId;
-      _display = d;
-
-      gpuTextureRenderer.registerTexture().then((id) async {
-        _id = id;
-        if (id != null) {
-          _textureId = id;
-          ffi.textureModel.setGpuTextureId(display: d, id: id);
-          final output = await gpuTextureRenderer.output(id);
-          _output = output;
-          if (output != null) {
-            platformFFI.registerGpuTexture(sessionId, d, output);
-          }
-          debugPrint(
-              "create gpu texture: peerId: ${ffi.id} display:$_display, textureId:$id, output:$output");
+  Future<void> _register(int d, SessionID sessionId, FFI ffi) async {
+    if (!support || _closed) return;
+    _sessionId = sessionId;
+    _display = d;
+    // The registering future owns the texture until the output is ready.
+    // Closing a tab during either await must not resurrect its display.
+    int? pending;
+    try {
+      final id = await gpuTextureRenderer.registerTexture();
+      pending = id;
+      if (_closed || id == null || id < 0) return;
+      final output = await gpuTextureRenderer.output(id);
+      if (_closed || output == null || output == 0) return;
+      ffi.textureModel.setGpuTextureId(display: d, id: id);
+      platformFFI.registerGpuTexture(sessionId, d, output);
+      _textureId = id;
+      pending = null;
+    } catch (err) {
+      debugPrint('Failed to register GPU texture: $err');
+    } finally {
+      if (!_closed && _textureId == null) {
+        try {
+          platformFFI.gpuTextureRegistrationFailed(sessionId, d);
+          _reportedFailure = true;
+        } catch (err) {
+          debugPrint('Failed to report GPU registration error: $err');
         }
-      }, onError: (err) {
-        debugPrint("Failed to register gpu texture:$err");
-      });
+      }
+      // Release any ID returned before cancellation or an output failure.
+      if (pending != null) await _release(pending);
     }
   }
 
-  destroy(bool unregisterTexture, FFI ffi) async {
-    // must stop texture render, render unregistered texture cause crash
-    if (!_destroying && support && _sessionId != null && _textureId != -1) {
-      _destroying = true;
+  Future<void> _release(int id) async {
+    try {
+      await gpuTextureRenderer.unregisterTexture(id);
+    } catch (err) {
+      debugPrint('Failed to release GPU texture: $err');
+    }
+  }
+
+  Future<void> destroy(bool unregisterTexture) async {
+    if (_closed) return;
+    _closed = true;
+    final id = _textureId;
+    _textureId = null;
+    if (id == null && !_reportedFailure) return;
+    try {
       if (unregisterTexture) {
-        platformFFI.registerGpuTexture(_sessionId!, _display, 0);
-        // sleep for a while to avoid the texture is used after it's unregistered.
-        await Future.delayed(Duration(milliseconds: 100));
+        platformFFI.registerGpuTexture(_sessionId, _display, 0);
       }
-      await gpuTextureRenderer.unregisterTexture(_textureId);
-      _textureId = -1;
-      _destroying = false;
-      debugPrint(
-          "destroy gpu texture: peerId: ${ffi.id} display:$_display, textureId:$_id, output:$_output");
+    } finally {
+      // The native output retains its callback until Flutter unregisters it.
+      if (id != null) await _release(id);
     }
   }
 }
@@ -148,6 +163,16 @@ class TextureModel {
   final Map<int, _GpuTexture> _gpuRenderTextures = {};
 
   TextureModel(this.parent);
+
+  // A forced subwindow close can destroy the engine before widget disposal.
+  // Start unregistering every live tab while its method channel is still up.
+  static Future<void> prepareWindowClose(Iterable<String> tabs) async {
+    await Future.wait<void>([
+      for (final id in tabs)
+        if (Get.isRegistered<FFI>(tag: id))
+          Get.find<FFI>(tag: id).textureModel.onRemotePageDispose(true),
+    ]);
+  }
 
   setTextureType({required int display, required bool gpuTexture}) {
     debugPrint("setTextureType: display=$display, isGpuTexture=$gpuTexture");
@@ -202,11 +227,11 @@ class TextureModel {
     tryRemoveTexture(int idx) {
       _control.remove(idx);
       if (_pixelbufferRenderTextures.containsKey(idx)) {
-        _pixelbufferRenderTextures[idx]!.destroy(true, ffi);
+        _pixelbufferRenderTextures[idx]!.destroy(true);
         _pixelbufferRenderTextures.remove(idx);
       }
       if (_gpuRenderTextures.containsKey(idx)) {
-        _gpuRenderTextures[idx]!.destroy(true, ffi);
+        _gpuRenderTextures[idx]!.destroy(true);
         _gpuRenderTextures.remove(idx);
       }
     }
@@ -226,27 +251,22 @@ class TextureModel {
     }
   }
 
-  onRemotePageDispose(bool closeSession) async {
-    final ffi = parent.target;
-    if (ffi == null) return;
-    for (final texture in _pixelbufferRenderTextures.values) {
-      await texture.destroy(closeSession, ffi);
-    }
-    for (final texture in _gpuRenderTextures.values) {
-      await texture.destroy(closeSession, ffi);
-    }
+  Future<void> onRemotePageDispose(bool closeSession) async {
+    final gpu = _gpuRenderTextures.values.toList();
+    final pixels = _pixelbufferRenderTextures.values.toList();
+    _gpuRenderTextures.clear();
+    _pixelbufferRenderTextures.clear();
+    _control.clear();
+    await Future.wait<void>([
+      for (final texture in gpu) texture.destroy(closeSession),
+      for (final texture in gpu)
+        if (texture._registration != null) texture._registration!,
+      for (final texture in pixels) texture.destroy(closeSession),
+    ]);
   }
 
-  onViewCameraPageDispose(bool closeSession) async {
-    final ffi = parent.target;
-    if (ffi == null) return;
-    for (final texture in _pixelbufferRenderTextures.values) {
-      await texture.destroy(closeSession, ffi);
-    }
-    for (final texture in _gpuRenderTextures.values) {
-      await texture.destroy(closeSession, ffi);
-    }
-  }
+  Future<void> onViewCameraPageDispose(bool closeSession) =>
+      onRemotePageDispose(closeSession);
 
   ensureControl(int display) {
     var ctl = _control[display];

@@ -290,20 +290,61 @@ pub type FlutterRgbaRendererPluginOnRgba = unsafe extern "C" fn(
 );
 
 #[cfg(feature = "vram")]
-pub type FlutterGpuTextureRendererPluginCApiSetTexture =
-    unsafe extern "C" fn(output: *mut c_void, texture: *mut c_void);
+struct GpuTextureApi {
+    output_token: Symbol<'static, unsafe extern "C" fn(*mut c_void) -> usize>,
+    try_set: Symbol<'static, unsafe extern "C" fn(usize, *mut c_void) -> i32>,
+    adapter_luid: Symbol<'static, unsafe extern "C" fn() -> i64>,
+}
 
 #[cfg(feature = "vram")]
-pub type FlutterGpuTextureRendererPluginCApiGetAdapterLuid = unsafe extern "C" fn() -> i64;
+impl GpuTextureApi {
+    fn load(lib: &'static Library) -> Result<Self, LibError> {
+        unsafe {
+            Ok(Self {
+                output_token: lib.symbol("RustDeskGpuOutputToken")?,
+                try_set: lib.symbol("RustDeskTrySetGpuTexture")?,
+                adapter_luid: lib.symbol("FlutterGpuTextureRendererPluginCApiGetAdapterLuid")?,
+            })
+        }
+    }
+}
+
+#[cfg(feature = "vram")]
+lazy_static::lazy_static! {
+    static ref GPU_TEXTURE_API: Option<GpuTextureApi> =
+        match &*TEXTURE_GPU_RENDERER_PLUGIN {
+            Ok(lib) => match GpuTextureApi::load(lib) {
+                Ok(api) => Some(api),
+                Err(e) => {
+                    log::warn!("GPU texture output unavailable, using pixel buffers: {e}");
+                    None
+                }
+            },
+            Err(e) => {
+                log::warn!("Failed to load GPU texture plugin: {e}");
+                None
+            }
+        };
+}
 
 pub(super) type TextureRgbaPtr = usize;
 
+#[cfg(feature = "vram")]
+#[derive(Clone, Copy, Default, PartialEq)]
+enum GpuOutput {
+    #[default]
+    Detached,
+    Registered(usize),
+    RegistrationFailed,
+}
+
+#[derive(Default)]
 struct DisplaySessionInfo {
     // TextureRgba pointer in flutter native.
     texture_rgba_ptr: TextureRgbaPtr,
     size: (usize, usize),
     #[cfg(feature = "vram")]
-    gpu_output_ptr: usize,
+    gpu_output: GpuOutput,
     notify_render_type: Option<RenderType>,
 }
 
@@ -314,8 +355,6 @@ struct VideoRenderer {
     map_display_sessions: Arc<RwLock<HashMap<usize, DisplaySessionInfo>>>,
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     on_rgba_func: Option<Symbol<'static, FlutterRgbaRendererPluginOnRgba>>,
-    #[cfg(feature = "vram")]
-    on_texture_func: Option<Symbol<'static, FlutterGpuTextureRendererPluginCApiSetTexture>>,
 }
 
 impl Default for VideoRenderer {
@@ -339,35 +378,11 @@ impl Default for VideoRenderer {
                 None
             }
         };
-        #[cfg(feature = "vram")]
-        let on_texture_func = match &*TEXTURE_GPU_RENDERER_PLUGIN {
-            Ok(lib) => {
-                let find_sym_res = unsafe {
-                    lib.symbol::<FlutterGpuTextureRendererPluginCApiSetTexture>(
-                        "FlutterGpuTextureRendererPluginCApiSetTexture",
-                    )
-                };
-                match find_sym_res {
-                    Ok(sym) => Some(sym),
-                    Err(e) => {
-                        log::error!("Failed to find symbol FlutterGpuTextureRendererPluginCApiSetTexture, {e}");
-                        None
-                    }
-                }
-            }
-            Err(e) => {
-                log::error!("Failed to load texture gpu renderer plugin, {e}");
-                None
-            }
-        };
-
         Self {
             map_display_sessions: Default::default(),
             is_support_multi_ui_session: false,
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             on_rgba_func,
-            #[cfg(feature = "vram")]
-            on_texture_func,
         }
     }
 }
@@ -383,97 +398,70 @@ impl VideoRenderer {
             sessions_lock.insert(
                 display,
                 DisplaySessionInfo {
-                    texture_rgba_ptr: usize::default(),
                     size: (width, height),
-                    #[cfg(feature = "vram")]
-                    gpu_output_ptr: usize::default(),
-                    notify_render_type: None,
+                    ..Default::default()
                 },
             );
         }
     }
 
-    fn register_pixelbuffer_texture(&self, display: usize, ptr: usize) {
+    // Either registration can finish first. Only the transition to a usable
+    // RAM target after explicit GPU failure needs a new keyframe.
+    fn register_pixelbuffer_texture(&self, display: usize, ptr: usize) -> bool {
         let mut sessions_lock = self.map_display_sessions.write().unwrap();
         if ptr == 0 {
             if let Some(info) = sessions_lock.get_mut(&display) {
-                if info.texture_rgba_ptr != usize::default() {
-                    info.texture_rgba_ptr = usize::default();
-                }
+                info.texture_rgba_ptr = 0;
                 #[cfg(feature = "vram")]
-                if info.gpu_output_ptr != usize::default() {
-                    return;
+                if info.gpu_output != GpuOutput::Detached {
+                    return false;
                 }
             }
             sessions_lock.remove(&display);
-        } else {
-            if let Some(info) = sessions_lock.get_mut(&display) {
-                if info.texture_rgba_ptr != usize::default()
-                    && info.texture_rgba_ptr != ptr as TextureRgbaPtr
-                {
-                    log::warn!(
-                        "texture_rgba_ptr is not null and not equal to ptr, replace {} to {}",
-                        info.texture_rgba_ptr,
-                        ptr
-                    );
-                }
-                info.texture_rgba_ptr = ptr as _;
-                info.notify_render_type = None;
-            } else {
-                if ptr != 0 {
-                    sessions_lock.insert(
-                        display,
-                        DisplaySessionInfo {
-                            texture_rgba_ptr: ptr as _,
-                            size: (0, 0),
-                            #[cfg(feature = "vram")]
-                            gpu_output_ptr: usize::default(),
-                            notify_render_type: None,
-                        },
-                    );
-                }
-            }
+            return false;
         }
+        let info = sessions_lock.entry(display).or_default();
+        if info.texture_rgba_ptr != 0 && info.texture_rgba_ptr != ptr {
+            hbb_common::throttled_log!(
+                std::time::Duration::from_secs(30),
+                warn,
+                "Replacing an active pixel buffer for display {display}"
+            );
+        }
+        #[cfg(feature = "vram")]
+        let refresh = info.texture_rgba_ptr == 0 && info.gpu_output == GpuOutput::RegistrationFailed;
+        #[cfg(not(feature = "vram"))]
+        let refresh = false;
+        info.texture_rgba_ptr = ptr;
+        info.notify_render_type = None;
+        refresh
     }
 
     #[cfg(feature = "vram")]
-    pub fn register_gpu_output(&self, display: usize, ptr: usize) {
+    fn register_gpu_output(&self, display: usize, output: GpuOutput) -> bool {
         let mut sessions_lock = self.map_display_sessions.write().unwrap();
-        if ptr == 0 {
-            if let Some(info) = sessions_lock.get_mut(&display) {
-                if info.gpu_output_ptr != usize::default() {
-                    info.gpu_output_ptr = usize::default();
-                }
-                if info.texture_rgba_ptr != usize::default() {
-                    return;
-                }
-            }
+        let info = sessions_lock.entry(display).or_default();
+        if output == GpuOutput::Detached && info.texture_rgba_ptr == 0 {
             sessions_lock.remove(&display);
-        } else {
-            if let Some(info) = sessions_lock.get_mut(&display) {
-                if info.gpu_output_ptr != usize::default() && info.gpu_output_ptr != ptr {
-                    log::error!(
-                        "gpu_output_ptr is not null and not equal to ptr, relace {} to {}",
-                        info.gpu_output_ptr,
-                        ptr
-                    );
-                }
-                info.gpu_output_ptr = ptr as _;
-                info.notify_render_type = None;
-            } else {
-                if ptr != usize::default() {
-                    sessions_lock.insert(
-                        display,
-                        DisplaySessionInfo {
-                            texture_rgba_ptr: usize::default(),
-                            size: (0, 0),
-                            gpu_output_ptr: ptr,
-                            notify_render_type: None,
-                        },
-                    );
-                }
-            }
+            return false;
         }
+        let refresh = output == GpuOutput::RegistrationFailed
+            && info.gpu_output != output
+            && info.texture_rgba_ptr != 0;
+        info.gpu_output = output;
+        info.notify_render_type = None;
+        refresh
+    }
+
+    #[cfg(feature = "vram")]
+    fn gpu_registration_failed(&self, display: usize) -> bool {
+        let map = self.map_display_sessions.read().unwrap();
+        let info = if self.is_support_multi_ui_session {
+            map.get(&display)
+        } else {
+            map.values().next()
+        };
+        info.is_some_and(|info| info.gpu_output == GpuOutput::RegistrationFailed)
     }
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -526,7 +514,7 @@ impl VideoRenderer {
     }
 
     #[cfg(feature = "vram")]
-    pub fn on_texture(&self, display: usize, texture: *mut c_void) -> bool {
+    pub fn on_texture(&self, display: usize, texture: *mut c_void) -> Result<bool, ()> {
         let mut write_lock = self.map_display_sessions.write().unwrap();
         let opt_info = if !self.is_support_multi_ui_session {
             write_lock.values_mut().next()
@@ -534,19 +522,24 @@ impl VideoRenderer {
             write_lock.get_mut(&display)
         };
         let Some(info) = opt_info else {
-            return false;
+            return Ok(false);
         };
-        if info.gpu_output_ptr == usize::default() {
-            return false;
-        }
-        if let Some(func) = &self.on_texture_func {
-            unsafe { func(info.gpu_output_ptr as _, texture) };
+        let GpuOutput::Registered(token) = info.gpu_output else {
+            return Ok(false);
+        };
+        let Some(api) = GPU_TEXTURE_API.as_ref() else {
+            return Ok(false);
+        };
+        match unsafe { (api.try_set)(token, texture) } {
+            0 => return Ok(false), // Native window already detached.
+            1 => {}
+            _ => return Err(()),
         }
         if info.notify_render_type != Some(RenderType::Texture) {
             info.notify_render_type = Some(RenderType::Texture);
-            true
+            Ok(true)
         } else {
-            false
+            Ok(false)
         }
     }
 
@@ -725,6 +718,7 @@ impl InvokeUiSession for FlutterHandler {
                     &serde_json::ser::to_string(&status.fps).unwrap_or(NULL.to_owned()),
                 ),
                 ("delay", &status.delay.map_or(NULL, |it| it.to_string())),
+                ("rtt_us", &status.rtt_us.map_or(NULL, |us| us.to_string())),
                 (
                     "target_bitrate",
                     &status.target_bitrate.map_or(NULL, |it| it.to_string()),
@@ -734,6 +728,16 @@ impl InvokeUiSession for FlutterHandler {
                     &status.codec_format.map_or(NULL, |it| it.to_string()),
                 ),
                 ("chroma", &status.chroma.map_or(NULL, |it| it.to_string())),
+                (
+                    "video_timing",
+                    &status.video_timing
+                        .and_then(|it| serde_json::to_string(&it).ok())
+                        .unwrap_or_default(),
+                ),
+                (
+                    "video_send_wait_us",
+                    &status.video_send_wait_us.map_or(NULL, |us| us.to_string()),
+                ),
             ],
             &[],
         );
@@ -886,17 +890,42 @@ impl InvokeUiSession for FlutterHandler {
         self.on_rgba_soft_render(display, rgba);
     }
 
+    #[cfg(feature = "vram")]
+    fn gpu_registration_failed(&self, display: usize) -> bool {
+        self.session_handlers
+            .read()
+            .unwrap()
+            .values()
+            .any(|s| s.renderer.gpu_registration_failed(display))
+    }
+
     #[inline]
     #[cfg(feature = "vram")]
     fn on_texture(&self, display: usize, texture: *mut c_void) {
-        if !self.use_texture_render.load(Ordering::Relaxed) {
+        if !self.use_texture_render.load(Ordering::Relaxed)
+            || scrap::vram::VRamDecoder::output_failed()
+        {
             return;
         }
-        for (_, session) in self.session_handlers.read().unwrap().iter() {
-            if session.renderer.on_texture(display, texture) {
-                if let Some(stream) = &session.event_stream {
-                    stream.add(EventToUI::Texture(display, true));
+        let mut failed = false;
+        for session in self.session_handlers.read().unwrap().values() {
+            match session.renderer.on_texture(display, texture) {
+                Ok(true) => {
+                    if let Some(stream) = &session.event_stream {
+                        stream.add(EventToUI::Texture(display, true));
+                    }
                 }
+                Ok(false) => {}
+                Err(()) => failed = true,
+            }
+        }
+        // Release both renderer and session locks before looking up the peer.
+        if failed && scrap::vram::VRamDecoder::mark_output_failed() {
+            if let Some(session) = sessions::get_sessions()
+                .into_iter()
+                .find(|s| Arc::ptr_eq(&s.ui_handler.session_handlers, &self.session_handlers))
+            {
+                session.refresh_video(display as _);
             }
         }
     }
@@ -1779,34 +1808,70 @@ pub fn session_set_size(session_id: SessionID, display: usize, width: usize, hei
 
 #[inline]
 pub fn session_register_pixelbuffer_texture(session_id: SessionID, display: usize, ptr: usize) {
-    for s in sessions::get_sessions() {
-        if let Some(h) = s
-            .ui_handler
-            .session_handlers
-            .read()
-            .unwrap()
+    register_texture_target(session_id, display, |r| {
+        r.register_pixelbuffer_texture(display, ptr)
+    });
+}
+
+fn register_texture_target(
+    session_id: SessionID,
+    display: usize,
+    register: impl FnOnce(&VideoRenderer) -> bool,
+) {
+    let Some(session) = sessions::get_session_by_session_id(&session_id) else {
+        return;
+    };
+    let refresh = {
+        let handlers = session.ui_handler.session_handlers.read().unwrap();
+        handlers
             .get(&session_id)
+            .is_some_and(|h| register(&h.renderer))
+    };
+    if refresh {
+        #[cfg(feature = "vram")]
+        if !session.ui_handler.use_texture_render.load(Ordering::Relaxed)
+            || !scrap::codec::enable_vram_option(false)
         {
-            h.renderer.register_pixelbuffer_texture(display, ptr);
-            break;
+            return;
         }
+        session.refresh_video(display as _);
+    }
+}
+
+// Separate channel from pointer registration: a pending or closed window
+// must never be mistaken for a registration error.
+#[cfg(all(windows, feature = "vram"))]
+#[no_mangle]
+pub extern "C" fn session_gpu_texture_registration_failed(
+    id: *const std::os::raw::c_char,
+    display: usize,
+) {
+    if let Ok(session_id) = char_to_session_id(id.cast()) {
+        register_texture_target(session_id, display, |r| {
+            r.register_gpu_output(display, GpuOutput::RegistrationFailed)
+        });
     }
 }
 
 #[inline]
 pub fn session_register_gpu_texture(_session_id: SessionID, _display: usize, _output_ptr: usize) {
     #[cfg(feature = "vram")]
-    for s in sessions::get_sessions() {
-        if let Some(h) = s
-            .ui_handler
-            .session_handlers
-            .read()
-            .unwrap()
-            .get(&_session_id)
-        {
-            h.renderer.register_gpu_output(_display, _output_ptr);
-            break;
-        }
+    {
+        let output = if _output_ptr == 0 {
+            GpuOutput::Detached
+        } else {
+            let Some(api) = GPU_TEXTURE_API.as_ref() else {
+                return;
+            };
+            let token = unsafe { (api.output_token)(_output_ptr as _) };
+            if token == 0 {
+                return;
+            }
+            GpuOutput::Registered(token)
+        };
+        register_texture_target(_session_id, _display, |r| {
+            r.register_gpu_output(_display, output)
+        });
     }
 }
 
@@ -1818,34 +1883,12 @@ pub fn get_adapter_luid() -> Option<i64> {
 
 #[cfg(feature = "vram")]
 pub fn get_adapter_luid() -> Option<i64> {
-    if !crate::ui_interface::use_texture_render() {
+    if !crate::ui_interface::use_texture_render() || scrap::vram::VRamDecoder::output_failed() {
         return None;
     }
-    let get_adapter_luid_func = match &*TEXTURE_GPU_RENDERER_PLUGIN {
-        Ok(lib) => {
-            let find_sym_res = unsafe {
-                lib.symbol::<FlutterGpuTextureRendererPluginCApiGetAdapterLuid>(
-                    "FlutterGpuTextureRendererPluginCApiGetAdapterLuid",
-                )
-            };
-            match find_sym_res {
-                Ok(sym) => Some(sym),
-                Err(e) => {
-                    log::error!("Failed to find symbol FlutterGpuTextureRendererPluginCApiGetAdapterLuid, {e}");
-                    None
-                }
-            }
-        }
-        Err(e) => {
-            log::error!("Failed to load texture gpu renderer plugin, {e}");
-            None
-        }
-    };
-    let adapter_luid = match get_adapter_luid_func {
-        Some(get_adapter_luid_func) => unsafe { Some(get_adapter_luid_func()) },
-        None => Default::default(),
-    };
-    return adapter_luid;
+    let api = GPU_TEXTURE_API.as_ref()?;
+    let luid = unsafe { (api.adapter_luid)() };
+    (luid != 0).then_some(luid)
 }
 
 #[inline]

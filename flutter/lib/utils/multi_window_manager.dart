@@ -497,6 +497,15 @@ class RustDeskMultiWindowManager {
           debugPrint('Failed to save window position of $wId, $e');
         }
       }
+      if (isWindows &&
+          (type == WindowType.RemoteDesktop || type == WindowType.ViewCamera)) {
+        try {
+          await DesktopMultiWindow.invokeMethod(wId, 'onDestroy', '')
+              .timeout(const Duration(seconds: 2));
+        } catch (e) {
+          debugPrint('Could not drain textures for window $wId: $e');
+        }
+      }
       try {
         await WindowController.fromWindowId(wId).setPreventClose(false);
         await WindowController.fromWindowId(wId).close();

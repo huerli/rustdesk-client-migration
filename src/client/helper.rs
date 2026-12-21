@@ -8,9 +8,12 @@ pub struct QualityStatus {
     pub speed: Option<String>,
     pub fps: HashMap<usize, i32>,
     pub delay: Option<i32>,
+    pub rtt_us: Option<u32>,
     pub target_bitrate: Option<i32>,
     pub codec_format: Option<CodecFormat>,
     pub chroma: Option<String>,
+    pub video_timing: Option<HashMap<usize, super::video_timing::VideoTiming>>,
+    pub video_send_wait_us: Option<u32>,
 }
 
 #[inline]

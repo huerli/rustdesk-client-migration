@@ -33,6 +33,10 @@ message VideoFrame {
     EncodedVideoFrames av1s = 13;
   }
   int32 display = 14;
+  // Durations on the capture host, never wall-clock timestamps. Zero means
+  // unavailable (older host, or no new capture for a repeated frame).
+  uint32 capture_us = 15;
+  uint32 encode_us = 16;
 }
 
 message DisplayInfo {
@@ -708,6 +712,11 @@ message TestDelay {
   bool from_client = 2;
   uint32 last_delay = 3;
   uint32 target_bitrate = 4;
+  // Mean time video spent in this connection's outgoing queue since the
+  // previous probe. Zero means no samples or an older peer.
+  uint32 video_send_wait_us = 5;
+  // Preserve sub-millisecond LAN probes without changing legacy QoS units.
+  uint32 last_delay_us = 6;
 }
 
 message PublicKey {

@@ -413,13 +413,16 @@ impl<T: InvokeUiSession> Remote<T> {
                             speed = speed * 1000 / elapsed as usize;
                             let speed = format!("{:.2}kB/s", speed as f32 / 1024 as f32);
 
-                            let fps = self.video_threads.iter().map(|(k, v)| {
-                                // Correcting the inaccuracy of status_timer
-                                (k.clone(), (*v.frame_count.read().unwrap() as i32) * 1000 / elapsed as i32)
-                            }).collect::<HashMap<usize, i32>>();
-                            self.video_threads.iter().for_each(|(_, v)| {
-                                *v.frame_count.write().unwrap() = 0;
-                            });
+                            let mut fps = HashMap::new();
+                            let mut timing = HashMap::new();
+                            for (&display, thread) in &self.video_threads {
+                                let counters = std::mem::take(&mut *thread.frame_count.write().unwrap());
+                                let (rate, sample) = counters.snapshot(elapsed);
+                                fps.insert(display, rate);
+                                if let Some(sample) = sample {
+                                    timing.insert(display, sample);
+                                }
+                            }
                             self.fps_control(direct, fps.clone(), &mut peer).await;
                             let chroma = self.chroma.read().unwrap().clone();
                             let chroma = match chroma {
@@ -435,6 +438,7 @@ impl<T: InvokeUiSession> Remote<T> {
                             };
                             self.handler.update_quality_status(QualityStatus {
                                 speed: Some(speed),
+                                video_timing: Some(timing),
                                 fps,
                                 chroma,
                                 codec_format,
@@ -873,12 +877,12 @@ impl<T: InvokeUiSession> Remote<T> {
                         }
                         Some(misc::Union::RefreshVideo(_)) => {
                             self.video_threads.iter().for_each(|(_, v)| {
-                                *v.discard_queue.write().unwrap() = true;
+                                v.discard_queue.write().unwrap().invalidate();
                             });
                         }
                         Some(misc::Union::RefreshVideoDisplay(display)) => {
                             if let Some(v) = self.video_threads.get_mut(&(display as usize)) {
-                                *v.discard_queue.write().unwrap() = true;
+                                v.discard_queue.write().unwrap().invalidate();
                             }
                         }
                         _ => {}
@@ -1564,15 +1568,14 @@ impl<T: InvokeUiSession> Remote<T> {
         }
     }
 
-    fn contains_key_frame(vf: &VideoFrame) -> bool {
+    fn key_frame_batch(vf: &mut VideoFrame) -> Option<(&mut EncodedVideoFrames, usize)> {
         use video_frame::Union::*;
-        match &vf.union {
-            Some(vf) => match vf {
-                Vp8s(f) | Vp9s(f) | Av1s(f) | H264s(f) | H265s(f) => f.frames.iter().any(|e| e.key),
-                _ => false,
-            },
-            None => false,
-        }
+        let batch = match vf.union.as_mut()? {
+            Vp8s(f) | Vp9s(f) | Av1s(f) | H264s(f) | H265s(f) => f,
+            _ => return None,
+        };
+        let first_key = batch.frames.iter().position(|frame| frame.key)?;
+        Some((batch, first_key))
     }
 
     // Currently, this function only considers decoding speed and queue length, not network delay.
@@ -1734,7 +1737,7 @@ impl<T: InvokeUiSession> Remote<T> {
     async fn handle_msg_from_peer(&mut self, data: &[u8], peer: &mut Stream) -> bool {
         if let Ok(msg_in) = Message::parse_from_bytes(&data) {
             match msg_in.union {
-                Some(message::Union::VideoFrame(vf)) => {
+                Some(message::Union::VideoFrame(mut vf)) => {
                     if !self.first_frame {
                         self.first_frame = true;
                         log::info!("Received first video frame");
@@ -1752,16 +1755,29 @@ impl<T: InvokeUiSession> Remote<T> {
                     let Some(thread) = self.video_threads.get_mut(&display) else {
                         return true;
                     };
-                    if Self::contains_key_frame(&vf) {
+                    let received = std::time::Instant::now();
+                    if let Some((batch, first_key)) = Self::key_frame_batch(&mut vf) {
+                        let recovering =
+                            thread.discard_queue.write().unwrap().key_received(received);
+                        // A batch can start with deltas from before the key. They
+                        // remain valid for normal decoding and recording only.
+                        if recovering && first_key != 0 {
+                            batch.frames.drain(..first_key);
+                        }
                         thread
                             .video_sender
-                            .send(MediaData::VideoFrame(Box::new(vf)))
+                            .send(MediaData::VideoFrame(Box::new(vf), received))
                             .ok();
                     } else {
                         let video_queue = thread.video_queue.read().unwrap();
-                        if video_queue.force_push(vf).is_some() {
+                        if video_queue.push((vf, received)).is_err() {
                             drop(video_queue);
-                            self.handler.refresh_video(display as _);
+                            // Overwriting an older reference frame corrupts all
+                            // dependents. Resume only at the next keyframe.
+                            let request = thread.discard_queue.write().unwrap().invalidate();
+                            if request {
+                                self.handler.refresh_video(display as _);
+                            }
                         } else {
                             thread.video_sender.send(MediaData::VideoQueue).ok();
                         }
@@ -2942,8 +2958,8 @@ impl<T: InvokeUiSession> Remote<T> {
         let video_queue = Arc::new(RwLock::new(ArrayQueue::new(client::VIDEO_QUEUE_SIZE)));
         let (video_sender, video_receiver) = std::sync::mpsc::channel::<MediaData>();
         let decode_fps = Arc::new(RwLock::new(None));
-        let frame_count = Arc::new(RwLock::new(0));
-        let discard_queue = Arc::new(RwLock::new(false));
+        let frame_count = Arc::new(RwLock::new(client::video_timing::FrameCounters::default()));
+        let discard_queue = Arc::new(RwLock::new(client::video_timing::FrameGate::default()));
         let video_thread = VideoThread {
             video_queue: video_queue.clone(),
             video_sender,
@@ -2958,6 +2974,7 @@ impl<T: InvokeUiSession> Remote<T> {
             display,
             video_receiver,
             video_queue,
+            frame_count,
             decode_fps,
             self.chroma.clone(),
             discard_queue,
@@ -2965,7 +2982,6 @@ impl<T: InvokeUiSession> Remote<T> {
                   data: &mut scrap::ImageRgb,
                   _texture: *mut c_void,
                   pixelbuffer: bool| {
-                *frame_count.write().unwrap() += 1;
                 if pixelbuffer {
                     handler.on_rgba(display, data);
                 } else {
@@ -3195,18 +3211,18 @@ struct FpsControl {
 }
 
 struct VideoThread {
-    video_queue: Arc<RwLock<ArrayQueue<VideoFrame>>>,
+    video_queue: client::VideoQueue,
     video_sender: MediaSender,
     decode_fps: Arc<RwLock<Option<usize>>>,
-    frame_count: Arc<RwLock<usize>>,
-    discard_queue: Arc<RwLock<bool>>,
+    frame_count: Arc<RwLock<client::video_timing::FrameCounters>>,
+    discard_queue: Arc<RwLock<client::video_timing::FrameGate>>,
     fps_control: FpsControl,
 }
 
 impl Drop for VideoThread {
     fn drop(&mut self) {
         // since channels are buffered, messages sent before the disconnect will still be properly received.
-        *self.discard_queue.write().unwrap() = true;
+        self.discard_queue.write().unwrap().invalidate();
     }
 }
 

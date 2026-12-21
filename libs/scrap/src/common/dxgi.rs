@@ -6,7 +6,7 @@ use std::{
         self,
         ErrorKind::{NotFound, TimedOut, WouldBlock},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub struct Capturer {
@@ -54,6 +54,13 @@ impl TraitCapturer for Capturer {
             Ok(frame) => Ok(frame),
             Err(ref error) if error.kind() == TimedOut => Err(WouldBlock.into()),
             Err(error) => Err(error),
+        }
+    }
+
+    fn frame_until(&mut self, deadline: Instant) -> io::Result<Frame<'_>> {
+        match self.inner.frame_until(deadline) {
+            Err(ref error) if error.kind() == TimedOut => Err(WouldBlock.into()),
+            result => result,
         }
     }
 

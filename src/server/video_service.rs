@@ -315,6 +315,19 @@ pub fn new(source: VideoSource, idx: usize) -> GenericService {
         #[cfg(windows)]
         dxgi_recovery_state: Arc::new(Mutex::new(DxgiRecoveryState::new())),
     };
+    #[cfg(windows)]
+    GenericService::run_with_scope(
+        &vs,
+        run,
+        move || source.is_monitor().then(scrap::dxgi::device_scope),
+        |_service| {
+            // Keep GDI protection across retries, but never let an abandoned
+            // display block VRAM encoding on the remaining monitors.
+            #[cfg(feature = "vram")]
+            VRamEncoder::set_fallback_gdi(_service.name(), false);
+        },
+    );
+    #[cfg(not(windows))]
     GenericService::run(&vs, run);
     vs.sp
 }
@@ -658,6 +671,8 @@ fn run(vs: VideoService) -> ResultType<()> {
     );
     let client_record = video_qos.record();
     drop(video_qos);
+    // Keep this binding after the capturer. Rust drops the texture encoder
+    // first, before the monitor thread can reuse its D3D11 device.
     let (mut encoder, encoder_cfg, codec_format, use_i444, recorder) = match setup_encoder(
         &c,
         sp.name(),
@@ -815,7 +830,23 @@ fn run(vs: VideoService) -> ResultType<()> {
 
         let time = now - start;
         let ms = (time.as_secs() * 1000 + time.subsec_millis() as u64) as i64;
-        let res = match c.frame(spf) {
+        let capture_started = Instant::now();
+        // Only the normal Windows DXGI desktop uses a deadline. Portable
+        // capture passes the original period to a separate process.
+        #[cfg(windows)]
+        let captured = if vs.source.is_monitor()
+            && !last_portable_service_running
+            && c.privacy_mode_id == INVALID_PRIVACY_MODE_CONN_ID
+            && !c.is_gdi()
+            && spf <= Duration::from_secs_f32(1.0 / 60.0)
+        {
+            c.frame_until(now + spf)
+        } else {
+            c.frame(spf)
+        };
+        #[cfg(not(windows))]
+        let captured = c.frame(spf);
+        let res = match captured {
             Ok(frame) => {
                 repeat_encode_counter = 0;
                 if frame.valid() {
@@ -872,7 +903,10 @@ fn run(vs: VideoService) -> ResultType<()> {
                         display_idx,
                         &sp,
                         frame,
-                        ms,
+                        FrameTime {
+                            pts: ms,
+                            capture_us: elapsed_us(capture_started),
+                        },
                         &mut encoder,
                         recorder.clone(),
                         &mut encode_fail_counter,
@@ -888,7 +922,7 @@ fn run(vs: VideoService) -> ResultType<()> {
                 #[cfg(windows)]
                 {
                     #[cfg(feature = "vram")]
-                    if try_gdi == 1 && !c.is_gdi() {
+                    if try_gdi > 0 && !c.is_gdi() {
                         VRamEncoder::set_fallback_gdi(sp.name(), false);
                     }
                     try_gdi = 0;
@@ -1092,6 +1126,14 @@ fn setup_encoder(
     let codec_format = Encoder::negotiated_codec();
     let recorder = get_recorder(record_incoming, display_idx, source == VideoSource::Camera);
     let use_i444 = Encoder::use_i444(&encoder_cfg);
+    // The adaptive controller starts below the negotiated cap. Don't bake
+    // its temporary warm-up rate into hardware rate control for the session.
+    #[cfg(all(windows, feature = "hwcodec"))]
+    let encoder = {
+        let fps = VIDEO_QOS.lock().unwrap().highest_fps();
+        Encoder::new_with_fps(encoder_cfg.clone(), use_i444, fps)?
+    };
+    #[cfg(not(all(windows, feature = "hwcodec")))]
     let encoder = Encoder::new(encoder_cfg.clone(), use_i444)?;
     Ok((encoder, encoder_cfg, codec_format, use_i444, recorder))
 }
@@ -1273,12 +1315,29 @@ fn refresh_allowed(unfed: bool, warmed_up: bool, latency_free: bool) -> bool {
     !cfg!(target_os = "macos") || unfed || warmed_up || latency_free
 }
 
+// Capture includes waiting for a desktop update and preparing the encoder
+// input. A cached frame has a new presentation time but no capture sample.
+struct FrameTime {
+    pts: i64,
+    capture_us: u32,
+}
+
+impl From<i64> for FrameTime {
+    fn from(pts: i64) -> Self {
+        Self { pts, capture_us: 0 }
+    }
+}
+
+fn elapsed_us(start: Instant) -> u32 {
+    start.elapsed().as_micros().clamp(1, u32::MAX as u128) as u32
+}
+
 #[inline]
 fn handle_one_frame(
     display: usize,
     sp: &GenericService,
     frame: EncodeInput,
-    ms: i64,
+    timing: impl Into<FrameTime>,
     encoder: &mut Encoder,
     recorder: Arc<Mutex<Option<Recorder>>>,
     encode_fail_counter: &mut usize,
@@ -1300,8 +1359,12 @@ fn handle_one_frame(
     let mut vpx_no_output = false;
     let first = *first_frame;
     *first_frame = false;
-    match encoder.encode_to_message(frame, ms) {
+    let timing = timing.into();
+    let encode_started = Instant::now();
+    match encoder.encode_to_message(frame, timing.pts) {
         Ok(mut vf) => {
+            vf.encode_us = elapsed_us(encode_started);
+            vf.capture_us = timing.capture_us;
             *encode_fail_counter = 0;
             *encoder_warmed_up = true;
             vf.display = display as _;

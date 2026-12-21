@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../common.dart';
 import '../../common/widgets/overlay.dart';
 import '../../models/model.dart';
+import '../../models/video_timing.dart';
 
 class DesktopQualityMonitor extends StatelessWidget {
   final QualityMonitorModel model;
@@ -17,7 +18,14 @@ class DesktopQualityMonitor extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 10),
             child: Column(
               mainAxisSize: MainAxisSize.min,
-              children: [QualityMonitor(model)],
+              children: [
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: QualityMonitor(model),
+                  ),
+                ),
+              ],
             ),
           ),
         ),
@@ -53,6 +61,7 @@ class SessionDiagnosticsButton extends StatelessWidget {
           listenable: model,
           builder: (context, _) => _SessionDetails(
             data: model.data,
+            timings: model.visibleTimings,
             peer: ffi.ffiModel.pi,
             connection: connection,
           ),
@@ -92,11 +101,13 @@ class SessionDiagnosticsButton extends StatelessWidget {
 
 class _SessionDetails extends StatelessWidget {
   final QualityMonitorData data;
+  final Map<int, VideoTiming?> timings;
   final PeerInfo peer;
   final String connection;
 
   const _SessionDetails({
     required this.data,
+    required this.timings,
     required this.peer,
     required this.connection,
   });
@@ -104,11 +115,11 @@ class _SessionDetails extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final delay = int.tryParse(data.delay ?? '');
     final resolution = peer
         .getCurDisplays()
         .map((display) => '${display.width} × ${display.height}')
         .join(' / ');
+    // MenuAnchor supplies the scroll view and primary controller.
     return SizedBox(
       width: 286,
       child: Padding(
@@ -126,7 +137,7 @@ class _SessionDetails extends StatelessWidget {
                   child: Text(translate('Network'),
                       style: theme.textTheme.titleSmall),
                 ),
-                Text(delay == null || delay <= 0 ? '—' : '$delay ms',
+                Text('RTT ${data.rttLabel}',
                     style: theme.textTheme.titleSmall),
               ],
             ),
@@ -146,6 +157,10 @@ class _SessionDetails extends StatelessWidget {
             const Divider(),
             _row(context, translate('Codec'), data.codecFormat),
             _row(context, translate('Resolution'), resolution),
+            if (timings.isNotEmpty) ...[
+              const Divider(),
+              _FrameDetails(timings: timings, sendWaitUs: data.sendWaitUs),
+            ],
           ],
         ),
       ),
@@ -172,6 +187,77 @@ class _SessionDetails extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _FrameDetails extends StatelessWidget {
+  final Map<int, VideoTiming?> timings;
+  final int? sendWaitUs;
+
+  const _FrameDetails({required this.timings, required this.sendWaitUs});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final style = theme.textTheme.bodySmall
+        ?.copyWith(fontFeatures: const [FontFeature.tabularFigures()]);
+    Widget metric(String label, int? micros) => Expanded(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: Row(children: [
+              Expanded(
+                child: Text(translate(label),
+                    style: style?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant)),
+              ),
+              const SizedBox(width: 3),
+              Text(VideoTiming.ms(micros), style: style),
+            ]),
+          ),
+        );
+
+    return ExpansionTile(
+      tilePadding: EdgeInsets.zero,
+      childrenPadding: const EdgeInsets.only(bottom: 6),
+      dense: true,
+      title: Text('${translate("Frame timing")} · ms',
+          style: theme.textTheme.labelMedium),
+      children: [
+        for (final display in timings.entries) ...[
+          Row(children: [
+            Expanded(
+              child: Text(
+                  '#${display.key + 1}  ${display.value?.path ?? translate("Idle")}',
+                  style: theme.textTheme.labelMedium),
+            ),
+            if (display.value != null)
+              Text('${translate("Skipped")} ${display.value!.skipped}',
+                  style: style?.copyWith(
+                      color: display.value!.skipped > 0
+                          ? theme.colorScheme.tertiary
+                          : theme.colorScheme.onSurfaceVariant)),
+          ]),
+          Row(children: [
+            metric('Capture and prep', display.value?.capture),
+            const SizedBox(width: 14),
+            metric('Encode', display.value?.encode),
+          ]),
+          Row(children: [
+            metric('Send queue', display.value == null ? null : sendWaitUs),
+            const SizedBox(width: 14),
+            metric('Receive queue', display.value?.queue),
+          ]),
+          Row(children: [
+            metric('Decode', display.value?.decode),
+            const SizedBox(width: 14),
+            metric('Submit', display.value?.submit),
+          ]),
+        ],
+        const SizedBox(height: 4),
+        Text(translate('frame_timing_note'),
+            style: style?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+      ],
     );
   }
 }

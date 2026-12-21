@@ -135,6 +135,11 @@ pub trait TraitCapturer {
     fn frame<'a>(&'a mut self, timeout: std::time::Duration) -> std::io::Result<Frame<'a>>;
 
     #[cfg(windows)]
+    fn frame_until(&mut self, deadline: std::time::Instant) -> std::io::Result<Frame<'_>> {
+        self.frame(deadline.saturating_duration_since(std::time::Instant::now()))
+    }
+
+    #[cfg(windows)]
     fn is_gdi(&self) -> bool;
     #[cfg(windows)]
     fn set_gdi(&mut self) -> bool;

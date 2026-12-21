@@ -113,6 +113,7 @@ pub mod file_trait;
 pub mod helper;
 pub mod io_loop;
 pub mod screenshot;
+mod video_timing;
 
 pub const MILLI1: Duration = Duration::from_millis(1);
 pub const SEC30: Duration = Duration::from_secs(30);
@@ -2818,6 +2819,7 @@ mod audio_format_tests {
 /// Video handler for the [`Client`].
 pub struct VideoHandler {
     decoder: Decoder,
+    last_decode: Duration,
     pub rgb: ImageRgb,
     pub texture: ImageTexture,
     recorder: Arc<Mutex<Option<Recorder>>>,
@@ -2850,6 +2852,7 @@ impl VideoHandler {
             };
         VideoHandler {
             decoder: Decoder::new(format, luid),
+            last_decode: Duration::ZERO,
             rgb: ImageRgb::new(rgba_format, crate::get_dst_align_rgba()),
             texture: Default::default(),
             recorder: Default::default(),
@@ -2874,6 +2877,7 @@ impl VideoHandler {
         }
         match &vf.union {
             Some(frame) => {
+                let decode_started = std::time::Instant::now();
                 let res = self.decoder.handle_video_frame(
                     frame,
                     &mut self.rgb,
@@ -2881,6 +2885,7 @@ impl VideoHandler {
                     pixelbuffer,
                     chroma,
                 );
+                self.last_decode = decode_started.elapsed();
                 if res.as_ref().is_ok_and(|x| *x) {
                     self.fail_counter = 0;
                 } else {
@@ -2924,7 +2929,7 @@ impl VideoHandler {
         self.rgb.set_align(crate::get_dst_align_rgba());
         let luid = Self::get_adapter_luid();
         let format = format.unwrap_or(self.decoder.format());
-        self.decoder = Decoder::new(format, luid);
+        self.decoder.reset(format, luid);
         self.fail_counter = 0;
         self.first_frame = true;
     }
@@ -4163,7 +4168,7 @@ impl LoginConfigHandler {
 /// Media data.
 pub enum MediaData {
     VideoQueue,
-    VideoFrame(Box<VideoFrame>),
+    VideoFrame(Box<VideoFrame>, std::time::Instant),
     AudioFrame(Box<AudioFrame>),
     AudioFormat(AudioFormat),
     Reset,
@@ -4171,6 +4176,7 @@ pub enum MediaData {
 }
 
 pub type MediaSender = mpsc::Sender<MediaData>;
+type VideoQueue = Arc<RwLock<ArrayQueue<(VideoFrame, std::time::Instant)>>>;
 
 /// Start video thread.
 ///
@@ -4181,10 +4187,11 @@ pub fn start_video_thread<F, T>(
     session: Session<T>,
     display: usize,
     video_receiver: mpsc::Receiver<MediaData>,
-    video_queue: Arc<RwLock<ArrayQueue<VideoFrame>>>,
+    video_queue: VideoQueue,
+    frame_count: Arc<RwLock<video_timing::FrameCounters>>,
     fps: Arc<RwLock<Option<usize>>>,
     chroma: Arc<RwLock<Option<Chroma>>>,
-    discard_queue: Arc<RwLock<bool>>,
+    discard_queue: Arc<RwLock<video_timing::FrameGate>>,
     video_callback: F,
 ) where
     F: 'static + FnMut(usize, &mut scrap::ImageRgb, *mut c_void, bool) + Send,
@@ -4202,21 +4209,16 @@ pub fn start_video_thread<F, T>(
         let mut count = 0;
         let mut duration = std::time::Duration::ZERO;
         let mut skip_beginning = 0;
+        let mut last_submit: Option<std::time::Instant> = None;
         loop {
             if let Ok(data) = video_receiver.recv() {
                 match data {
-                    MediaData::VideoFrame(_) | MediaData::VideoQueue => {
-                        let vf = match data {
-                            MediaData::VideoFrame(vf) => {
-                                *discard_queue.write().unwrap() = false;
-                                *vf
-                            }
+                    MediaData::VideoFrame(..) | MediaData::VideoQueue => {
+                        let (vf, received, key) = match data {
+                            MediaData::VideoFrame(vf, received) => (*vf, received, true),
                             MediaData::VideoQueue => {
-                                if let Some(vf) = video_queue.read().unwrap().pop() {
-                                    if discard_queue.read().unwrap().clone() {
-                                        continue;
-                                    }
-                                    vf
+                                if let Some((vf, received)) = video_queue.read().unwrap().pop() {
+                                    (vf, received, false)
                                 } else {
                                     continue;
                                 }
@@ -4226,9 +4228,20 @@ pub fn start_video_thread<F, T>(
                                 continue;
                             }
                         };
+                        if !discard_queue.read().unwrap().accepts(received) {
+                            continue;
+                        }
                         let display = vf.display as usize;
                         let start = std::time::Instant::now();
+                        let queued = start.saturating_duration_since(received);
+                        let (capture_us, encode_us) = (vf.capture_us, vf.encode_us);
                         let format = CodecFormat::from(&vf);
+                        #[cfg(all(windows, feature = "vram", feature = "flutter"))]
+                        if key {
+                            scrap::vram::VRamDecoder::set_registration_failed(
+                                session.gpu_registration_failed(display),
+                            );
+                        }
                         if video_handler.is_none() {
                             let mut handler = VideoHandler::new(format, display);
                             let record_state = session.lc.read().unwrap().record_state;
@@ -4245,11 +4258,39 @@ pub fn start_video_thread<F, T>(
                             let format_changed = handler.decoder.format() != format;
                             match handler.handle_frame(vf, &mut pixelbuffer, &mut tmp_chroma) {
                                 Ok(true) => {
-                                    video_callback(
-                                        display,
-                                        &mut handler.rgb,
-                                        handler.texture.texture,
-                                        pixelbuffer,
+                                    let skip = cfg!(all(windows, feature = "flutter"))
+                                        && !is_view_camera
+                                        && !key
+                                        && !format_changed
+                                        && last_submit.is_some_and(|last| {
+                                            video_timing::can_skip_submit(
+                                                queued,
+                                                video_queue.read().unwrap().len(),
+                                                last.elapsed(),
+                                            )
+                                        })
+                                        && session.lc.read().unwrap().direct == Some(true);
+                                    let submitted = if skip {
+                                        None
+                                    } else {
+                                        let before = std::time::Instant::now();
+                                        video_callback(
+                                            display,
+                                            &mut handler.rgb,
+                                            handler.texture.texture,
+                                            pixelbuffer,
+                                        );
+                                        let after = std::time::Instant::now();
+                                        last_submit = Some(after);
+                                        Some(after.duration_since(before))
+                                    };
+                                    frame_count.write().unwrap().record(
+                                        capture_us,
+                                        encode_us,
+                                        queued,
+                                        handler.last_decode,
+                                        submitted,
+                                        !pixelbuffer,
                                     );
 
                                     // chroma
@@ -4309,6 +4350,7 @@ pub fn start_video_thread<F, T>(
                         }
                     }
                     MediaData::Reset => {
+                        last_submit = None;
                         if let Some(handler) = video_handler.as_mut() {
                             handler.reset(None);
                         }

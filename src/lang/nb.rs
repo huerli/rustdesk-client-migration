@@ -876,5 +876,15 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("The new display could not extend the original desktop.", ""),
         ("Cannot remove the only active display.", ""),
         ("Cannot uniquely identify the Amyuni virtual display.", ""),
+        ("Frame timing", ""),
+        ("Capture and prep", ""),
+        ("Encode", ""),
+        ("Send queue", ""),
+        ("Receive queue", ""),
+        ("Decode", ""),
+        ("Submit", ""),
+        ("Idle", ""),
+        ("frame_timing_short", ""),
+        ("frame_timing_note", ""),
     ].iter().cloned().collect();
 }
