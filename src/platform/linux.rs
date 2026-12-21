@@ -281,10 +281,22 @@ fn get_active_user_id_name_from_cache() -> Option<(String, String)> {
     Some((entry.uid.clone(), entry.username.clone()))
 }
 
+// Each session thread owns the X11 connection opened by xdo_new.
+struct XdoContext(RefCell<*mut xdo_t>);
+
+impl Drop for XdoContext {
+    fn drop(&mut self) {
+        let xdo = *self.0.get_mut();
+        if !xdo.is_null() {
+            unsafe { libxdo_sys::xdo_free(xdo) };
+        }
+    }
+}
+
 thread_local! {
     // XDO context - created via libxdo-sys (which uses dynamic loading stub).
     // If libxdo is not available, xdo will be null and xdo-based functions become no-ops.
-    static XDO: RefCell<*mut xdo_t> = RefCell::new({
+    static XDO: XdoContext = XdoContext(RefCell::new({
         let xdo = unsafe { libxdo_sys::xdo_new(std::ptr::null()) };
         if xdo.is_null() {
             log::warn!("Failed to create xdo context, xdo functions will be disabled");
@@ -292,7 +304,7 @@ thread_local! {
             log::info!("xdo context created successfully");
         }
         xdo
-    });
+    }));
     static DISPLAY: RefCell<*mut c_void> = RefCell::new(unsafe { XOpenDisplay(std::ptr::null())});
 }
 
@@ -565,7 +577,7 @@ fn sleep_millis(millis: u64) {
 pub fn get_cursor_pos() -> Option<(i32, i32)> {
     let mut res = None;
     XDO.with(|xdo| {
-        if let Ok(xdo) = xdo.try_borrow() {
+        if let Ok(xdo) = xdo.0.try_borrow() {
             if xdo.is_null() {
                 return;
             }
@@ -588,7 +600,7 @@ pub fn get_cursor_pos() -> Option<(i32, i32)> {
 pub fn set_cursor_pos(x: i32, y: i32) -> bool {
     let mut res = false;
     XDO.with(|xdo| {
-        match xdo.try_borrow() {
+        match xdo.0.try_borrow() {
             Ok(xdo) => {
                 if xdo.is_null() {
                     log::debug!("set_cursor_pos: xdo is null");
@@ -640,7 +652,7 @@ pub fn reset_input_cache() {}
 pub fn get_focused_display(displays: Vec<DisplayInfo>) -> Option<usize> {
     let mut res = None;
     XDO.with(|xdo| {
-        if let Ok(xdo) = xdo.try_borrow() {
+        if let Ok(xdo) = xdo.0.try_borrow() {
             if xdo.is_null() {
                 return;
             }
