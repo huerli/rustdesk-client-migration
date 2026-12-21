@@ -111,6 +111,8 @@ system_shutdown = "4.0"
 qrcode-generator = "4.1"
 
 [target.'cfg(target_os = "windows")'.dependencies]
+quinn = { version = "0.11.9", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+rcgen = { version = "0.13.2", default-features = false, features = ["ring"] }
 winapi = { version = "0.3", features = [
     "winuser",
     "wincrypt",

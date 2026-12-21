@@ -7410,6 +7410,8 @@ dependencies = [
  "piet-coregraphics",
  "portable-pty",
  "qrcode-generator",
+ "quinn",
+ "rcgen",
  "rdev",
  "remote_printer",
  "repng",

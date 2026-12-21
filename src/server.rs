@@ -91,6 +91,8 @@ pub struct ConnectionMeta {
     pub control_permissions: Option<ControlPermissions>,
     pub controlled_context: Option<ControlledContext>,
     pub is_kcp: bool,
+    #[cfg(windows)]
+    pub direct_ip: bool,
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]

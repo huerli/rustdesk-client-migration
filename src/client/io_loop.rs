@@ -73,6 +73,8 @@ use std::{
 
 pub struct Remote<T: InvokeUiSession> {
     handler: Session<T>,
+    #[cfg(windows)]
+    lan_media: crate::lan_media::Viewer,
     audio_sender: MediaSender,
     receiver: mpsc::UnboundedReceiver<Data>,
     sender: mpsc::UnboundedSender<Data>,
@@ -131,6 +133,8 @@ impl<T: InvokeUiSession> Remote<T> {
     ) -> Self {
         Self {
             handler,
+            #[cfg(windows)]
+            lan_media: Default::default(),
             audio_sender: crate::client::start_audio_thread(),
             receiver,
             sender,
@@ -249,6 +253,17 @@ impl<T: InvokeUiSession> Remote<T> {
                     return;
                 }
                 self.handler.update_direct(Some(direct));
+                #[cfg(windows)]
+                if direct && stream_type == "TCP" && conn_type == ConnType::DEFAULT_CONN {
+                    let id = self.handler.get_id();
+                    if hbb_common::is_ip_str(&id) && crate::lan_media::allowed() {
+                        let target =
+                            hbb_common::socket_client::check_port(id, config::RELAY_PORT + 1);
+                        if let Ok(addr) = target.parse() {
+                            self.lan_media = crate::lan_media::Viewer::new(peer.local_addr(), addr);
+                        }
+                    }
+                }
                 if conn_type == ConnType::DEFAULT_CONN || conn_type == ConnType::VIEW_CAMERA {
                     self.handler
                         .set_fingerprint(crate::common::pk_to_fingerprint(pk.unwrap_or_default()));
@@ -292,6 +307,28 @@ impl<T: InvokeUiSession> Remote<T> {
 
                 loop {
                     tokio::select! {
+                        _media = async {
+                            #[cfg(windows)]
+                            { self.lan_media.next().await }
+                            #[cfg(not(windows))]
+                            std::future::pending::<()>().await
+                        } => {
+                            #[cfg(windows)]
+                            if let Some(msg) = _media {
+                                self.data_count.fetch_add(msg.compute_size() as usize, Ordering::Relaxed);
+                                if !self.handle_msg_from_peer(Some(msg), &mut peer).await {
+                                    break;
+                                }
+                            } else {
+                                let active = self.lan_media.active();
+                                let stop = self.lan_media.stop();
+                                self.update_lan_media(active, &peer);
+                                if let Err(e) = peer.send(&stop).await {
+                                    self.handler.on_establish_connection_error(e.to_string());
+                                    break;
+                                }
+                            }
+                        }
                         res = peer.next() => {
                             if let Some(res) = res {
                                 match res {
@@ -306,7 +343,8 @@ impl<T: InvokeUiSession> Remote<T> {
                                             self.handler.update_received(true);
                                         }
                                         self.data_count.fetch_add(bytes.len(), Ordering::Relaxed);
-                                        if !self.handle_msg_from_peer(bytes, &mut peer).await {
+                                        let msg = Message::parse_from_bytes(bytes).ok();
+                                        if !self.handle_msg_from_peer(msg, &mut peer).await {
                                             break
                                         }
                                     }
@@ -448,6 +486,10 @@ impl<T: InvokeUiSession> Remote<T> {
                     }
                 }
                 log::debug!("Exit io_loop of id={}", self.handler.get_id());
+                #[cfg(windows)]
+                {
+                    self.lan_media = Default::default();
+                }
                 // Stop client audio server.
                 if let Some(s) = self.stop_voice_call_sender.take() {
                     s.send(()).ok();
@@ -1734,9 +1776,34 @@ impl<T: InvokeUiSession> Remote<T> {
         return false;
     }
 
-    async fn handle_msg_from_peer(&mut self, data: &[u8], peer: &mut Stream) -> bool {
-        if let Ok(msg_in) = Message::parse_from_bytes(&data) {
+    #[cfg(windows)]
+    fn update_lan_media(&self, was_active: bool, peer: &Stream) {
+        let active = self.lan_media.active();
+        if active == was_active {
+            return;
+        }
+        if !active {
+            // Packets in flight may include reference frames. The host
+            // refreshes all displays at the TCP fallback boundary.
+            for thread in self.video_threads.values() {
+                thread.discard_queue.write().unwrap().invalidate();
+            }
+        }
+        let transport = if active { "TCP + UDP/FEC" } else { "TCP" };
+        log::info!("Direct desktop transport: {transport}");
+        self.handler
+            .set_connection_type(peer.is_secured(), true, transport);
+    }
+
+    async fn handle_msg_from_peer(&mut self, msg_in: Option<Message>, peer: &mut Stream) -> bool {
+        if let Some(msg_in) = msg_in {
             match msg_in.union {
+                #[cfg(windows)]
+                Some(message::Union::LanMedia(control)) => {
+                    let active = self.lan_media.active();
+                    self.lan_media.control(control);
+                    self.update_lan_media(active, peer);
+                }
                 Some(message::Union::VideoFrame(mut vf)) => {
                     if !self.first_frame {
                         self.first_frame = true;
@@ -1821,6 +1888,13 @@ impl<T: InvokeUiSession> Remote<T> {
                         if self.handler.is_terminal() {
                             if !self.check_terminal_support(&peer_version) {
                                 self.handler.lc.write().unwrap().handle_peer_info(&pi);
+                                return false;
+                            }
+                        }
+                        #[cfg(windows)]
+                        if let Some(offer) = self.lan_media.offer(pi.lan_media_version).await {
+                            if let Err(e) = peer.send(&offer).await {
+                                self.handler.on_establish_connection_error(e.to_string());
                                 return false;
                             }
                         }

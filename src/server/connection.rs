@@ -388,6 +388,8 @@ pub struct Connection<'a> {
     inner: ConnInner,
     display_idx: usize,
     stream: &'a mut Stream,
+    #[cfg(windows)]
+    lan_media: crate::lan_media::Host,
     server: super::ServerPtrWeak,
     hash: Hash,
     read_jobs: Vec<fs::TransferJob>,
@@ -595,6 +597,8 @@ impl Connection<'_> {
             control_permissions,
             controlled_context,
             is_kcp,
+            #[cfg(windows)]
+            direct_ip,
         } = meta;
         // Android is not supported yet, so we always set control_permissions to None.
         #[cfg(target_os = "android")]
@@ -637,6 +641,8 @@ impl Connection<'_> {
             // Defer display enumeration until login succeeds. Monitor login replaces this
             // with the primary index returned with the refreshed display snapshot.
             display_idx: 0,
+            #[cfg(windows)]
+            lan_media: crate::lan_media::Host::new(direct_ip, stream.local_addr(), addr),
             stream,
             server,
             hash,
@@ -1107,6 +1113,24 @@ impl Connection<'_> {
                         _ => {}
                     }
                 },
+                _marker = async {
+                    #[cfg(windows)]
+                    { conn.lan_media.next().await }
+                    #[cfg(not(windows))]
+                    std::future::pending::<()>().await
+                } => {
+                    #[cfg(windows)]
+                    {
+                        let (marker, refresh) = _marker;
+                        if let Err(err) = conn.stream.send(&marker).await {
+                            conn.on_close(&err.to_string(), false).await;
+                            break;
+                        }
+                        if refresh {
+                            conn.refresh_video_display(None);
+                        }
+                    }
+                },
                 res = conn.stream.next() => {
                     if let Some(res) = res {
                         match res {
@@ -1174,7 +1198,7 @@ impl Connection<'_> {
                             video_service::notify_video_frame_fetched(vf.display as usize, id, Some(instant.into()));
                         }
                     }
-                    if let Err(err) = conn.stream.send(&value as &Message).await {
+                    if let Err(err) = conn.send_queued(&value).await {
                         conn.on_close(&err.to_string(), false).await;
                         break;
                     }
@@ -1234,8 +1258,7 @@ impl Connection<'_> {
                         _ => {}
                     }
 
-                    let msg: &Message = &msg;
-                    if let Err(err) = conn.stream.send(msg).await {
+                    if let Err(err) = conn.send_queued(&msg).await {
                         conn.on_close(&err.to_string(), false).await;
                         break;
                     }
@@ -2341,6 +2364,10 @@ impl Connection<'_> {
                         })
                         .into();
                     }
+                    #[cfg(windows)]
+                    if self.is_authed_remote_conn() {
+                        pi.lan_media_version = self.lan_media.version();
+                    }
                     res.set_peer_info(pi);
                     sub_service = true;
 
@@ -3418,6 +3445,19 @@ impl Connection<'_> {
                 return true;
             }
             match msg.union {
+                #[cfg(windows)]
+                Some(message::Union::LanMedia(control)) if self.is_authed_remote_conn() => {
+                    let active = self.lan_media.active();
+                    if let Some(answer) = self.lan_media.control(control).await {
+                        if let Err(err) = self.stream.send(&answer).await {
+                            self.on_close(&err.to_string(), false).await;
+                            return false;
+                        }
+                    }
+                    if active && !self.lan_media.active() {
+                        self.refresh_video_display(None);
+                    }
+                }
                 #[allow(unused_mut)]
                 Some(message::Union::MouseEvent(mut me)) => {
                     if self.is_authed_view_camera_conn() {
@@ -6013,6 +6053,24 @@ impl Connection<'_> {
     }
 
     #[inline]
+    async fn send_queued(&mut self, msg: &Arc<Message>) -> ResultType<()> {
+        #[cfg(windows)]
+        {
+            use crate::lan_media::Route;
+            match self.lan_media.route(msg) {
+                Route::Queued => return Ok(()),
+                Route::Fallback => {
+                    self.stream
+                        .send(&crate::lan_media::Host::stop_marker())
+                        .await?;
+                    self.refresh_video_display(None);
+                }
+                Route::Tcp => {}
+            }
+        }
+        self.stream.send(msg.as_ref()).await
+    }
+
     async fn send(&mut self, msg: Message) {
         allow_err!(self.stream.send(&msg).await);
     }
