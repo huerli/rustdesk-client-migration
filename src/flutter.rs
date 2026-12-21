@@ -2007,6 +2007,10 @@ pub fn try_sync_peer_option(
 }
 
 pub(super) fn session_update_virtual_display(session: &FlutterSession, index: i32, on: bool) {
+    // Temporary displays must not enter the list replayed on the next connection.
+    if index == crate::common::SESSION_DISPLAY {
+        return;
+    }
     let virtual_display_key = "virtual-display";
     let displays = session.get_option(virtual_display_key.to_owned());
     if !on {

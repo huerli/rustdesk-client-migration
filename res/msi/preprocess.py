@@ -447,6 +447,48 @@ def gen_content_between_tags(filename, tag_start, tag_end, func):
     return True
 
 
+def prepare_virtual_display_driver(dist_dir):
+    # The workspace builds the MSI directly from the Flutter runner, without
+    # the portable packaging step that normally supplies the Amyuni driver.
+    import hashlib
+    import io
+    import os
+    import urllib.request
+    import zipfile
+
+    library = dist_dir / "dylib_virtual_display.dll"
+    if not library.is_file():
+        return
+    with library.open("rb") as dll:
+        dll.seek(0x3C)
+        dll.seek(int.from_bytes(dll.read(4), "little"))
+        if dll.read(6) != b"PE\0\0\x64\x86":
+            return  # Only the AMD64 package uses the following payload.
+
+    files = ("usbmmIdd.inf", "usbmmidd.cat", "x64/usbmmIdd.dll",
+             "License.txt", "idd_instructions.txt")
+    target = dist_dir / "usbmmidd_v2"
+    if all((target / name).is_file() for name in files):
+        payload = b"".join((target / name).read_bytes() for name in files)
+        if hashlib.sha256(payload).hexdigest() == "432b62d105ca8eda61de2390768c9158afe7449786587bbe5ec201e9a5773635":
+            return
+        raise ValueError("Existing Amyuni driver payload does not match usbmmidd_v2.zip")
+    archive = os.environ.get("RUSTDESK_AMYUNI_ZIP")
+    if archive:
+        data = Path(archive).read_bytes()
+    else:
+        url = "https://github.com/rustdesk-org/rdev/releases/download/usbmmidd_v2/usbmmidd_v2.zip"
+        with urllib.request.urlopen(url, timeout=60) as response:
+            data = response.read(4 * 1024 * 1024)
+    if hashlib.sha256(data).hexdigest() != "629b51e9944762bae73948171c65d09a79595cf4c771a82ebc003fbba5b24f51":
+        raise ValueError("usbmmidd_v2.zip SHA-256 mismatch")
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        for name in files:
+            output = target / name
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_bytes(zf.read("usbmmidd_v2/" + name))
+
+
 def prepare_resources():
     icon_src = Path(sys.argv[0]).parent.joinpath("../icon.ico")
     icon_dst = Path(sys.argv[0]).parent.joinpath("Package/Resources/icon.ico")
@@ -562,6 +604,7 @@ if __name__ == "__main__":
         if not put_app_exe_on_media2():
             sys.exit(-1)
 
+    prepare_virtual_display_driver(dist_dir)
     if not gen_auto_component(app_name, dist_dir, args.template):
         sys.exit(-1)
 

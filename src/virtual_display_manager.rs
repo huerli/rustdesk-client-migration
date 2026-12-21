@@ -382,7 +382,14 @@ pub mod rustdesk_idd {
     }
 }
 
+pub use amyuni_idd::session::{
+    release_session_display, session_display_owned_by, session_display_supported,
+    toggle_session_display,
+};
+
 pub mod amyuni_idd {
+    pub(super) mod session;
+
     use super::windows;
     use crate::platform::{reg_display_settings, win_device};
     use hbb_common::{bail, lazy_static, log, tokio::time::Instant, ResultType};
@@ -638,6 +645,7 @@ pub mod amyuni_idd {
     }
 
     pub fn plug_in_headless() -> ResultType<()> {
+        let _guard = session::guard_legacy()?;
         let mut tm = LAST_PLUG_IN_HEADLESS_TIME.lock().unwrap();
         if let Some(tm) = &mut *tm {
             if tm.elapsed() < Duration::from_secs(3) {
@@ -657,6 +665,7 @@ pub mod amyuni_idd {
     }
 
     pub fn plug_in_monitor() -> ResultType<()> {
+        let _guard = session::guard_legacy()?;
         let mut is_async = false;
         if let Err(e) = check_install_driver(&mut is_async) {
             log::error!("Failed to install driver: {}", e);
@@ -823,6 +832,7 @@ pub mod amyuni_idd {
     }
 
     pub fn prepare_privacy_monitor(cancelled: impl Fn() -> bool) -> ResultType<Option<u32>> {
+        let _guard = session::guard_legacy()?;
         static PREPARATION_LOCK: Mutex<()> = Mutex::new(());
         let _preparation = lock_privacy_preparation(&PREPARATION_LOCK, &cancelled)?;
         if cancelled() {
@@ -876,6 +886,7 @@ pub mod amyuni_idd {
     // `force_one` is used to forcibly plug out one virtual display managed by other processes
     //             if there're no virtual displays managed by RustDesk.
     pub fn plug_out_monitor(index: i32, force_all: bool, force_one: bool) -> ResultType<()> {
+        let _guard = session::guard_legacy()?;
         let plug_out_all = index == super::IDD_PLUG_OUT_ALL_INDEX;
         // If `plug_out_all and force_all` is true, forcibly plug out all virtual displays.
         // Though the driver may be controlled by other processes,
@@ -949,6 +960,7 @@ pub mod amyuni_idd {
     }
 
     pub(crate) fn recover_privacy_monitor(name: &str) -> ResultType<()> {
+        let _guard = session::guard_legacy()?;
         let active = windows::get_device_names(Some(super::AMYUNI_IDD_DEVICE_STRING));
         if !should_unplug_privacy_monitor(name, &active)? {
             return Ok(());
@@ -1040,8 +1052,8 @@ mod windows {
             cfgmgr32::{CM_Get_DevNode_Status, CR_SUCCESS},
             cguid::GUID_NULL,
             setupapi::{
-                SetupDiEnumDeviceInfo, SetupDiGetClassDevsW, SetupDiGetDeviceRegistryPropertyW,
-                SP_DEVINFO_DATA,
+                SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInfo, SetupDiGetClassDevsW,
+                SetupDiGetDeviceRegistryPropertyW, SP_DEVINFO_DATA,
             },
             wingdi::{
                 DEVMODEW, DISPLAY_DEVICEW, DISPLAY_DEVICE_ACTIVE, DISPLAY_DEVICE_MIRRORING_DRIVER,
@@ -1211,6 +1223,14 @@ mod windows {
             device_index += 1;
         }
 
+        if unsafe { SetupDiDestroyDeviceInfoList(device_info_set) } == FALSE {
+            hbb_common::throttled_log!(
+                std::time::Duration::from_secs(1),
+                warn,
+                "Failed to release the display driver list: {}",
+                std::io::Error::last_os_error()
+            );
+        }
         display_drivers
     }
 }

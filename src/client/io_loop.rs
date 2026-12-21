@@ -2305,6 +2305,15 @@ impl<T: InvokeUiSession> Remote<T> {
                     }
                 }
                 Some(message::Union::Misc(misc)) => match misc.union {
+                    Some(misc::Union::ToggleVirtualDisplay(t))
+                        if t.display == crate::common::SESSION_DISPLAY =>
+                    {
+                        self.handler.set_platform_additions(if t.on {
+                            r#"{"session_virtual_display_active":true}"#
+                        } else {
+                            r#"{"session_virtual_display_active":false}"#
+                        });
+                    }
                     Some(misc::Union::AudioFormat(f)) => {
                         self.audio_sender.send(MediaData::AudioFormat(f)).ok();
                     }

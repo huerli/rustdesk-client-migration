@@ -30,6 +30,14 @@ flutter run
 
 在“设置 → 常规 → 硬件编解码”中启用硬件编解码，再到“设置 → 显示 → 默认编解码”选择 H264。选项根据本机解码能力显示；实际使用 H.264 还要求被控端有可用的 H.264 编码器。开发运行可按 `q` 退出，打包版本通过应用菜单退出。
 
+### 使用临时扩展屏
+
+在远控窗口打开「显示 → 虚拟显示器 → 临时扩展屏」。创建成功后，从屏幕选择器切换到新增的屏幕。可以把现有窗口拖到这块屏幕。再次点击即可移除，连接断开时也会自动移除。下次连接默认关闭。请先获得键鼠控制权限并退出隐私模式。其他连接不能移除这次创建的屏幕。
+
+- Windows 被控端需要 Windows 10 2004 或更新版本、安装版 RustDesk 和已启动的服务。Windows x64 MSI 使用 Amyuni Technologies Inc. 的 USB Mobile Monitor 虚拟显示驱动，首次添加时可能需要安装驱动。驱动许可和说明见安装目录的 `usbmmidd_v2/License.txt` 和 `idd_instructions.txt`，免费版可能显示广告。已有 Amyuni 虚拟屏时，请先确认用途，临时屏不会接管或删除它。
+- Linux 被控端需要 X11、RandR 1.5 及一个空闲的 VIRTUAL 或 DUMMY 虚拟输出。可用 `xrandr --query` 查看输出。仅有物理接口的显卡需要先配置虚拟输出。当前不支持 Wayland。RustDesk 不会改写 Xorg 配置或占用未连接的物理接口。
+- 离线构建 Windows x64 MSI 时，可将 `RUSTDESK_AMYUNI_ZIP` 指向上游的 `usbmmidd_v2.zip`。打包脚本会核对 SHA-256，再提取驱动、说明和许可文件。
+
 > [!Caution]
 > **Misuse Disclaimer:** <br>
 > The developers of RustDesk do not condone or support any unethical or illegal use of this software. Misuse, such as unauthorized access, control or invasion of privacy, is strictly against our guidelines. The authors are not responsible for any misuse of the application.

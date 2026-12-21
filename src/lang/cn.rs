@@ -865,5 +865,16 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("No devices found on this LAN", "未发现同一局域网中的设备"),
         ("Copy IP address", "复制 IP 地址"),
         ("Installing the update will disconnect active remote sessions. Reconnect after the update finishes.", "安装会断开当前的远程会话。请先保存工作，更新完成后重新连接。"),
+        ("Temporary extended display", "临时扩展屏"),
+        ("Remove on disconnect", "断开连接时自动移除"),
+        ("An unused X11 virtual output (VIRTUAL or DUMMY) is required", "需要在被控端配置一个空闲的 X11 虚拟输出（VIRTUAL 或 DUMMY）"),
+        ("The virtual display is in use by another session", "另一远控会话正在使用虚拟屏幕"),
+        ("Control permission is required and privacy mode must be off.", "需要远程控制权限，请先关闭隐私模式。"),
+        ("An existing Amyuni display prevents safe removal of a session display.", "已有 Amyuni 虚拟屏，无法安全区分临时屏。请先移除原有虚拟屏。"),
+        ("A session display needs the installed Windows service and privacy mode off.", "请启动已安装的 Windows 服务并关闭隐私模式。"),
+        ("An active desktop is required to extend the display.", "请先启用被控端桌面，再添加扩展屏。"),
+        ("The new display could not extend the original desktop.", "无法将新屏幕设为桌面扩展。"),
+        ("Cannot remove the only active display.", "无法移除唯一的活动屏幕。"),
+        ("Cannot uniquely identify the Amyuni virtual display.", "无法确认哪一块 Amyuni 虚拟屏属于本次连接。"),
     ].iter().cloned().collect();
 }

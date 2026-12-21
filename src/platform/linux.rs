@@ -4,6 +4,7 @@ use desktop::Desktop;
 pub use base::platform::linux::*;
 
 pub(crate) mod terminal;
+pub(crate) mod virtual_display;
 
 #[cfg(feature = "drm")]
 pub fn dispatch_wayland_display_probe() {

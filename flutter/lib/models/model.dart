@@ -1508,6 +1508,8 @@ class FfiModel with ChangeNotifier {
       }
     }
 
+    _pi.sessionDisplay.value =
+        _pi.platformAdditions['session_virtual_display_active'] == true;
     _pi.isSet.value = true;
     stateGlobal.resetLastResolutionGroupValues(peerId);
 
@@ -1767,6 +1769,15 @@ class FfiModel with ChangeNotifier {
     } else {
       try {
         final updateJson = json.decode(updateData) as Map<String, dynamic>;
+        // The ownership acknowledgement is private to this connection.
+        final active = updateJson['session_virtual_display_active'];
+        if (active is bool) {
+          _pi.sessionDisplay.value = active;
+          _pi.platformAdditions['session_virtual_display_active'] = active;
+          cachedPeerData.peerInfo['platform_additions'] =
+              json.encode(_pi.platformAdditions);
+          return;
+        }
         for (final key in updateJson.keys) {
           _pi.platformAdditions[key] = updateJson[key];
         }
@@ -4563,6 +4574,10 @@ class PeerInfo with ChangeNotifier {
 
   RxInt displaysCount = 0.obs;
   RxBool isSet = false.obs;
+  final sessionDisplay = RxnBool(false);
+
+  bool get supportsSessionDisplay =>
+      platformAdditions['session_virtual_display'] == true;
 
   bool get isWayland => platformAdditions[kPlatformAdditionsIsWayland] == true;
   bool get isInstalled =>

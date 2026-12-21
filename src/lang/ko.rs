@@ -865,5 +865,16 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("No devices found on this LAN", "이 LAN에서 기기를 찾을 수 없습니다"),
         ("Copy IP address", "IP 주소 복사"),
         ("Installing the update will disconnect active remote sessions. Reconnect after the update finishes.", ""),
+        ("Temporary extended display", ""),
+        ("Remove on disconnect", ""),
+        ("An unused X11 virtual output (VIRTUAL or DUMMY) is required", ""),
+        ("The virtual display is in use by another session", ""),
+        ("Control permission is required and privacy mode must be off.", ""),
+        ("An existing Amyuni display prevents safe removal of a session display.", ""),
+        ("A session display needs the installed Windows service and privacy mode off.", ""),
+        ("An active desktop is required to extend the display.", ""),
+        ("The new display could not extend the original desktop.", ""),
+        ("Cannot remove the only active display.", ""),
+        ("Cannot uniquely identify the Amyuni virtual display.", ""),
     ].iter().cloned().collect();
 }

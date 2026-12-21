@@ -77,6 +77,8 @@ pub type Sender = mpsc::UnboundedSender<(Instant, Arc<Message>)>;
 
 #[cfg(target_os = "linux")]
 mod linux_terminal;
+#[cfg(any(windows, target_os = "linux"))]
+mod session_display;
 mod trusted_devices;
 
 const FAILURE_IDX_ID_WHITELIST: usize = 2;
@@ -2092,6 +2094,10 @@ impl Connection<'_> {
             all(target_os = "macos", feature = "unix-file-copy-paste")
         ))]
         let mut platform_additions = serde_json::Map::new();
+        #[cfg(any(windows, target_os = "linux"))]
+        if self.is_remote() && session_display::supported() {
+            platform_additions.insert("session_virtual_display".into(), json!(true));
+        }
         #[cfg(target_os = "linux")]
         {
             if crate::platform::current_is_wayland() {
@@ -4121,6 +4127,12 @@ impl Connection<'_> {
                         let sub = displays.sub.iter().map(|d| *d as usize).collect::<Vec<_>>();
                         let set = displays.set.iter().map(|d| *d as usize).collect::<Vec<_>>();
                         self.capture_displays(&add, &sub, &set).await;
+                    }
+                    #[cfg(any(windows, target_os = "linux"))]
+                    Some(misc::Union::ToggleVirtualDisplay(t))
+                        if t.display == crate::common::SESSION_DISPLAY =>
+                    {
+                        self.toggle_session_display(t.on).await;
                     }
                     #[cfg(windows)]
                     Some(misc::Union::ToggleVirtualDisplay(t)) => {
@@ -7409,6 +7421,10 @@ mod raii {
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             clear_relative_mouse_active(self.0);
             AUTHED_CONNS.lock().unwrap().retain(|c| c.conn_id != self.0);
+            #[cfg(any(windows, target_os = "linux"))]
+            if self.1 == AuthConnType::Remote {
+                session_display::release(self.0);
+            }
             let remote_count = AUTHED_CONNS
                 .lock()
                 .unwrap()

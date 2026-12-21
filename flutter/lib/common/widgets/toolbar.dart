@@ -1497,6 +1497,7 @@ void registerToolbarShortcuts(BuildContext context, String id, FFI ffi) {
 }
 
 bool showVirtualDisplayMenu(FFI ffi) {
+  if (ffi.ffiModel.pi.supportsSessionDisplay) return true;
   if (ffi.ffiModel.pi.platform != kPeerPlatformWindows) {
     return false;
   }
@@ -1516,6 +1517,55 @@ List<Widget> getVirtualDisplayMenuChildren(
   }
   final pi = ffi.ffiModel.pi;
   final privacyModeState = PrivacyModeState.find(id);
+  final sessionItems = <Widget>[
+    if (pi.supportsSessionDisplay)
+      Obx(() {
+        final active = pi.sessionDisplay.value;
+        final enabled = active != null &&
+            !ffi.ffiModel.viewOnly &&
+            ffi.ffiModel.keyboard &&
+            privacyModeState.isEmpty;
+        return CkbMenuButton(
+          ffi: ffi,
+          value: active == true,
+          onChanged: !enabled
+              ? null
+              : (value) async {
+                  if (value == null || pi.sessionDisplay.value == null) return;
+                  pi.sessionDisplay.value = null;
+                  try {
+                    await bind.sessionToggleVirtualDisplay(
+                        sessionId: ffi.sessionId,
+                        index: kSessionVirtualDisplay,
+                        on: value);
+                    clickCallBack?.call();
+                  } catch (e) {
+                    pi.sessionDisplay.value = active;
+                    debugPrint('Virtual display request failed: $e');
+                  }
+                },
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(translate('Temporary extended display')),
+                  Text(translate('Remove on disconnect'),
+                      style: const TextStyle(fontSize: 12)),
+                ]),
+            if (active == null)
+              const Padding(
+                padding: EdgeInsetsDirectional.only(start: 12),
+                child: SizedBox.square(
+                    dimension: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2)),
+              ),
+          ]),
+        );
+      }),
+    if (pi.supportsSessionDisplay && (pi.isAmyuniIdd || pi.isRustDeskIdd))
+      const Divider(),
+  ];
   if (pi.isRustDeskIdd) {
     final virtualDisplays = ffi.ffiModel.pi.RustDeskVirtualDisplays;
     final children = <Widget>[];
@@ -1549,7 +1599,7 @@ List<Widget> getVirtualDisplayMenuChildren(
           ffi: ffi,
           child: Text(translate('Plug out all')),
         )));
-    return children;
+    return [...sessionItems, ...children];
   }
   if (pi.isAmyuniIdd) {
     final count = ffi.ffiModel.pi.amyuniVirtualDisplayCount;
@@ -1557,7 +1607,9 @@ List<Widget> getVirtualDisplayMenuChildren(
       Obx(() => Row(
             children: [
               TextButton(
-                onPressed: privacyModeState.isNotEmpty || count == 0
+                onPressed: privacyModeState.isNotEmpty ||
+                        pi.sessionDisplay.value != false ||
+                        count == 0
                     ? null
                     : () {
                         bind.sessionToggleVirtualDisplay(
@@ -1568,7 +1620,9 @@ List<Widget> getVirtualDisplayMenuChildren(
               ),
               Text(count.toString()),
               TextButton(
-                onPressed: privacyModeState.isNotEmpty || count == 4
+                onPressed: privacyModeState.isNotEmpty ||
+                        pi.sessionDisplay.value != false ||
+                        count == 4
                     ? null
                     : () {
                         bind.sessionToggleVirtualDisplay(
@@ -1581,7 +1635,9 @@ List<Widget> getVirtualDisplayMenuChildren(
           )),
       Divider(),
       Obx(() => MenuButton(
-            onPressed: privacyModeState.isNotEmpty || count == 0
+            onPressed: privacyModeState.isNotEmpty ||
+                    pi.sessionDisplay.value != false ||
+                    count == 0
                 ? null
                 : () {
                     bind.sessionToggleVirtualDisplay(
@@ -1594,7 +1650,7 @@ List<Widget> getVirtualDisplayMenuChildren(
             child: Text(translate('Plug out all')),
           )),
     ];
-    return children;
+    return [...sessionItems, ...children];
   }
-  return [];
+  return sessionItems;
 }
