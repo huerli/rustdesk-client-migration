@@ -197,6 +197,8 @@ async fn accept_connection_(
     if let Ok((stream, addr)) = timeout(CONNECT_TIMEOUT, listener.accept()).await? {
         // The peer is in: the place goes back before the session runs, as every punch's does.
         drop(slot);
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        crate::network_state::tun::configure_accepted(&stream, addr);
         stream.set_nodelay(true).ok();
         let stream_addr = stream.local_addr()?;
         create_tcp_connection(

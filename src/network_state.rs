@@ -7,7 +7,7 @@ use std::{
 use hbb_common::{config::Config, log, tokio::runtime::Builder, webrtc::WebRTCStream};
 
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-mod tun;
+pub(crate) mod tun;
 
 const POLL_INTERVAL: Duration = Duration::from_secs(3);
 const SETTLE_SAMPLES: u8 = 2;

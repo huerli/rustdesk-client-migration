@@ -1610,6 +1610,8 @@ async fn direct_server(server: ServerPtr) {
                 continue;
             }
             if let Ok(Ok((stream, addr))) = hbb_common::timeout(1000, l.accept()).await {
+                #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+                crate::network_state::tun::configure_accepted(&stream, addr);
                 stream.set_nodelay(true).ok();
                 log::info!("direct access from {}", addr);
                 let local_addr = stream
@@ -1998,6 +2000,8 @@ async fn accept_punched_connection(
 ) {
     use crate::server::create_tcp_connection;
 
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    crate::network_state::tun::configure_accepted(&stream, addr);
     stream.set_nodelay(true).ok();
     match stream.local_addr() {
         Ok(stream_addr) => {

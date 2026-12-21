@@ -1,4 +1,6 @@
 //! Per-socket routing for Clash/Mihomo. Never modify system routes or proxy profiles.
+mod verge;
+
 use base::config::keys::OPTION_ENABLE_TUN_BYPASS as OPTION;
 use default_net::Interface;
 use hbb_common::{
@@ -7,7 +9,7 @@ use hbb_common::{
     socket_client::{set_direct_socket_policy, DirectSocketPolicy},
 };
 use std::{
-    net::IpAddr,
+    net::{IpAddr, SocketAddr},
     sync::{OnceLock, RwLock},
     time::Duration,
 };
@@ -24,6 +26,7 @@ struct Routes {
     v4: Option<os::Device>,
     v6: Option<os::Device>,
     tunnel_ips: Vec<IpAddr>,
+    physical: Vec<(IpAddr, os::Device)>,
 }
 
 #[cfg(target_os = "linux")]
@@ -59,21 +62,38 @@ fn proxy_tun(interface: &Interface) -> bool {
 
 impl Routes {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    fn tunnel_ips(interfaces: &[Interface]) -> Vec<IpAddr> {
-        let mut tunnel_ips = Vec::new();
-        for interface in interfaces.iter().filter(|i| proxy_tun(i)) {
-            tunnel_ips.extend(interface.ipv4.iter().map(|a| IpAddr::V4(a.addr)));
-            tunnel_ips.extend(interface.ipv6.iter().map(|a| IpAddr::V6(a.addr)));
+    fn addresses(interfaces: &[Interface]) -> Self {
+        let mut routes = Self::default();
+        let custom = if interfaces.iter().any(proxy_tun) {
+            None
+        } else if interfaces.iter().any(Interface::is_tun) {
+            verge::device()
+        } else {
+            return routes;
+        };
+        for interface in interfaces.iter().filter(|i| i.is_up() && !i.is_loopback()) {
+            let ips = interface
+                .ipv4
+                .iter()
+                .map(|n| IpAddr::V4(n.addr))
+                .chain(interface.ipv6.iter().map(|n| IpAddr::V6(n.addr)));
+            if proxy_tun(interface)
+                || (interface.is_tun() && custom.as_deref() == Some(interface.name.as_str()))
+            {
+                routes.tunnel_ips.extend(ips);
+            } else if let Some(device) = os::physical_device(interface) {
+                routes.physical.extend(ips.map(|ip| (ip, device.clone())));
+            }
         }
-        tunnel_ips
+        routes
     }
 
     fn detect(interfaces: &[Interface]) -> Self {
         #[cfg(windows)]
-        let tunnel_ips = os::tunnel_ips(interfaces);
+        let mut routes = os::addresses(interfaces);
         #[cfg(any(target_os = "linux", target_os = "macos"))]
-        let tunnel_ips = Self::tunnel_ips(interfaces);
-        if tunnel_ips.is_empty() {
+        let mut routes = Self::addresses(interfaces);
+        if routes.tunnel_ips.is_empty() {
             return Self::default();
         }
         #[cfg(target_os = "macos")]
@@ -83,7 +103,9 @@ impl Routes {
         );
         #[cfg(not(target_os = "macos"))]
         let (v4, v6) = (os::default_device(true), os::default_device(false));
-        Self { v4, v6, tunnel_ips }
+        routes.v4 = v4;
+        routes.v6 = v6;
+        routes
     }
 
     fn device(&self, ip: IpAddr) -> Option<&os::Device> {
@@ -125,9 +147,8 @@ fn active() -> bool {
         && config::option2bool(OPTION, &Config::get_option(OPTION))
 }
 
-fn apply(socket: &impl SocketHandle, ip: IpAddr) {
-    let routes = routes().read().unwrap();
-    if let Some(device) = routes.device(ip) {
+fn apply(socket: &impl SocketHandle, ip: IpAddr, device: Option<&os::Device>) {
+    if let Some(device) = device {
         if let Err(error) = os::bind(socket, device, ip.is_ipv4()) {
             hbb_common::throttled_log!(
                 Duration::from_secs(60),
@@ -140,47 +161,71 @@ fn apply(socket: &impl SocketHandle, ip: IpAddr) {
     }
 }
 
+// An ICE host candidate or accepted connection already has a source address. Binding
+// that address alone does not constrain the outgoing interface under policy routing.
+fn apply_local(socket: &impl SocketHandle, local: SocketAddr) {
+    let ip = local.ip().to_canonical();
+    let routes = routes().read().unwrap();
+    let device = if ip.is_unspecified() {
+        routes.device(ip)
+    } else {
+        routes
+            .physical
+            .iter()
+            .find(|(addr, _)| *addr == ip)
+            .map(|(_, dev)| dev)
+    };
+    apply(socket, ip, device);
+}
+
+fn public_peer(ip: IpAddr) -> bool {
+    // Leave LAN, overlay networks, and proxy DNS placeholders to the system.
+    let local = match ip {
+        IpAddr::V4(v) => {
+            v.is_private()
+                || v.is_link_local()
+                || matches!(v.octets(), [100, 64..=127, _, _] | [198, 18..=19, _, _])
+        }
+        IpAddr::V6(v) => v.segments()[0] & 0xfe00 == 0xfc00 || v.is_unicast_link_local(),
+    };
+    !local && !ip.is_loopback() && !ip.is_unspecified()
+}
+
+pub(crate) fn configure_accepted(stream: &hbb_common::tokio::net::TcpStream, peer: SocketAddr) {
+    if public_peer(peer.ip().to_canonical()) && active() {
+        if let Ok(local) = stream.local_addr() {
+            apply_local(stream, local);
+        }
+    }
+}
+
 pub(super) fn install() {
     set_direct_socket_policy(DirectSocketPolicy {
         active,
         tcp: |socket, target| {
-            // Leave LAN, overlay networks, and proxy DNS placeholders to the system.
-            let ip = target.ip();
-            let local = match ip {
-                IpAddr::V4(v) => {
-                    v.is_private()
-                        || v.is_link_local()
-                        || matches!(v.octets(), [100, 64..=127, _, _] | [198, 18..=19, _, _])
-                }
-                IpAddr::V6(v) => v.segments()[0] & 0xfe00 == 0xfc00 || v.is_unicast_link_local(),
-            };
-            if !local && !ip.is_loopback() && !ip.is_unspecified() {
-                apply(socket, ip);
+            let ip = target.ip().to_canonical();
+            if public_peer(ip) {
+                apply(socket, ip, routes().read().unwrap().device(ip));
             }
         },
         udp: |socket| {
-            if let Ok(addr) = socket.local_addr() {
-                // ICE host sockets already have a source on a specific interface.
-                if addr.ip().is_unspecified() {
-                    apply(socket, addr.ip());
-                }
+            if let Ok(local) = socket.local_addr() {
+                apply_local(socket, local);
             }
         },
-        allow_ice_ip: |ip| {
-            let routes = routes().read().unwrap();
-            routes.device(ip).is_none() || !routes.tunnel_ips.contains(&ip)
-        },
+        allow_ice_ip: |ip| !routes().read().unwrap().tunnel_ips.contains(&ip),
     });
 }
 
 #[cfg(windows)]
 mod os {
-    use super::SocketHandle;
-    use std::{io, net::IpAddr, ptr, slice};
+    use super::{Routes, SocketHandle};
+    use std::{io, net::IpAddr, ptr, slice, sync::OnceLock};
     use windows::Win32::{
         NetworkManagement::IpHelper::{
             FreeMibTable, GetIfEntry2, GetIpForwardTable2, GetIpInterfaceEntry,
-            GetUnicastIpAddressTable, MIB_IF_ROW2, MIB_IPINTERFACE_ROW,
+            GetUnicastIpAddressTable, IF_TYPE_PROP_VIRTUAL, IF_TYPE_TUNNEL, MIB_IF_ROW2,
+            MIB_IPINTERFACE_ROW,
         },
         Networking::WinSock::{
             setsockopt, WSAGetLastError, AF_INET, AF_INET6, AF_UNSPEC, IPPROTO_IP, IPPROTO_IPV6,
@@ -191,12 +236,13 @@ mod os {
     pub(super) type Device = u32;
 
     // default-net skips IF_TYPE_PROP_VIRTUAL (53), used by Mihomo's Windows tunnel.
-    pub(super) fn tunnel_ips(_: &[super::Interface]) -> Vec<IpAddr> {
+    pub(super) fn addresses(_: &[super::Interface]) -> Routes {
         let mut table = ptr::null_mut();
-        let mut ips = Vec::new();
+        let mut routes = Routes::default();
+        let custom = OnceLock::new();
         unsafe {
             if GetUnicastIpAddressTable(AF_UNSPEC, &mut table).is_err() {
-                return ips;
+                return routes;
             }
             let rows = slice::from_raw_parts((*table).Table.as_ptr(), (*table).NumEntries as usize);
             for row in rows {
@@ -207,25 +253,37 @@ mod os {
                 if GetIfEntry2(&mut adapter).is_err() || adapter.OperStatus.0 != 1 {
                     continue;
                 }
-                if ![adapter.Alias, adapter.Description].iter().any(|s| {
-                    let name = String::from_utf16_lossy(s).to_ascii_lowercase();
-                    name.contains("mihomo")
-                        || name.contains("clash")
-                        || name.starts_with("meta tunnel")
-                }) {
+                let ip = match row.Address.si_family {
+                    AF_INET => IpAddr::from(row.Address.Ipv4.sin_addr.S_un.S_addr.to_ne_bytes()),
+                    AF_INET6 => IpAddr::from(row.Address.Ipv6.sin6_addr.u.Byte),
+                    _ => continue,
+                };
+                if adapter.InterfaceAndOperStatusFlags._bitfield & 1 != 0 {
+                    routes.physical.push((ip, row.InterfaceIndex));
                     continue;
                 }
-                match row.Address.si_family {
-                    AF_INET => ips.push(IpAddr::from(
-                        row.Address.Ipv4.sin_addr.S_un.S_addr.to_ne_bytes(),
-                    )),
-                    AF_INET6 => ips.push(IpAddr::from(row.Address.Ipv6.sin6_addr.u.Byte)),
-                    _ => {}
+                let alias = String::from_utf16_lossy(&adapter.Alias);
+                let alias = alias.trim_end_matches('\0');
+                if [alias, &String::from_utf16_lossy(&adapter.Description)]
+                    .iter()
+                    .any(|s| {
+                        let name = s.to_ascii_lowercase();
+                        name.contains("mihomo")
+                            || name.contains("clash")
+                            || name.starts_with("meta tunnel")
+                    })
+                    || (matches!(adapter.Type, IF_TYPE_PROP_VIRTUAL | IF_TYPE_TUNNEL)
+                        && custom
+                            .get_or_init(super::verge::device)
+                            .as_deref()
+                            .is_some_and(|name| name.eq_ignore_ascii_case(alias)))
+                {
+                    routes.tunnel_ips.push(ip);
                 }
             }
             FreeMibTable(table.cast());
         }
-        ips
+        routes
     }
 
     pub(super) fn default_device(v4: bool) -> Option<Device> {
@@ -293,6 +351,17 @@ mod os {
     use std::{ffi::CString, fs, io, path::Path};
 
     pub(super) type Device = CString;
+
+    pub(super) fn physical_device(interface: &super::Interface) -> Option<Device> {
+        if !Path::new("/sys/class/net")
+            .join(&interface.name)
+            .join("device")
+            .exists()
+        {
+            return None;
+        }
+        CString::new(interface.name.as_str()).ok()
+    }
 
     pub(super) fn default_device(v4: bool) -> Option<Device> {
         let file = if v4 {
@@ -390,6 +459,10 @@ mod os {
                 interface.if_type,
                 InterfaceType::Ethernet | InterfaceType::Wireless80211 | InterfaceType::Ppp
             )
+    }
+
+    pub(super) fn physical_device(interface: &Interface) -> Option<Device> {
+        (is_physical(interface, true) || is_physical(interface, false)).then_some(interface.index)
     }
 
     fn dump_routes(af: libc::c_int) -> Option<Vec<u8>> {
