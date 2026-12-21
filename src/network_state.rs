@@ -4,7 +4,10 @@ use std::{
     time::Duration,
 };
 
-use hbb_common::{config::Config, log, tokio::runtime::Builder, webrtc::WebRTCStream};
+use hbb_common::{
+    config::Config, log, socket_client::clear_direct_dns_cache, tokio::runtime::Builder,
+    webrtc::WebRTCStream,
+};
 
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub(crate) mod tun;
@@ -55,11 +58,13 @@ impl ChangeDetector {
 /// A stable description of the host's routable interfaces. TUN adapters and loopback are
 /// deliberately excluded: they follow the underlying network and would make a proxy restart look
 /// like a physical network change.
-fn network_fingerprint() -> Option<String> {
+fn sample_network() -> (Option<String>, bool) {
     let mut parts = BTreeSet::new();
     let interfaces = default_net::get_interfaces();
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    tun::refresh(&interfaces);
+    let tun_changed = tun::refresh(&interfaces);
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    let tun_changed = false;
     for interface in interfaces {
         if !interface.is_up() || interface.is_loopback() || interface.is_tun() {
             continue;
@@ -101,10 +106,8 @@ fn network_fingerprint() -> Option<String> {
             gateway
         ));
     }
-    if parts.is_empty() {
-        return None;
-    }
-    Some(parts.into_iter().collect::<Vec<_>>().join("||"))
+    let fingerprint = (!parts.is_empty()).then(|| parts.into_iter().collect::<Vec<_>>().join("||"));
+    (fingerprint, tun_changed)
 }
 
 fn reset_network_state(previous: &str, current: &str) {
@@ -113,6 +116,7 @@ fn reset_network_state(previous: &str, current: &str) {
 
     // Both values describe the network that just disappeared. Clear them before probing so a
     // failed probe cannot leave the next connection using the old mapping.
+    clear_direct_dns_cache();
     Config::set_nat_type(0);
     Config::set_option("local-ip-addr".to_owned(), String::new());
     crate::common::clear_ipv6_network_cache();
@@ -131,6 +135,17 @@ fn reset_network_state(previous: &str, current: &str) {
     crate::common::test_rendezvous_server();
 }
 
+fn refresh_tun_bypass_state() {
+    log::info!("Proxy TUN bypass state changed; rebinding rendezvous socket and refreshing NAT");
+    clear_direct_dns_cache();
+    Config::set_nat_type(0);
+    crate::common::clear_ipv6_network_cache();
+    #[cfg(not(target_os = "ios"))]
+    crate::rendezvous_mediator::notify_network_state_changed();
+    crate::common::test_nat_type();
+    crate::common::test_rendezvous_server();
+}
+
 /// Monitor physical network identity without polling the Internet. A second identical sample is
 /// required so transient changes during DHCP or VPN setup do not tear down a healthy session.
 pub fn start_monitor() {
@@ -140,11 +155,15 @@ pub fn start_monitor() {
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     tun::install();
     std::thread::spawn(|| {
-        let mut changes = ChangeDetector::new(network_fingerprint());
+        let (initial, _) = sample_network();
+        let mut changes = ChangeDetector::new(initial);
         loop {
             std::thread::sleep(POLL_INTERVAL);
-            if let Some((previous, current)) = changes.observe(network_fingerprint().as_deref()) {
+            let (current, tun_changed) = sample_network();
+            if let Some((previous, current)) = changes.observe(current.as_deref()) {
                 reset_network_state(&previous, &current);
+            } else if tun_changed {
+                refresh_tun_bypass_state();
             }
         }
     });

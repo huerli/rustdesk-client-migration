@@ -2832,9 +2832,10 @@ async fn stun_ipv6_test(stun_server: String) -> ResultType<(SocketAddr, String)>
     let local_addr = SocketAddr::from(([0u16; 8], 0)); // [::]:0
     let socket = UdpSocket::bind(&local_addr).await?;
     socket_client::configure_udp(&socket);
-    // Resolve via tokio so DNS never blocks the async runtime worker.
-    let Some(stun_addr) = tokio::net::lookup_host(&stun_server)
+    // Resolve via direct policy when TUN bypass is active so Fake-IP DNS cannot blackhole STUN.
+    let Some(stun_addr) = socket_client::lookup_host_direct(&stun_server)
         .await?
+        .into_iter()
         .find(|x| x.is_ipv6())
     else {
         bail!(

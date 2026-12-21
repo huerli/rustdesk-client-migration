@@ -6,11 +6,14 @@ use default_net::Interface;
 use hbb_common::{
     config::{self, Config},
     log,
-    socket_client::{set_direct_socket_policy, DirectSocketPolicy},
+    socket_client::{is_fake_proxy_ip, set_direct_socket_policy, DirectSocketPolicy},
 };
 use std::{
     net::{IpAddr, SocketAddr},
-    sync::{OnceLock, RwLock},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        OnceLock, RwLock,
+    },
     time::Duration,
 };
 
@@ -19,9 +22,10 @@ use std::os::fd::AsRawFd as SocketHandle;
 #[cfg(windows)]
 use std::os::windows::io::AsRawSocket as SocketHandle;
 
-static ROUTES: OnceLock<RwLock<Routes>> = OnceLock::new();
+static STATE: OnceLock<RwLock<State>> = OnceLock::new();
+static LOGGED_INITIAL: AtomicBool = AtomicBool::new(false);
 
-#[derive(Default, PartialEq)]
+#[derive(Clone, Default, PartialEq)]
 struct Routes {
     v4: Option<os::Device>,
     v6: Option<os::Device>,
@@ -29,35 +33,73 @@ struct Routes {
     physical: Vec<(IpAddr, os::Device)>,
 }
 
+#[derive(Clone, Default, PartialEq)]
+struct State {
+    routes: Routes,
+    bypass_option: bool,
+}
+
+fn is_proxy_tun_name(s: &str) -> bool {
+    let name = s.trim().to_ascii_lowercase();
+    name.contains("mihomo")
+        || name.contains("clash")
+        || name == "meta"
+        || name.starts_with("meta ")
+        || name.starts_with("meta-")
+        || name.starts_with("meta_")
+        || name.contains("sing-box")
+        || name.starts_with("singtun")
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn interface_has_proxy_ip(interface: &Interface) -> bool {
+    interface
+        .ipv4
+        .iter()
+        .any(|net| is_fake_proxy_ip(IpAddr::V4(net.addr)))
+        || interface
+            .ipv6
+            .iter()
+            .any(|net| is_fake_proxy_ip(IpAddr::V6(net.addr)))
+}
+
+#[cfg(target_os = "linux")]
+fn is_tun_interface(interface: &Interface) -> bool {
+    interface.is_tun() || os::is_tun_sysfs(&interface.name)
+}
+
+#[cfg(target_os = "macos")]
+fn is_tun_interface(interface: &Interface) -> bool {
+    interface.is_tun()
+}
+
 #[cfg(target_os = "linux")]
 fn proxy_tun(interface: &Interface) -> bool {
     interface.is_up()
-        && [
+        && !interface.is_loopback()
+        && ([
             Some(interface.name.as_str()),
             interface.friendly_name.as_deref(),
             interface.description.as_deref(),
         ]
         .into_iter()
         .flatten()
-        .any(|s| {
-            let name = s.to_ascii_lowercase();
-            name.contains("mihomo") || name.contains("clash") || name == "meta tunnel"
-        })
+        .any(is_proxy_tun_name)
+            || (is_tun_interface(interface) && interface_has_proxy_ip(interface)))
 }
 
 #[cfg(target_os = "macos")]
 fn proxy_tun(interface: &Interface) -> bool {
-    // macOS utun names cannot identify the proxy owner; match Clash/Mihomo default TUN ranges.
     interface.is_tun()
-        && interface.name.starts_with("utun")
-        && (interface
-            .ipv4
-            .iter()
-            .any(|net| matches!(net.addr.octets(), [198, 18..=19, _, _]))
-            || interface
-                .ipv6
-                .iter()
-                .any(|net| net.addr.segments()[..3] == [0xfdfe, 0xdcba, 0x9876]))
+        && ((interface.name.starts_with("utun") && interface_has_proxy_ip(interface))
+            || [
+                Some(interface.name.as_str()),
+                interface.friendly_name.as_deref(),
+                interface.description.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            .any(is_proxy_tun_name))
 }
 
 impl Routes {
@@ -66,7 +108,10 @@ impl Routes {
         let mut routes = Self::default();
         let custom = if interfaces.iter().any(proxy_tun) {
             None
-        } else if interfaces.iter().any(Interface::is_tun) {
+        } else if interfaces
+            .iter()
+            .any(|i| i.is_up() && !i.is_loopback() && is_tun_interface(i))
+        {
             verge::device()
         } else {
             return routes;
@@ -78,7 +123,10 @@ impl Routes {
                 .map(|n| IpAddr::V4(n.addr))
                 .chain(interface.ipv6.iter().map(|n| IpAddr::V6(n.addr)));
             if proxy_tun(interface)
-                || (interface.is_tun() && custom.as_deref() == Some(interface.name.as_str()))
+                || (is_tun_interface(interface)
+                    && custom
+                        .as_deref()
+                        .is_some_and(|name| name.eq_ignore_ascii_case(&interface.name)))
             {
                 routes.tunnel_ips.extend(ips);
             } else if let Some(device) = os::physical_device(interface) {
@@ -117,34 +165,89 @@ impl Routes {
     }
 }
 
-fn routes() -> &'static RwLock<Routes> {
+impl State {
+    fn detect(interfaces: &[Interface]) -> Self {
+        let bypass_option =
+            !Config::is_proxy() && config::option2bool(OPTION, &Config::get_option(OPTION));
+        let routes = Routes::detect(interfaces);
+        Self {
+            routes,
+            bypass_option,
+        }
+    }
+
+    fn is_active(&self) -> bool {
+        self.bypass_option && !self.routes.tunnel_ips.is_empty()
+    }
+}
+
+fn log_state(next: &State) {
+    if next.is_active() {
+        if next.routes.v4.is_none() && next.routes.v6.is_none() {
+            log::warn!(
+                "Proxy TUN detected ({:?}), but no physical default route was found; falling back to system routing",
+                next.routes.tunnel_ips
+            );
+        } else {
+            log::info!(
+                "Proxy TUN bypass active: IPv4 {:?}, IPv6 {:?}, tunnel IPs {:?}",
+                next.routes.v4,
+                next.routes.v6,
+                next.routes.tunnel_ips
+            );
+        }
+    } else {
+        log::info!("Proxy TUN bypass inactive");
+    }
+}
+
+fn state() -> &'static RwLock<State> {
     // An outgoing connection may start before the monitor's first sample.
-    ROUTES.get_or_init(|| {
+    STATE.get_or_init(|| {
         #[cfg(windows)]
         let interfaces = [];
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         let interfaces = default_net::get_interfaces();
-        RwLock::new(Routes::detect(&interfaces))
+        RwLock::new(State::detect(&interfaces))
     })
 }
 
-pub(super) fn refresh(interfaces: &[Interface]) {
-    let next = Routes::detect(interfaces);
-    let mut current = ROUTES.get_or_init(Default::default).write().unwrap();
-    if *current != next {
-        log::info!(
-            "Proxy TUN bypass interfaces: IPv4 {:?}, IPv6 {:?}",
-            next.v4,
-            next.v6
-        );
-        *current = next;
+pub(super) fn refresh(interfaces: &[Interface]) -> bool {
+    let next = State::detect(interfaces);
+    let mut initialized_here = false;
+    let lock = STATE.get_or_init(|| {
+        initialized_here = true;
+        RwLock::new(next.clone())
+    });
+    if initialized_here {
+        if next.is_active() {
+            LOGGED_INITIAL.store(true, Ordering::Relaxed);
+            log_state(&next);
+        }
+        return false;
     }
+    let mut current = lock.write().unwrap();
+    if *current == next {
+        if next.is_active() && !LOGGED_INITIAL.swap(true, Ordering::Relaxed) {
+            log_state(&next);
+        }
+        return false;
+    }
+    let effective_changed = current.is_active() != next.is_active()
+        || (next.is_active()
+            && (current.routes.v4 != next.routes.v4
+                || current.routes.v6 != next.routes.v6
+                || current.routes.tunnel_ips != next.routes.tunnel_ips));
+    if effective_changed || current.routes != next.routes {
+        LOGGED_INITIAL.store(true, Ordering::Relaxed);
+        log_state(&next);
+    }
+    *current = next;
+    effective_changed
 }
 
 fn active() -> bool {
-    !routes().read().unwrap().tunnel_ips.is_empty()
-        && !Config::is_proxy()
-        && config::option2bool(OPTION, &Config::get_option(OPTION))
+    state().read().unwrap().is_active()
 }
 
 fn apply(socket: &impl SocketHandle, ip: IpAddr, device: Option<&os::Device>) {
@@ -165,11 +268,12 @@ fn apply(socket: &impl SocketHandle, ip: IpAddr, device: Option<&os::Device>) {
 // that address alone does not constrain the outgoing interface under policy routing.
 fn apply_local(socket: &impl SocketHandle, local: SocketAddr) {
     let ip = local.ip().to_canonical();
-    let routes = routes().read().unwrap();
+    let current = state().read().unwrap();
     let device = if ip.is_unspecified() {
-        routes.device(ip)
+        current.routes.device(ip)
     } else {
-        routes
+        current
+            .routes
             .physical
             .iter()
             .find(|(addr, _)| *addr == ip)
@@ -179,12 +283,15 @@ fn apply_local(socket: &impl SocketHandle, local: SocketAddr) {
 }
 
 fn public_peer(ip: IpAddr) -> bool {
+    if is_fake_proxy_ip(ip) {
+        return false;
+    }
     // Leave LAN, overlay networks, and proxy DNS placeholders to the system.
     let local = match ip {
         IpAddr::V4(v) => {
             v.is_private()
                 || v.is_link_local()
-                || matches!(v.octets(), [100, 64..=127, _, _] | [198, 18..=19, _, _])
+                || matches!(v.octets(), [100, 64..=127, _, _])
         }
         IpAddr::V6(v) => v.segments()[0] & 0xfe00 == 0xfc00 || v.is_unicast_link_local(),
     };
@@ -200,12 +307,13 @@ pub(crate) fn configure_accepted(stream: &hbb_common::tokio::net::TcpStream, pee
 }
 
 pub(super) fn install() {
+    let _ = state();
     set_direct_socket_policy(DirectSocketPolicy {
         active,
         tcp: |socket, target| {
             let ip = target.ip().to_canonical();
             if public_peer(ip) {
-                apply(socket, ip, routes().read().unwrap().device(ip));
+                apply(socket, ip, state().read().unwrap().routes.device(ip));
             }
         },
         udp: |socket| {
@@ -213,7 +321,9 @@ pub(super) fn install() {
                 apply_local(socket, local);
             }
         },
-        allow_ice_ip: |ip| !routes().read().unwrap().tunnel_ips.contains(&ip),
+        allow_ice_ip: |ip| {
+            !is_fake_proxy_ip(ip) && !state().read().unwrap().routes.tunnel_ips.contains(&ip)
+        },
     });
 }
 
@@ -245,6 +355,8 @@ mod os {
                 return routes;
             }
             let rows = slice::from_raw_parts((*table).Table.as_ptr(), (*table).NumEntries as usize);
+            let mut entries = Vec::with_capacity(rows.len());
+            let mut tunnel_indices = std::collections::BTreeSet::new();
             for row in rows {
                 let mut adapter = MIB_IF_ROW2 {
                     InterfaceIndex: row.InterfaceIndex,
@@ -264,24 +376,27 @@ mod os {
                 }
                 let alias = String::from_utf16_lossy(&adapter.Alias);
                 let alias = alias.trim_end_matches('\0');
-                if [alias, &String::from_utf16_lossy(&adapter.Description)]
-                    .iter()
-                    .any(|s| {
-                        let name = s.to_ascii_lowercase();
-                        name.contains("mihomo")
-                            || name.contains("clash")
-                            || name.starts_with("meta tunnel")
-                    })
-                    || (matches!(adapter.Type, IF_TYPE_PROP_VIRTUAL | IF_TYPE_TUNNEL)
-                        && custom
-                            .get_or_init(super::verge::device)
-                            .as_deref()
-                            .is_some_and(|name| name.eq_ignore_ascii_case(alias)))
+                let desc = String::from_utf16_lossy(&adapter.Description);
+                let desc = desc.trim_end_matches('\0');
+                let is_virtual = matches!(adapter.Type, IF_TYPE_PROP_VIRTUAL | IF_TYPE_TUNNEL);
+                if [alias, desc].into_iter().any(super::is_proxy_tun_name)
+                    || (is_virtual
+                        && (super::is_fake_proxy_ip(ip)
+                            || custom
+                                .get_or_init(super::verge::device)
+                                .as_deref()
+                                .is_some_and(|name| name.eq_ignore_ascii_case(alias))))
                 {
+                    tunnel_indices.insert(row.InterfaceIndex);
+                }
+                entries.push((row.InterfaceIndex, ip));
+            }
+            FreeMibTable(table.cast());
+            for (idx, ip) in entries {
+                if tunnel_indices.contains(&idx) {
                     routes.tunnel_ips.push(ip);
                 }
             }
-            FreeMibTable(table.cast());
         }
         routes
     }
@@ -352,14 +467,36 @@ mod os {
 
     pub(super) type Device = CString;
 
-    pub(super) fn physical_device(interface: &super::Interface) -> Option<Device> {
-        if !Path::new("/sys/class/net")
-            .join(&interface.name)
-            .join("device")
+    pub(super) fn is_tun_sysfs(name: &str) -> bool {
+        Path::new("/sys/class/net")
+            .join(name)
+            .join("tun_flags")
             .exists()
-        {
+    }
+
+    fn uplink_tier(name: &str) -> Option<u8> {
+        let net = Path::new("/sys/class/net").join(name);
+        if net.join("tun_flags").exists() {
             return None;
         }
+        let has_carrier = fs::read_to_string(net.join("carrier"))
+            .ok()
+            .and_then(|s| s.trim().parse::<u8>().ok())
+            != Some(0);
+        if !has_carrier {
+            return None;
+        }
+        if net.join("device").exists() {
+            Some(0)
+        } else if net.join("bridge").exists() || net.join("bonding").exists() {
+            Some(1)
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn physical_device(interface: &super::Interface) -> Option<Device> {
+        uplink_tier(&interface.name)?;
         CString::new(interface.name.as_str()).ok()
     }
 
@@ -390,18 +527,14 @@ mod os {
                     )
                 };
                 let flags = u32::from_str_radix(flags, 16).ok()?;
-                if flags & 0x201 != 1
-                    || !Path::new("/sys/class/net")
-                        .join(name)
-                        .join("device")
-                        .exists()
-                {
+                if flags & 0x201 != 1 || super::is_proxy_tun_name(name) {
                     return None;
                 }
-                Some((metric, name))
+                let tier = uplink_tier(name)?;
+                Some((tier, metric, name))
             })
             .min()
-            .and_then(|(_, name)| CString::new(name).ok())
+            .and_then(|(_, _, name)| CString::new(name).ok())
     }
 
     pub(super) fn bind(socket: &impl SocketHandle, name: &Device, _: bool) -> io::Result<()> {

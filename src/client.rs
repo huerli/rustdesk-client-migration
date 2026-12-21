@@ -59,7 +59,10 @@ use hbb_common::{
     rand,
     rendezvous_proto::*,
     sha2::{Digest, Sha256},
-    socket_client::{connect_tcp, connect_tcp_local, ipv4_to_ipv6, new_direct_udp_for_unverified},
+    socket_client::{
+        connect_tcp, connect_tcp_local, ipv4_to_ipv6, lookup_host_direct,
+        new_direct_udp_for_unverified,
+    },
     sodiumoxide::{base64, crypto::sign},
     timeout,
     tokio::{
@@ -984,10 +987,10 @@ impl Client {
                     let count = crate::common::punch_candidate_sockets();
                     if let Ok(sockets) = crate::common::bind_multiport_udp_sockets(count, local).await
                     {
-                        let server = hbb_common::tokio::net::lookup_host(&rendezvous_server)
+                        let server = lookup_host_direct(&rendezvous_server)
                             .await
                             .ok()
-                            .and_then(|mut addrs| addrs.find(|addr| addr.is_ipv4()));
+                            .and_then(|addrs| addrs.into_iter().find(|addr| addr.is_ipv4()));
                         if let Some(server) = server {
                             let ports =
                                 crate::common::gather_udp_punch_ports(&sockets, server, 800).await;

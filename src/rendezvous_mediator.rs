@@ -119,12 +119,12 @@ const UDP_PUNCH_ACCEPT_TIMEOUT_MS: u64 = 6_000;
 /// connections in number and in time for every transport alike.
 const MAX_WEBRTC_ANSWERERS: usize = 16;
 static WEBRTC_ANSWERERS: AtomicUsize = AtomicUsize::new(0);
-/// Set by the network monitor. The server loop consumes it on its next tick and replaces the
-/// UDP rendezvous socket, whose source address and NAT mapping belong to the previous network.
-static NETWORK_STATE_CHANGED: AtomicBool = AtomicBool::new(false);
+/// Bumped by the network monitor whenever the physical network or TUN bypass state changes.
+/// Every server loop tracks its own observed epoch and replaces its UDP rendezvous socket.
+static NETWORK_STATE_EPOCH: AtomicUsize = AtomicUsize::new(0);
 
 pub fn notify_network_state_changed() {
-    NETWORK_STATE_CHANGED.store(true, Ordering::SeqCst);
+    NETWORK_STATE_EPOCH.fetch_add(1, Ordering::SeqCst);
 }
 
 /// One of the `MAX_WEBRTC_ANSWERERS` slots, given back on drop.
@@ -457,6 +457,7 @@ impl RendezvousMediator {
         let mut last_dns_check = Instant::now();
         let mut old_latency = 0;
         let mut ema_latency = 0;
+        let mut network_epoch = NETWORK_STATE_EPOCH.load(Ordering::SeqCst);
         loop {
             let mut update_latency = || {
                 last_register_resp = Some(Instant::now());
@@ -505,12 +506,19 @@ impl RendezvousMediator {
                     if SHOULD_EXIT.load(Ordering::SeqCst) {
                         break;
                     }
-                    if NETWORK_STATE_CHANGED.swap(false, Ordering::SeqCst) {
-                        log::info!("Network changed, rebinding rendezvous UDP socket");
+                    let current_epoch = NETWORK_STATE_EPOCH.load(Ordering::SeqCst);
+                    if current_epoch != network_epoch {
+                        network_epoch = current_epoch;
+                        log::info!(
+                            "Network changed, rebinding rendezvous UDP socket for {}",
+                            rz.host
+                        );
                         if let Some((s, new_addr)) = socket_client::rebind_udp_for(&rz.host).await? {
                             socket = s;
                             rz.addr = new_addr.clone();
                             addr = new_addr;
+                            last_register_resp = None;
+                            last_register_sent = None;
                         }
                         last_dns_check = Instant::now();
                         fails = 0;
