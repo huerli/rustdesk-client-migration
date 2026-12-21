@@ -2814,6 +2814,48 @@ pub fn main_get_common(key: String) -> String {
         return ui_interface::is_permanent_password_set().to_string();
     } else if key == "local-permanent-password-set" {
         return ui_interface::is_local_permanent_password_set().to_string();
+    } else if key == "local-lan-ips" {
+        #[cfg(not(target_os = "ios"))]
+        {
+            let mut private_ips = Vec::new();
+            let mut other_ips = Vec::new();
+            for iface in default_net::get_interfaces() {
+                if !iface.is_up() || iface.is_loopback() {
+                    continue;
+                }
+                for net in iface.ipv4 {
+                    let addr = net.addr;
+                    if addr.is_loopback()
+                        || addr.is_unspecified()
+                        || addr.is_link_local()
+                        || matches!(addr.octets(), [198, 18..=19, _, _])
+                    {
+                        continue;
+                    }
+                    let ip = addr.to_string();
+                    if addr.is_private() {
+                        if !private_ips.contains(&ip) {
+                            private_ips.push(ip);
+                        }
+                    } else if !other_ips.contains(&ip) {
+                        other_ips.push(ip);
+                    }
+                }
+            }
+            private_ips.extend(other_ips);
+            return private_ips.join(",");
+        }
+        #[cfg(target_os = "ios")]
+        return String::new();
+    } else if key == "local-hostname" {
+        return crate::whoami_hostname();
+    } else if key == "app-log-dir" {
+        return config::Config::log_path().to_string_lossy().into_owned();
+    } else if key == "app-config-dir" {
+        return config::Config::file()
+            .parent()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
     } else {
         if key.starts_with("download-data-") {
             let id = key.replace("download-data-", "");

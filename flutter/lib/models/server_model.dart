@@ -33,7 +33,7 @@ class ServerModel with ChangeNotifier {
   bool _fileOk = false;
   bool _clipboardOk = false;
   bool _showElevation = false;
-  bool hideCm = false;
+  bool hideCm = true;
   int _connectStatus = 0; // Rendezvous Server status
   String _verificationMethod = "";
   String _temporaryPasswordLength = "";
@@ -67,6 +67,11 @@ class ServerModel with ChangeNotifier {
   bool get clipboardOk => _clipboardOk;
 
   bool get showElevation => _showElevation;
+
+  bool get shouldShowCmWindow =>
+      !hideCm ||
+      _clients.any(
+          (c) => (!c.authorized && !c.disconnected) || c.incomingVoiceCall);
 
   int get connectStatus => _connectStatus;
 
@@ -136,18 +141,9 @@ class ServerModel with ChangeNotifier {
     _emptyIdShow = translate("Generating ...");
     _serverId = IDTextEditingController(text: _emptyIdShow);
 
-    /*
-    // initial _hideCm at startup
-    final verificationMethod =
-        bind.mainGetOptionSync(key: kOptionVerificationMethod);
-    final approveMode = bind.mainGetOptionSync(key: kOptionApproveMode);
-    _hideCm = option2bool(
-        'allow-hide-cm', bind.mainGetOptionSync(key: 'allow-hide-cm'));
-    if (!(approveMode == 'password' &&
-        verificationMethod == kUsePermanentPassword)) {
-      _hideCm = false;
+    if (!isTest && desktopType != DesktopType.cm) {
+      hideCm = bind.mainGetOptionSync(key: 'allow-hide-cm') != 'N';
     }
-    */
 
     timerCallback() async {
       final connectionStatus =
@@ -159,12 +155,15 @@ class ServerModel with ChangeNotifier {
       }
 
       if (desktopType == DesktopType.cm) {
+        hideCm = (await bind.cmGetConfig(name: "hide_cm")) != 'false';
         final res = await bind.cmCheckClientsLength(length: _clients.length);
         if (res != null) {
           debugPrint("clients not match!");
           updateClientState(res);
         } else {
           if (_clients.isEmpty) {
+            cmHiddenTimer?.cancel();
+            cmHiddenTimer = null;
             hideCmWindow();
             if (_zeroClientLengthCounter++ == 12) {
               // 6 second
@@ -172,7 +171,13 @@ class ServerModel with ChangeNotifier {
             }
           } else {
             _zeroClientLengthCounter = 0;
-            if (!hideCm) showCmWindow();
+            if (shouldShowCmWindow) {
+              showCmWindow();
+            } else {
+              cmHiddenTimer?.cancel();
+              cmHiddenTimer = null;
+              hideCmWindow();
+            }
           }
         }
       }
@@ -234,14 +239,7 @@ class ServerModel with ChangeNotifier {
     final approveMode = await bind.mainGetOption(key: kOptionApproveMode);
     final numericOneTimePassword =
         await mainGetBoolOption(kOptionAllowNumericOneTimePassword);
-    /*
-    var hideCm = option2bool(
-        'allow-hide-cm', await bind.mainGetOption(key: 'allow-hide-cm'));
-    if (!(approveMode == 'password' &&
-        verificationMethod == kUsePermanentPassword)) {
-      hideCm = false;
-    }
-    */
+    final newHideCm = (await bind.mainGetOption(key: 'allow-hide-cm')) != 'N';
     if (_approveMode != approveMode) {
       _approveMode = approveMode;
       update = true;
@@ -276,19 +274,10 @@ class ServerModel with ChangeNotifier {
       _allowNumericOneTimePassword = numericOneTimePassword;
       update = true;
     }
-    /*
-    if (_hideCm != hideCm) {
-      _hideCm = hideCm;
-      if (desktopType == DesktopType.cm) {
-        if (hideCm) {
-          await hideCmWindow();
-        } else {
-          await showCmWindow();
-        }
-      }
+    if (desktopType != DesktopType.cm && hideCm != newHideCm) {
+      hideCm = newHideCm;
       update = true;
     }
-    */
     if (update) {
       notifyListeners();
     }
@@ -520,9 +509,11 @@ class ServerModel with ChangeNotifier {
       }
     }
     if (desktopType == DesktopType.cm) {
-      if (_clients.isEmpty) {
+      if (_clients.isEmpty || !shouldShowCmWindow) {
+        cmHiddenTimer?.cancel();
+        cmHiddenTimer = null;
         hideCmWindow();
-      } else if (!hideCm) {
+      } else {
         showCmWindow();
       }
     }
@@ -566,8 +557,14 @@ class ServerModel with ChangeNotifier {
         _clients.removeAt(index_disconnected);
         tabController.remove(index_disconnected);
       }
-      if (desktopType == DesktopType.cm && !hideCm) {
-        showCmWindow();
+      if (desktopType == DesktopType.cm) {
+        if (shouldShowCmWindow) {
+          showCmWindow();
+        } else {
+          cmHiddenTimer?.cancel();
+          cmHiddenTimer = null;
+          hideCmWindow();
+        }
       }
       scrollToBottom();
       notifyListeners();
@@ -586,12 +583,18 @@ class ServerModel with ChangeNotifier {
         onTap: () {},
         page: desktop.buildConnectionCard(client)));
     Future.delayed(Duration.zero, () async {
-      if (!hideCm) windowOnTop(null);
+      if (shouldShowCmWindow) {
+        windowOnTop(null);
+      } else if (desktopType == DesktopType.cm) {
+        hideCmWindow();
+      }
     });
-    // Only do the hidden task when on Desktop.
-    if (client.authorized && isDesktop) {
+    // Only do the hidden task when on Desktop and CM is not configured to stay hidden.
+    cmHiddenTimer?.cancel();
+    cmHiddenTimer = null;
+    if (client.authorized && isDesktop && !hideCm) {
       cmHiddenTimer = Timer(const Duration(seconds: 3), () {
-        if (!hideCm) windowManager.minimize();
+        if (shouldShowCmWindow && !hideCm) windowManager.minimize();
         cmHiddenTimer = null;
       });
     }
@@ -701,6 +704,12 @@ class ServerModel with ChangeNotifier {
       _clients.remove(client);
       if (isAndroid) androidUpdatekeepScreenOn();
     }
+    if (desktopType == DesktopType.cm &&
+        (_clients.isEmpty || !shouldShowCmWindow)) {
+      cmHiddenTimer?.cancel();
+      cmHiddenTimer = null;
+      await hideCmWindow();
+    }
   }
 
   void onClientRemove(Map<String, dynamic> evt) {
@@ -720,7 +729,10 @@ class ServerModel with ChangeNotifier {
         parent.target?.dialogManager.dismissByTag(getLoginDialogTag(id));
         parent.target?.invokeMethod("cancel_notification", id);
       }
-      if (desktopType == DesktopType.cm && _clients.isEmpty) {
+      if (desktopType == DesktopType.cm &&
+          (_clients.isEmpty || !shouldShowCmWindow)) {
+        cmHiddenTimer?.cancel();
+        cmHiddenTimer = null;
         hideCmWindow();
       }
       if (isAndroid) androidUpdatekeepScreenOn();
@@ -734,6 +746,8 @@ class ServerModel with ChangeNotifier {
   /// peers to go. The sessions end either way; only the close reason differs, and with it
   /// whether the peer is allowed to reconnect. See `ipc::Data::CmWindowClosed`.
   Future<void> closeAll({bool byOperator = true}) async {
+    cmHiddenTimer?.cancel();
+    cmHiddenTimer = null;
     await Future.wait(_clients.map((client) => byOperator
         ? bind.cmCloseConnection(connId: client.id)
         : bind.cmCloseConnectionWindow(connId: client.id)));
@@ -767,9 +781,17 @@ class ServerModel with ChangeNotifier {
           } else {
             // Has incoming phone call, let's set the window on top.
             Future.delayed(Duration.zero, () {
-              windowOnTop(null);
+              if (desktopType == DesktopType.cm) {
+                showCmWindow();
+              } else {
+                windowOnTop(null);
+              }
             });
           }
+        } else if (desktopType == DesktopType.cm && !shouldShowCmWindow) {
+          cmHiddenTimer?.cancel();
+          cmHiddenTimer = null;
+          hideCmWindow();
         }
         notifyListeners();
       }

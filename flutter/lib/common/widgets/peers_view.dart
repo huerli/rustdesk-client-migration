@@ -198,8 +198,8 @@ class _PeersViewState extends State<_PeersView>
           if (_desktopLan) {
             return Center(
               child: Column(mainAxisSize: MainAxisSize.min, children: [
-                Icon(Icons.explore_outlined,
-                    color: Theme.of(context).colorScheme.primary, size: 40),
+                Icon(Icons.wifi_tethering_rounded,
+                    color: Theme.of(context).colorScheme.primary, size: 36),
                 const SizedBox(height: 10),
                 Text(
                   translate(peers.discovering
@@ -208,10 +208,15 @@ class _PeersViewState extends State<_PeersView>
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: 8),
-                TextButton.icon(
+                OutlinedButton.icon(
                   onPressed: peers.discovering ? null : refreshLanPeers,
-                  icon: const Icon(Icons.refresh, size: 18),
-                  label: Text(translate('Find LAN devices')),
+                  icon: peers.discovering
+                      ? const SizedBox.square(
+                          dimension: 13,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.refresh_rounded, size: 16),
+                  label: Text(translate('Scan LAN')),
                 ),
               ]),
             );
@@ -280,12 +285,12 @@ class _PeersViewState extends State<_PeersView>
               // and the peers change event will trigger _buildPeersView().
               return !isPortrait
                   ? Obx(() => peerCardUiType.value == PeerUiType.list
-                      ? Container(height: 45, child: visibilityChild)
+                      ? SizedBox(height: 52, child: visibilityChild)
                       : peerCardUiType.value == PeerUiType.grid
                           ? SizedBox(
-                              width: 220, height: 140, child: visibilityChild)
+                              width: 236, height: 146, child: visibilityChild)
                           : SizedBox(
-                              width: 220, height: 42, child: visibilityChild))
+                              width: 236, height: 54, child: visibilityChild))
                   : Container(child: visibilityChild);
             }
 
@@ -437,14 +442,18 @@ class _PeersViewState extends State<_PeersView>
       return peers;
     }
     searchText = searchText.toLowerCase();
+    final compactQuery = searchText.replaceAll(' ', '');
     final matches = await Future.wait(
         peers.map((peer) => matchPeer(searchText, peer, widget.peerTabIndex)));
     final filteredList = List<Peer>.empty(growable: true);
     for (var i = 0; i < peers.length; i++) {
+      final peer = peers[i];
       if (matches[i] ||
+          peer.id.replaceAll(' ', '').toLowerCase().contains(compactQuery) ||
+          peer.ipAddresses.toLowerCase().contains(searchText) ||
           (_desktopLan &&
-              peers[i].lanAddresses.any((ip) => ip.contains(searchText)))) {
-        filteredList.add(peers[i]);
+              peer.lanAddresses.any((ip) => ip.contains(searchText)))) {
+        filteredList.add(peer);
       }
     }
 
