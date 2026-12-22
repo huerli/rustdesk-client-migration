@@ -367,12 +367,12 @@ class _DesktopHomePageState extends State<DesktopHomePage>
         isDark ? const Color(0xFFF1F5F9) : const Color(0xFF0F172A);
     final mutedColor =
         isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569);
-    final emeraldBg =
-        isDark ? const Color(0x2410B981) : const Color(0xFFECFDF5);
-    final emeraldBorder =
-        isDark ? const Color(0x4734D399) : const Color(0xFFA7F3D0);
-    final emeraldFg =
-        isDark ? const Color(0xFF34D399) : const Color(0xFF059669);
+    final slatePillBg =
+        isDark ? const Color(0xFF1E2636) : const Color(0xFFF1F5F9);
+    final slatePillBorder =
+        isDark ? const Color(0xFF2E3A50) : const Color(0xFFE2E8F0);
+    final slatePillFg =
+        isDark ? const Color(0xFFCBD5E1) : const Color(0xFF475569);
 
     final showOneTime = model.approveMode != 'click' &&
         model.verificationMethod != kUsePermanentPassword;
@@ -498,9 +498,9 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                 if (hideCm)
                   buildPill(
                     text: translate('CM hidden'),
-                    bg: emeraldBg,
-                    fg: emeraldFg,
-                    border: emeraldBorder,
+                    bg: slatePillBg,
+                    fg: slatePillFg,
+                    border: slatePillBorder,
                   ),
               ],
             )
@@ -536,9 +536,9 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                   const SizedBox(height: 6),
                   buildPill(
                     text: translate('CM hidden'),
-                    bg: emeraldBg,
-                    fg: emeraldFg,
-                    border: emeraldBorder,
+                    bg: slatePillBg,
+                    fg: slatePillFg,
+                    border: slatePillBorder,
                   ),
                 ],
               ],
@@ -549,24 +549,28 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   }
 
   Widget buildLanSelfCard(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final primary = theme.colorScheme.primary;
     final enabled = _lanDiscoveryEnabled;
-    final bg = enabled
-        ? (isDark ? const Color(0x2410B981) : const Color(0xFFECFDF5))
-        : Theme.of(context).cardColor;
-    final border = enabled
-        ? (isDark ? const Color(0x4734D399) : const Color(0xFFA7F3D0))
-        : (isDark ? const Color(0xFF283040) : const Color(0xFFE2E8F0));
-    final accent = enabled
-        ? (isDark ? const Color(0xFF34D399) : const Color(0xFF059669))
+    final border = isDark ? const Color(0xFF283040) : const Color(0xFFE2E8F0);
+    final iconColor = enabled
+        ? primary
+        : (isDark ? const Color(0xFF64748B) : const Color(0xFF94A3B8));
+    final titleColor =
+        isDark ? const Color(0xFFCBD5E1) : const Color(0xFF334155);
+    final statusColor = enabled
+        ? (isDark ? const Color(0xFFCBD5E1) : const Color(0xFF334155))
         : (isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B));
-    final ipColor =
-        isDark ? const Color(0xFFF1F5F9) : const Color(0xFF0F172A);
+    final dotColor = enabled
+        ? const Color(0xFF10B981)
+        : (isDark ? const Color(0xFF64748B) : const Color(0xFF94A3B8));
+    final ipColor = isDark ? const Color(0xFFF1F5F9) : const Color(0xFF0F172A);
 
     return Container(
       padding: const EdgeInsets.fromLTRB(12, 9, 8, 9),
       decoration: BoxDecoration(
-        color: bg,
+        color: theme.cardColor,
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: border, width: 1),
       ),
@@ -578,7 +582,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
               Icon(
                 Icons.wifi_tethering_rounded,
                 size: 13.5,
-                color: accent,
+                color: iconColor,
               ),
               const SizedBox(width: 5),
               Expanded(
@@ -589,7 +593,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                   style: TextStyle(
                     fontSize: 11.5,
                     fontWeight: FontWeight.w700,
-                    color: accent,
+                    color: titleColor,
                   ),
                 ),
               ),
@@ -601,7 +605,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                     height: 6,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      color: enabled ? const Color(0xFF10B981) : accent,
+                      color: dotColor,
                     ),
                   ),
                   const SizedBox(width: 4),
@@ -610,7 +614,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                     style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w700,
-                      color: accent,
+                      color: statusColor,
                     ),
                   ),
                 ],
@@ -914,7 +918,8 @@ class _DesktopHomePageState extends State<DesktopHomePage>
               exit(0);
             }
           },
-          child: Text(quitButtonText.isEmpty ? translate('Quit') : quitButtonText),
+          child:
+              Text(quitButtonText.isEmpty ? translate('Quit') : quitButtonText),
         ),
       ).marginAll(14);
     }
@@ -923,7 +928,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
 
   Widget buildInstallCard(String title, String content, String btnText,
       GestureTapCallback onPressed,
-      {double marginTop = 20.0,
+      {double marginTop = 10.0,
       String? help,
       String? link,
       bool? closeButton,
@@ -947,98 +952,115 @@ class _DesktopHomePageState extends State<DesktopHomePage>
       }
     }
 
-    return Stack(
-      children: [
-        Container(
-          margin: EdgeInsets.fromLTRB(
-              0, marginTop, 0, bind.isIncomingOnly() ? marginTop : 0),
-          child: Container(
-              decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                begin: Alignment.centerLeft,
-                end: Alignment.centerRight,
-                colors: [
-                  Color.fromARGB(255, 226, 66, 188),
-                  Color.fromARGB(255, 244, 114, 124),
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final cardBg = isDark ? const Color(0xFF172030) : const Color(0xFFF8FAFC);
+    final cardBorder =
+        isDark ? const Color(0xFF2B3B55) : const Color(0xFFDBEAFE);
+    final titleColor =
+        isDark ? const Color(0xFFF1F5F9) : const Color(0xFF0F172A);
+    final bodyColor =
+        isDark ? const Color(0xFFCBD5E1) : const Color(0xFF475569);
+    final accentColor =
+        isDark ? const Color(0xFF60A5FA) : const Color(0xFF2563EB);
+
+    return Container(
+      margin: EdgeInsets.fromLTRB(
+          0, marginTop, 0, bind.isIncomingOnly() ? marginTop : 0),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: cardBg,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: cardBorder, width: 1),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (title.isNotEmpty || closeButton == true)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Row(
+                children: [
+                  Icon(Icons.info_outline_rounded,
+                      size: 14, color: accentColor),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      title.isNotEmpty ? translate(title) : '',
+                      style: TextStyle(
+                        color: titleColor,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 12.5,
+                      ),
+                    ),
+                  ),
+                  if (closeButton == true)
+                    _SidebarIconButton(
+                      icon: Icons.close_rounded,
+                      size: 14,
+                      tooltip: translate('Close'),
+                      onTap: closeCard,
+                    ),
                 ],
-              )),
-              padding: EdgeInsets.all(20),
-              child: Column(
-                  mainAxisAlignment: MainAxisAlignment.start,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: (title.isNotEmpty
-                          ? <Widget>[
-                              Center(
-                                  child: Text(
-                                translate(title),
-                                style: TextStyle(
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 15),
-                              ).marginOnly(bottom: 6)),
-                            ]
-                          : <Widget>[]) +
-                      <Widget>[
-                        if (content.isNotEmpty)
-                          Text(
-                            translate(content),
-                            style: TextStyle(
-                                height: 1.5,
-                                color: Colors.white,
-                                fontWeight: FontWeight.normal,
-                                fontSize: 13),
-                          ).marginOnly(bottom: 20)
-                      ] +
-                      (btnText.isNotEmpty
-                          ? <Widget>[
-                              Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    FixedWidthButton(
-                                      width: 150,
-                                      padding: 8,
-                                      isOutline: true,
-                                      text: translate(btnText),
-                                      textColor: Colors.white,
-                                      borderColor: Colors.white,
-                                      textSize: 20,
-                                      radius: 10,
-                                      onTap: onPressed,
-                                    )
-                                  ])
-                            ]
-                          : <Widget>[]) +
-                      (help != null
-                          ? <Widget>[
-                              Center(
-                                  child: InkWell(
-                                      onTap: () async =>
-                                          await launchUrl(Uri.parse(link!)),
-                                      child: Text(
-                                        translate(help),
-                                        style: TextStyle(
-                                            decoration:
-                                                TextDecoration.underline,
-                                            color: Colors.white,
-                                            fontSize: 12),
-                                      )).marginOnly(top: 6)),
-                            ]
-                          : <Widget>[]))),
-        ),
-        if (closeButton != null && closeButton == true)
-          Positioned(
-            top: 18,
-            right: 0,
-            child: IconButton(
-              icon: Icon(
-                Icons.close,
-                color: Colors.white,
-                size: 20,
               ),
-              onPressed: closeCard,
             ),
-          ),
-      ],
+          if (content.isNotEmpty)
+            Text(
+              translate(content),
+              style: TextStyle(
+                height: 1.4,
+                color: bodyColor,
+                fontSize: 12,
+              ),
+            ),
+          if (btnText.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            SizedBox(
+              height: 30,
+              child: ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF2563EB),
+                  foregroundColor: Colors.white,
+                  elevation: 0,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(7),
+                  ),
+                ),
+                onPressed: onPressed,
+                child: Text(
+                  translate(btnText),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
+          ],
+          if (help != null && link != null) ...[
+            const SizedBox(height: 6),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: GestureDetector(
+                  onTap: () async => await launchUrl(Uri.parse(link)),
+                  child: Text(
+                    translate(help),
+                    style: TextStyle(
+                      color: accentColor,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 
@@ -1139,7 +1161,8 @@ class _DesktopHomePageState extends State<DesktopHomePage>
 
     bool isChattyMethod(String methodName) {
       switch (methodName) {
-        case kWindowBumpMouse: return true;
+        case kWindowBumpMouse:
+          return true;
       }
 
       return false;
@@ -1148,7 +1171,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     rustDeskWinManager.setMethodHandler((call, fromWindowId) async {
       if (!isChattyMethod(call.method)) {
         debugPrint(
-          "[Main] call ${call.method} with args ${call.arguments} from window $fromWindowId");
+            "[Main] call ${call.method} with args ${call.arguments} from window $fromWindowId");
       }
       if (call.method == kWindowMainWindowOnTop) {
         windowOnTop(null);
@@ -1177,9 +1200,8 @@ class _DesktopHomePageState extends State<DesktopHomePage>
           loginMethod: call.arguments['loginMethod'] ?? '',
         );
       } else if (call.method == kWindowBumpMouse) {
-        return RdPlatformChannel.instance.bumpMouse(
-          dx: call.arguments['dx'],
-          dy: call.arguments['dy']);
+        return RdPlatformChannel.instance
+            .bumpMouse(dx: call.arguments['dx'], dy: call.arguments['dy']);
       } else if (call.method == kWindowEventMoveTabToNewWindow) {
         final args = call.arguments.split(',');
         int? windowId;
@@ -1297,6 +1319,9 @@ class _SidebarIconButtonState extends State<_SidebarIconButton> {
           borderRadius: BorderRadius.circular(6),
           child: InkWell(
             borderRadius: BorderRadius.circular(6),
+            hoverColor: Colors.transparent,
+            highlightColor: Colors.transparent,
+            splashColor: Colors.transparent,
             onTap: widget.onTap,
             child: SizedBox(
               width: 24,

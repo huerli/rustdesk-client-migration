@@ -339,36 +339,49 @@ class _ConnectionPageState extends State<ConnectionPage>
   }
 
   MenuEntrySubMenu<String> _requestApprovalMenu(BuildContext context) {
-    MenuEntryButton<String> action(String title,
-            {bool isFileTransfer = false,
-            bool isViewCamera = false,
-            bool isTerminal = false,
-            bool isTcpTunneling = false}) =>
+    MenuEntryButton<String> action(
+      String title,
+      IconData icon, {
+      bool isFileTransfer = false,
+      bool isViewCamera = false,
+      bool isTerminal = false,
+      bool isTcpTunneling = false,
+    }) =>
         MenuEntryButton<String>(
-          childBuilder: (style) => Text(translate(title), style: style),
+          icon: icon,
+          childBuilder: (style) => Text(
+            translate(title),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: style,
+          ),
           proc: () => connect(context, _idController.id,
               loginMethod: 'request-approval',
               isFileTransfer: isFileTransfer,
               isViewCamera: isViewCamera,
               isTerminal: isTerminal,
               isTcpTunneling: isTcpTunneling),
-          padding: EdgeInsets.symmetric(horizontal: kDesktopMenuPadding.left),
+          padding: const EdgeInsets.symmetric(horizontal: 10),
           dismissOnClicked: true,
         );
 
     return MenuEntrySubMenu<String>(
       text: translate('Request approval'),
+      icon: Icons.verified_user_outlined,
       dismissParentOnCanceled: true,
-      padding: EdgeInsets.symmetric(horizontal: kDesktopMenuPadding.left),
+      padding: const EdgeInsets.symmetric(horizontal: 10),
       arrowScale: MenuConfig.iconScale,
       entries: [
-        action('Connect'),
-        action('Transfer file', isFileTransfer: true),
-        if (!isViewCameraMenuHidden()) action('View camera', isViewCamera: true),
+        action('Connect', Icons.desktop_windows_rounded),
+        action('Transfer file', Icons.folder_open_rounded,
+            isFileTransfer: true),
+        if (!isViewCameraMenuHidden())
+          action('View camera', Icons.videocam_outlined, isViewCamera: true),
         if (!isTerminalMenuHidden())
-          action('${translate('Terminal')} (beta)', isTerminal: true),
+          action('Terminal', Icons.terminal_rounded, isTerminal: true),
         if (isDesktop && !isTcpTunnelingMenuHidden())
-          action('TCP tunneling', isTcpTunneling: true),
+          action('TCP tunneling', Icons.swap_horiz_rounded,
+              isTcpTunneling: true),
       ],
     );
   }
@@ -686,6 +699,9 @@ class _ConnectionPageState extends State<ConnectionPage>
                           topRight: Radius.circular(8),
                           bottomRight: Radius.circular(8),
                         ),
+                        hoverColor: Colors.black.withOpacity(0.10),
+                        highlightColor: Colors.black.withOpacity(0.14),
+                        splashColor: Colors.white.withOpacity(0.16),
                         onTapDown: (e) {
                           offset = e.globalPosition;
                         },
@@ -707,38 +723,48 @@ class _ConnectionPageState extends State<ConnectionPage>
                               .showMenu(
                             context: context,
                             position: RelativeRect.fromLTRB(x, y, x, y),
+                            constraints: const BoxConstraints(
+                              minWidth: 188,
+                              maxWidth: 260,
+                            ),
                             items: [
                               (
                                 'Transfer file',
+                                Icons.folder_open_rounded,
                                 () => onConnect(isFileTransfer: true)
                               ),
                               if (!isViewCameraMenuHidden())
                                 (
                                   'View camera',
+                                  Icons.videocam_outlined,
                                   () => onConnect(isViewCamera: true)
                                 ),
                               if (!isTerminalMenuHidden())
                                 (
-                                  '${translate('Terminal')} (beta)',
+                                  'Terminal',
+                                  Icons.terminal_rounded,
                                   () => onConnect(isTerminal: true)
                                 ),
                               if (isDesktop && !isTcpTunnelingMenuHidden())
                                 (
                                   'TCP tunneling',
+                                  Icons.swap_horiz_rounded,
                                   () => onConnect(isTcpTunneling: true)
                                 ),
                             ]
                                 .map<MenuEntryBase<String>>(
                                     (e) => MenuEntryButton<String>(
+                                          icon: e.$2,
                                           childBuilder: (TextStyle? style) =>
                                               Text(
                                             translate(e.$1),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
                                             style: style,
                                           ),
-                                          proc: () => e.$2(),
-                                          padding: EdgeInsets.symmetric(
-                                              horizontal:
-                                                  kDesktopMenuPadding.left),
+                                          proc: () => e.$3(),
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 10),
                                           dismissOnClicked: true,
                                         ))
                                 .followedBy([
@@ -755,7 +781,6 @@ class _ConnectionPageState extends State<ConnectionPage>
                                             .dividerHeight)))
                                 .expand((i) => i)
                                 .toList(),
-                            elevation: 8,
                           )
                               .then((_) {
                             _menuOpen.value = false;

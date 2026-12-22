@@ -25,7 +25,7 @@ const double _kMenuDividerHeight = 16.0;
 const double _kMenuMinWidth = 2.0 * _kMenuWidthStep;
 const double _kMenuMaxWidth = double.infinity;
 // const double _kMenuVerticalPadding = 8.0;
-const double _kMenuVerticalPadding = 8.0;
+const double _kMenuVerticalPadding = 5.0;
 const double _kMenuWidthStep = 0.0;
 //const double _kMenuScreenPadding = 8.0;
 const double _kMenuScreenPadding = 0.0;
@@ -129,7 +129,14 @@ class PopupMenuDivider extends PopupMenuEntry<Never> {
 
 class _PopupMenuDividerState extends State<PopupMenuDivider> {
   @override
-  Widget build(BuildContext context) => Divider(height: widget.height);
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        child: Divider(
+          height: widget.height,
+          thickness: 1,
+          color: Theme.of(context).extension<ColorThemeExtension>()?.divider,
+        ),
+      );
 }
 
 // This widget only exists to enable _PopupMenuRoute to save the sizes of
@@ -371,53 +378,37 @@ class PopupMenuItemState<T, W extends PopupMenuItem<T>> extends State<W> {
       ),
     );
 
+    final bool isDark = theme.brightness == Brightness.dark;
     if (!widget.enabled) {
-      final bool isDark = theme.brightness == Brightness.dark;
       item = IconTheme.merge(
         data: IconThemeData(opacity: isDark ? 0.5 : 0.38),
         child: item,
       );
     }
 
+    final Color hoverBg =
+        isDark ? const Color(0xFF252E3F) : const Color(0xFFF1F5F9);
+    final Color pressedBg =
+        isDark ? const Color(0xFF2D384C) : const Color(0xFFE2E8F0);
+
     return MergeSemantics(
       child: Semantics(
         enabled: widget.enabled,
         button: true,
-        // child: InkWell(
-        //   onTap: widget.enabled ? handleTap : null,
-        //   canRequestFocus: widget.enabled,
-        //   mouseCursor: _EffectiveMouseCursor(
-        //       widget.mouseCursor, popupMenuTheme.mouseCursor),
-        //   child: item,
-        // ),
-        child: TextButton(
-          focusNode: focusNode,
-          onPressed: widget.enabled ? handleTap : null,
-          style: ButtonStyle(
-            shape: const MaterialStatePropertyAll(RoundedRectangleBorder()),
-            overlayColor: MaterialStateProperty.resolveWith((states) {
-              final color = theme.colorScheme.onSurface;
-              if (states.contains(MaterialState.pressed)) {
-                return color.withOpacity(0.1);
-              }
-              if (states.contains(MaterialState.hovered)) {
-                return color.withOpacity(0.08);
-              }
-              if (states.contains(MaterialState.focused)) {
-                return color.withOpacity(0.1);
-              }
-              return Colors.transparent;
-            }),
-          ),
-          child: TextButtonTheme(
-            data: TextButtonThemeData(
-              // Inner buttons keep their layout and callbacks; the row paints feedback.
-              style: (TextButtonTheme.of(context).style ?? const ButtonStyle())
-                  .copyWith(
-                overlayColor: const MaterialStatePropertyAll(Colors.transparent),
-                splashFactory: NoSplash.splashFactory,
-              ),
-            ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+          child: InkWell(
+            focusNode: focusNode,
+            onTap: widget.enabled ? handleTap : null,
+            canRequestFocus: widget.enabled,
+            mouseCursor: _EffectiveMouseCursor(
+                widget.mouseCursor, popupMenuTheme.mouseCursor),
+            borderRadius: BorderRadius.circular(6),
+            hoverColor: hoverBg,
+            focusColor: hoverBg,
+            highlightColor: pressedBg,
+            splashColor: Colors.transparent,
+            splashFactory: NoSplash.splashFactory,
             child: item,
           ),
         ),
@@ -553,6 +544,12 @@ class _CheckedPopupMenuItemState<T>
   }
 
   @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
   void handleTap() {
     // This fades the checkmark in or out when tapped.
     if (widget.checked) {
@@ -647,7 +644,6 @@ class _PopupMenu<T> extends StatelessWidget {
             padding: const EdgeInsets.symmetric(
               vertical: _kMenuVerticalPadding,
             ),
-            controller: ScrollController(),
             child: ListBody(children: children),
           ),
         ),
@@ -662,6 +658,10 @@ class _PopupMenu<T> extends StatelessWidget {
           child: Material(
             shape: route.shape ?? popupMenuTheme.shape,
             color: route.color ?? popupMenuTheme.color,
+            clipBehavior: Clip.antiAlias,
+            shadowColor: Theme.of(context).brightness == Brightness.dark
+                ? const Color(0x73000000)
+                : const Color(0x220F172A),
             type: MaterialType.card,
             elevation: route.elevation ?? popupMenuTheme.elevation ?? 8.0,
             child: Align(
@@ -865,6 +865,10 @@ class PopupMenuOverlay<T> extends StatelessWidget {
           child: Material(
             shape: theme.shape,
             color: theme.color,
+            clipBehavior: Clip.antiAlias,
+            shadowColor: Theme.of(context).brightness == Brightness.dark
+                ? const Color(0x73000000)
+                : const Color(0x220F172A),
             type: MaterialType.card,
             elevation: theme.elevation ?? 8.0,
             child: ConstrainedBox(
@@ -1040,7 +1044,6 @@ class PopupMenu<T> extends StatelessWidget {
             padding: const EdgeInsets.symmetric(
               vertical: _kMenuVerticalPadding,
             ),
-            controller: ScrollController(),
             child: ListBody(children: children),
           ),
         ),
@@ -1051,6 +1054,10 @@ class PopupMenu<T> extends StatelessWidget {
     return Material(
       shape: popupMenuTheme.shape,
       color: popupMenuTheme.color,
+      clipBehavior: Clip.antiAlias,
+      shadowColor: Theme.of(context).brightness == Brightness.dark
+          ? const Color(0x73000000)
+          : const Color(0x220F172A),
       type: MaterialType.card,
       elevation: popupMenuTheme.elevation ?? 8.0,
       child: child,
@@ -1519,7 +1526,6 @@ class PopupMenuButtonState<T> extends State<PopupMenuButton<T>> {
 // This MaterialStateProperty is passed along to the menu item's InkWell which
 // resolves the property against MaterialState.disabled, MaterialState.hovered,
 // MaterialState.focused.
-// ignore: unused_element
 class _EffectiveMouseCursor extends MaterialStateMouseCursor {
   const _EffectiveMouseCursor(this.widgetCursor, this.themeCursor);
 

@@ -8,6 +8,7 @@ import 'package:flutter_hbb/common/widgets/dialog.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/models/peer_tab_model.dart';
 import 'package:flutter_hbb/models/state_model.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:get/get.dart';
 import 'package:provider/provider.dart';
 
@@ -170,46 +171,97 @@ class _PeerCardState extends State<_PeerCard>
 
   Color _platformBadgeColor(String platform) {
     if (platform == kPeerPlatformWindows) {
-      return const Color(0xFF0284C7);
+      return const Color(0xFF2563EB);
     }
     if (platform == kPeerPlatformLinux) {
-      return const Color(0xFFEA580C);
-    }
-    if (platform == kPeerPlatformMacOS) {
       return const Color(0xFF475569);
     }
+    if (platform == kPeerPlatformMacOS) {
+      return const Color(0xFF334155);
+    }
     if (platform == kPeerPlatformAndroid) {
-      return const Color(0xFF16A34A);
+      return const Color(0xFF059669);
     }
     return const Color(0xFF64748B);
   }
 
+  ({String? asset, Color bg, Color border, Color fg}) _platformAvatarStyle(
+      String platform, bool isDark) {
+    if (platform == kPeerPlatformWindows) {
+      return (
+        asset: 'win',
+        bg: isDark ? const Color(0x293B82F6) : const Color(0xFFEFF6FF),
+        border: isDark ? const Color(0x473B82F6) : const Color(0xFFDBEAFE),
+        fg: isDark ? const Color(0xFF60A5FA) : const Color(0xFF2563EB),
+      );
+    }
+    if (platform == kPeerPlatformLinux) {
+      return (
+        asset: 'linux',
+        bg: isDark ? const Color(0xFF222A38) : const Color(0xFFF1F5F9),
+        border: isDark ? const Color(0xFF313C50) : const Color(0xFFE2E8F0),
+        fg: isDark ? const Color(0xFFCBD5E1) : const Color(0xFF334155),
+      );
+    }
+    if (platform == kPeerPlatformMacOS) {
+      return (
+        asset: 'mac',
+        bg: isDark ? const Color(0xFF222A38) : const Color(0xFFF1F5F9),
+        border: isDark ? const Color(0xFF313C50) : const Color(0xFFE2E8F0),
+        fg: isDark ? const Color(0xFFE2E8F0) : const Color(0xFF1E293B),
+      );
+    }
+    if (platform == kPeerPlatformAndroid) {
+      return (
+        asset: 'android',
+        bg: isDark ? const Color(0x2610B981) : const Color(0xFFECFDF5),
+        border: isDark ? const Color(0x4710B981) : const Color(0xFFD1FAE5),
+        fg: isDark ? const Color(0xFF34D399) : const Color(0xFF059669),
+      );
+    }
+    return (
+      asset: null,
+      bg: isDark ? const Color(0xFF222A38) : const Color(0xFFF1F5F9),
+      border: isDark ? const Color(0xFF313C50) : const Color(0xFFE2E8F0),
+      fg: isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569),
+    );
+  }
+
   Widget _buildPlatformAvatar(Peer peer,
       {double size = 36, double iconSize = 20}) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final style = _platformAvatarStyle(peer.platform, isDark);
     return Container(
       width: size,
       height: size,
       decoration: BoxDecoration(
-        color: _platformBadgeColor(peer.platform),
+        color: style.bg,
         borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: style.border, width: 1),
       ),
       child: Stack(
         alignment: Alignment.center,
         children: [
-          peer.platform.isEmpty
-              ? Icon(Icons.computer_rounded, size: iconSize, color: Colors.white)
-              : getPlatformImage(peer.platform, size: iconSize),
+          style.asset == null
+              ? Icon(Icons.computer_rounded, size: iconSize, color: style.fg)
+              : SvgPicture.asset(
+                  'assets/${style.asset}.svg',
+                  width: iconSize,
+                  height: iconSize,
+                  colorFilter: ColorFilter.mode(style.fg, BlendMode.srcIn),
+                ),
           if (_shouldBuildPasswordIcon(peer))
             Positioned(
-              bottom: 2,
-              right: 2,
+              bottom: 1,
+              right: 1,
               child: Container(
                 padding: const EdgeInsets.all(1.5),
                 decoration: BoxDecoration(
-                  color: Colors.black54,
+                  color: isDark ? const Color(0xFF0F172A) : Colors.white,
                   borderRadius: BorderRadius.circular(4),
+                  border: Border.all(color: style.border, width: 0.8),
                 ),
-                child: const Icon(Icons.key, size: 9, color: Colors.white),
+                child: Icon(Icons.vpn_key_rounded, size: 8.5, color: style.fg),
               ),
             ),
         ],
@@ -390,38 +442,60 @@ class _PeerCardState extends State<_PeerCard>
     );
   }
 
-  Widget _buildActionButton({
-    required String label,
-    required VoidCallback onTap,
-    required Color bg,
-    required Color fg,
-    required Color border,
-    double height = 28,
-    EdgeInsetsGeometry padding = const EdgeInsets.symmetric(horizontal: 10),
-  }) {
-    return Material(
-      color: bg,
-      borderRadius: BorderRadius.circular(7),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(7),
-        onTap: onTap,
-        child: Container(
-          height: height,
-          padding: padding,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(7),
-            border: Border.all(color: border, width: 1),
-          ),
-          alignment: Alignment.center,
-          child: Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-              color: fg,
-            ),
+  Widget _buildLanIpInline(Peer peer, String firstIp, bool isDark,
+      {double fontSize = 11.5}) {
+    final ipColor = peer.online
+        ? (isDark ? const Color(0xFFE2E8F0) : const Color(0xFF1E293B))
+        : (isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B));
+    final pillBg =
+        isDark ? const Color(0x2E2563EB) : const Color(0xFFEFF6FF);
+    final pillFg =
+        isDark ? const Color(0xFF93C5FD) : const Color(0xFF1D4ED8);
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: () {
+          Clipboard.setData(ClipboardData(text: firstIp));
+          showToast(translate('Copied'));
+        },
+        child: Tooltip(
+          message: '${translate('Copy IP address')}: $firstIp',
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (peer.online) ...[
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 4.5, vertical: 1),
+                  decoration: BoxDecoration(
+                    color: pillBg,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: Text(
+                    'LAN',
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                      color: pillFg,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 5),
+              ],
+              Flexible(
+                child: Text(
+                  firstIp,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: fontSize,
+                    fontWeight: FontWeight.w600,
+                    color: ipColor,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -429,40 +503,15 @@ class _PeerCardState extends State<_PeerCard>
   }
 
   Widget _buildFileTransferIconButton(Peer peer, {double height = 28}) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final borderColor =
-        isDark ? const Color(0xFF374258) : const Color(0xFFCBD5E1);
-    final iconColor =
-        isDark ? const Color(0xFFCBD5E1) : const Color(0xFF475569);
-    return Tooltip(
-      message: translate('Transfer file'),
-      child: Material(
-        color: isDark ? const Color(0xFF171C26) : const Color(0xFFF8FAFC),
-        borderRadius: BorderRadius.circular(7),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(7),
-          onTap: () => connectInPeerTab(
-            context,
-            peer,
-            widget.tab,
-            isFileTransfer: true,
-          ),
-          child: Container(
-            width: 30,
-            height: height,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(7),
-              border: Border.all(color: borderColor, width: 1),
-            ),
-            alignment: Alignment.center,
-            child: Icon(
-              Icons.folder_open_rounded,
-              size: 14,
-              color: iconColor,
-            ),
-          ),
-        ),
+    return _PeerIconActionButton(
+      tooltip: translate('Transfer file'),
+      icon: Icons.folder_open_rounded,
+      height: height,
+      onTap: () => connectInPeerTab(
+        context,
+        peer,
+        widget.tab,
+        isFileTransfer: true,
       ),
     );
   }
@@ -470,26 +519,23 @@ class _PeerCardState extends State<_PeerCard>
   Widget _buildDesktopTileOrList(BuildContext context, Peer peer) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final primary = theme.colorScheme.primary;
+    final surfaceColor = isDark ? const Color(0xFF181E29) : Colors.white;
     final borderColor =
-        isDark ? const Color(0xFF283040) : const Color(0xFFE2E8F0);
+        isDark ? const Color(0xFF283142) : const Color(0xFFE2E8F0);
+    final hoverBorderColor =
+        isDark ? const Color(0xFF475569) : const Color(0xFF94A3B8);
     final titleColor =
         isDark ? const Color(0xFFF1F5F9) : const Color(0xFF0F172A);
     final mutedColor =
-        isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569);
-    final emeraldFg =
-        isDark ? const Color(0xFF34D399) : const Color(0xFF059669);
-    final warnFg = isDark ? const Color(0xFFFBBF24) : const Color(0xFFB45309);
-    final warnBg =
-        isDark ? const Color(0x24F59E0B) : const Color(0xFFFFFBEB);
-    final warnBorder =
-        isDark ? const Color(0x4DFBBF24) : const Color(0xFFFDE68A);
+        isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
 
     final isList = peerCardUiType.value == PeerUiType.list;
     final firstIp = _firstIp(peer);
     final dotColor = peer.online
         ? const Color(0xFF10B981)
-        : (_desktopLan ? const Color(0xFF94A3B8) : kColorWarn);
+        : (_desktopLan
+            ? const Color(0xFF94A3B8)
+            : (isDark ? const Color(0xFF64748B) : const Color(0xFFCBD5E1)));
     final title = _peerTitle(peer);
     final subtitle = _peerSubtitle(peer);
 
@@ -497,12 +543,31 @@ class _PeerCardState extends State<_PeerCard>
       duration: const Duration(milliseconds: 120),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
-        color: theme.cardColor,
+        color: surfaceColor,
         borderRadius: BorderRadius.circular(8),
         border: Border.all(
-          color: _hover ? primary : borderColor,
-          width: _hover ? 1.5 : 1,
+          color: _hover ? hoverBorderColor : borderColor,
+          width: 1,
         ),
+        boxShadow: _hover
+            ? [
+                BoxShadow(
+                  color: isDark
+                      ? const Color(0x40000000)
+                      : const Color(0x120F172A),
+                  blurRadius: 12,
+                  offset: const Offset(0, 4),
+                ),
+              ]
+            : (isDark
+                ? null
+                : const [
+                    BoxShadow(
+                      color: Color(0x060F172A),
+                      blurRadius: 4,
+                      offset: Offset(0, 1),
+                    ),
+                  ]),
       ),
       child: Row(
         children: [
@@ -556,21 +621,12 @@ class _PeerCardState extends State<_PeerCard>
                 Row(
                   children: [
                     if (firstIp.isNotEmpty) ...[
-                      GestureDetector(
-                        onTap: () {
-                          Clipboard.setData(ClipboardData(text: firstIp));
-                          showToast(translate('Copied'));
-                        },
-                        child: Text(
-                          peer.online ? 'LAN $firstIp' : firstIp,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: peer.online ? emeraldFg : mutedColor,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
+                      Flexible(
+                        child: _buildLanIpInline(
+                          peer,
+                          firstIp,
+                          isDark,
+                          fontSize: 11,
                         ),
                       ),
                       Text(
@@ -598,40 +654,30 @@ class _PeerCardState extends State<_PeerCard>
           if (isList) ...[
             const SizedBox(width: 8),
             if (_desktopLan && !peer.online) ...[
-              _buildActionButton(
+              _PeerActionButton(
                 label: 'WOL',
                 height: 26,
-                bg: warnBg,
-                fg: warnFg,
-                border: warnBorder,
+                isPrimary: false,
                 onTap: () {
                   bind.mainWol(id: peer.id);
                   showToast(translate('Successful'));
                 },
               ),
               const SizedBox(width: 6),
-              _buildActionButton(
+              _PeerActionButton(
                 label: translate('Connect'),
                 height: 26,
-                bg: isDark
-                    ? const Color(0xFF171C26)
-                    : const Color(0xFFF8FAFC),
-                fg: titleColor,
-                border: borderColor,
+                isPrimary: false,
                 onTap: () => widget.connect(context, peer.id),
               ),
             ] else ...[
-              _buildActionButton(
+              _PeerActionButton(
                 label: translate(((_desktopLan || firstIp.isNotEmpty) &&
                         peer.online)
                     ? 'Direct connect'
                     : 'Connect'),
                 height: 26,
-                bg: _hover
-                    ? primary
-                    : primary.withOpacity(isDark ? 0.18 : 0.10),
-                fg: _hover ? Colors.white : primary,
-                border: primary.withOpacity(_hover ? 1.0 : 0.45),
+                isPrimary: true,
                 onTap: () => widget.connect(context, peer.id),
               ),
               const SizedBox(width: 6),
@@ -648,27 +694,28 @@ class _PeerCardState extends State<_PeerCard>
   Widget _buildPeerCard(BuildContext context, Peer peer) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final primary = theme.colorScheme.primary;
+    final surfaceColor = isDark ? const Color(0xFF181E29) : Colors.white;
     final borderColor =
-        isDark ? const Color(0xFF283040) : const Color(0xFFE2E8F0);
+        isDark ? const Color(0xFF283142) : const Color(0xFFE2E8F0);
+    final hoverBorderColor =
+        isDark ? const Color(0xFF475569) : const Color(0xFF94A3B8);
     final titleColor =
         isDark ? const Color(0xFFF1F5F9) : const Color(0xFF0F172A);
     final mutedColor =
-        isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569);
+        isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
     final metaBg =
-        isDark ? const Color(0xFF11151D) : const Color(0xFFF4F7FB);
-    final emeraldFg =
-        isDark ? const Color(0xFF34D399) : const Color(0xFF059669);
-    final warnFg = isDark ? const Color(0xFFFBBF24) : const Color(0xFFB45309);
-    final warnBg =
-        isDark ? const Color(0x24F59E0B) : const Color(0xFFFFFBEB);
-    final warnBorder =
-        isDark ? const Color(0x4DFBBF24) : const Color(0xFFFDE68A);
+        isDark ? const Color(0xFF121720) : const Color(0xFFF8FAFC);
+    final metaBorder =
+        isDark ? const Color(0xFF1F2736) : const Color(0xFFF1F5F9);
+    final onlineStatusColor =
+        isDark ? const Color(0xFFE2E8F0) : const Color(0xFF334155);
 
     final firstIp = _firstIp(peer);
     final dotColor = peer.online
         ? const Color(0xFF10B981)
-        : (_desktopLan ? const Color(0xFF94A3B8) : kColorWarn);
+        : (_desktopLan
+            ? const Color(0xFF94A3B8)
+            : (isDark ? const Color(0xFF64748B) : const Color(0xFFCBD5E1)));
     final title = _peerTitle(peer);
     final subtitle = _peerSubtitle(peer);
     final isDirect = (_desktopLan || firstIp.isNotEmpty) && peer.online;
@@ -677,21 +724,31 @@ class _PeerCardState extends State<_PeerCard>
       duration: const Duration(milliseconds: 120),
       padding: const EdgeInsets.fromLTRB(11, 10, 11, 10),
       decoration: BoxDecoration(
-        color: theme.cardColor,
+        color: surfaceColor,
         borderRadius: BorderRadius.circular(10),
         border: Border.all(
-          color: _hover ? primary : borderColor,
-          width: _hover ? 1.5 : 1,
+          color: _hover ? hoverBorderColor : borderColor,
+          width: 1,
         ),
         boxShadow: _hover
             ? [
                 BoxShadow(
-                  color: primary.withOpacity(isDark ? 0.22 : 0.10),
-                  blurRadius: 14,
+                  color: isDark
+                      ? const Color(0x40000000)
+                      : const Color(0x120F172A),
+                  blurRadius: 12,
                   offset: const Offset(0, 4),
                 ),
               ]
-            : null,
+            : (isDark
+                ? null
+                : const [
+                    BoxShadow(
+                      color: Color(0x060F172A),
+                      blurRadius: 4,
+                      offset: Offset(0, 1),
+                    ),
+                  ]),
       ),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -745,6 +802,7 @@ class _PeerCardState extends State<_PeerCard>
             decoration: BoxDecoration(
               color: metaBg,
               borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: metaBorder, width: 1),
             ),
             child: Row(
               children: [
@@ -759,32 +817,7 @@ class _PeerCardState extends State<_PeerCard>
                 const SizedBox(width: 6),
                 Expanded(
                   child: firstIp.isNotEmpty
-                      ? MouseRegion(
-                          cursor: SystemMouseCursors.click,
-                          child: GestureDetector(
-                            onTap: () {
-                              Clipboard.setData(ClipboardData(text: firstIp));
-                              showToast(translate('Copied'));
-                            },
-                            child: Tooltip(
-                              message:
-                                  '${translate('Copy IP address')}: $firstIp',
-                              child: Text(
-                                peer.online ? 'LAN $firstIp' : firstIp,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: peer.online ? emeraldFg : mutedColor,
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures()
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        )
+                      ? _buildLanIpInline(peer, firstIp, isDark)
                       : Text(
                           translate(peer.online ? 'Online' : 'Offline'),
                           maxLines: 1,
@@ -792,7 +825,7 @@ class _PeerCardState extends State<_PeerCard>
                           style: TextStyle(
                             fontSize: 11.5,
                             fontWeight: FontWeight.w600,
-                            color: peer.online ? emeraldFg : mutedColor,
+                            color: peer.online ? onlineStatusColor : mutedColor,
                           ),
                         ),
                 ),
@@ -814,11 +847,9 @@ class _PeerCardState extends State<_PeerCard>
             children: [
               if (_desktopLan && !peer.online) ...[
                 Expanded(
-                  child: _buildActionButton(
+                  child: _PeerActionButton(
                     label: 'WOL',
-                    bg: warnBg,
-                    fg: warnFg,
-                    border: warnBorder,
+                    isPrimary: false,
                     onTap: () {
                       bind.mainWol(id: peer.id);
                       showToast(translate('Successful'));
@@ -826,25 +857,16 @@ class _PeerCardState extends State<_PeerCard>
                   ),
                 ),
                 const SizedBox(width: 6),
-                _buildActionButton(
+                _PeerActionButton(
                   label: translate('Connect'),
-                  bg: isDark
-                      ? const Color(0xFF171C26)
-                      : const Color(0xFFF8FAFC),
-                  fg: titleColor,
-                  border:
-                      isDark ? const Color(0xFF374258) : const Color(0xFFCBD5E1),
+                  isPrimary: false,
                   onTap: () => widget.connect(context, peer.id),
                 ),
               ] else ...[
                 Expanded(
-                  child: _buildActionButton(
+                  child: _PeerActionButton(
                     label: translate(isDirect ? 'Direct connect' : 'Connect'),
-                    bg: _hover
-                        ? primary
-                        : primary.withOpacity(isDark ? 0.18 : 0.10),
-                    fg: _hover ? Colors.white : primary,
-                    border: primary.withOpacity(_hover ? 1.0 : 0.45),
+                    isPrimary: true,
                     onTap: () => widget.connect(context, peer.id),
                   ),
                 ),
@@ -995,8 +1017,8 @@ class _PeerCardState extends State<_PeerCard>
     await mod_menu.showMenu(
       context: context,
       position: _menuPos,
+      constraints: const BoxConstraints(minWidth: 216, maxWidth: 280),
       items: await super.widget.popupMenuEntryBuilder(context),
-      elevation: 8,
     );
   }
 
@@ -1090,9 +1112,46 @@ abstract class BasePeerCard extends StatelessWidget {
     return menuItems;
   }
 
+  @protected
+  Widget _buildMenuItemRow(
+    BuildContext context,
+    IconData icon,
+    String text, {
+    TextStyle? style,
+    Color? color,
+    Color? iconColor,
+    Widget? trailing,
+  }) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final defaultIconColor =
+        isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+    final effectiveIconColor = iconColor ?? color ?? defaultIconColor;
+    final effectiveTextStyle =
+        color != null ? style?.copyWith(color: color) : style;
+    return Row(
+      children: [
+        Icon(icon, size: 15, color: effectiveIconColor),
+        const SizedBox(width: 9),
+        Expanded(
+          child: Text(
+            text,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: effectiveTextStyle,
+          ),
+        ),
+        if (trailing != null) ...[
+          const SizedBox(width: 8),
+          trailing,
+        ],
+      ],
+    );
+  }
+
   MenuEntryButton<String> _connectCommonAction(
     BuildContext context,
     String title, {
+    IconData icon = Icons.desktop_windows_rounded,
     bool isFileTransfer = false,
     bool isViewCamera = false,
     bool isTcpTunneling = false,
@@ -1102,7 +1161,8 @@ abstract class BasePeerCard extends StatelessWidget {
     String loginMethod = '',
   }) {
     return MenuEntryButton<String>(
-      childBuilder: (TextStyle? style) => Text(title, style: style),
+      childBuilder: (TextStyle? style) =>
+          _buildMenuItemRow(context, icon, title, style: style),
       proc: () {
         if (isTerminalRunAsAdmin) {
           setEnvTerminalAdmin();
@@ -1125,18 +1185,20 @@ abstract class BasePeerCard extends StatelessWidget {
   }
 
   MenuEntryBase<String> _requestApprovalAction(BuildContext context) {
-    MenuEntryButton<String> action(String title,
-            {bool isFileTransfer = false,
-            bool isViewCamera = false,
-            bool isTcpTunneling = false,
-            bool isRDP = false,
-            bool isTerminal = false,
-            bool isTerminalRunAsAdmin = false}) =>
+    MenuEntryButton<String> action(
+      String title, {
+      required IconData icon,
+      bool isFileTransfer = false,
+      bool isViewCamera = false,
+      bool isTcpTunneling = false,
+      bool isRDP = false,
+      bool isTerminal = false,
+      bool isTerminalRunAsAdmin = false,
+    }) =>
         _connectCommonAction(
           context,
-          isTerminal || isTerminalRunAsAdmin
-              ? '${translate(title)} (beta)'
-              : translate(title),
+          translate(title),
+          icon: icon,
           isFileTransfer: isFileTransfer,
           isViewCamera: isViewCamera,
           isTcpTunneling: isTcpTunneling,
@@ -1148,24 +1210,32 @@ abstract class BasePeerCard extends StatelessWidget {
 
     return MenuEntrySubMenu<String>(
       text: translate('Request approval'),
+      icon: Icons.verified_user_outlined,
       dismissParentOnCanceled: true,
       arrowScale: 1.0,
       padding: menuPadding,
       entries: [
-        action('Connect'),
-        action('Transfer file', isFileTransfer: true),
-        if (!isViewCameraMenuHidden()) action('View camera', isViewCamera: true),
-        if (!isTerminalMenuHidden()) action('Terminal', isTerminal: true),
+        action('Connect', icon: Icons.desktop_windows_rounded),
+        action('Transfer file',
+            icon: Icons.folder_open_rounded, isFileTransfer: true),
+        if (!isViewCameraMenuHidden())
+          action('View camera',
+              icon: Icons.videocam_outlined, isViewCamera: true),
+        if (!isTerminalMenuHidden())
+          action('Terminal', icon: Icons.terminal_rounded, isTerminal: true),
         if (peer.platform == kPeerPlatformWindows && !isTerminalMenuHidden())
-          action('Terminal (Run as administrator)', isTerminalRunAsAdmin: true),
+          action('Terminal (Run as administrator)',
+              icon: Icons.admin_panel_settings_outlined,
+              isTerminalRunAsAdmin: true),
         if (isDesktop &&
             peer.platform != kPeerPlatformAndroid &&
             !isTcpTunnelingMenuHidden())
-          action('TCP tunneling', isTcpTunneling: true),
+          action('TCP tunneling',
+              icon: Icons.swap_horiz_rounded, isTcpTunneling: true),
         if (isWindows &&
             peer.platform == kPeerPlatformWindows &&
             !isTcpTunnelingMenuHidden())
-          action('RDP', isRDP: true),
+          action('RDP', icon: Icons.connected_tv_rounded, isRDP: true),
       ],
     );
   }
@@ -1174,9 +1244,8 @@ abstract class BasePeerCard extends StatelessWidget {
   MenuEntryBase<String> _connectAction(BuildContext context) {
     return _connectCommonAction(
       context,
-      peer.alias.isEmpty
-          ? translate('Connect')
-          : '${translate('Connect')} ${peer.id}',
+      translate('Connect'),
+      icon: Icons.desktop_windows_rounded,
     );
   }
 
@@ -1185,6 +1254,7 @@ abstract class BasePeerCard extends StatelessWidget {
     return _connectCommonAction(
       context,
       translate('Transfer file'),
+      icon: Icons.folder_open_rounded,
       isFileTransfer: true,
     );
   }
@@ -1194,6 +1264,7 @@ abstract class BasePeerCard extends StatelessWidget {
     return _connectCommonAction(
       context,
       translate('View camera'),
+      icon: Icons.videocam_outlined,
       isViewCamera: true,
     );
   }
@@ -1202,7 +1273,8 @@ abstract class BasePeerCard extends StatelessWidget {
   MenuEntryBase<String> _terminalAction(BuildContext context) {
     return _connectCommonAction(
       context,
-      '${translate('Terminal')} (beta)',
+      translate('Terminal'),
+      icon: Icons.terminal_rounded,
       isTerminal: true,
     );
   }
@@ -1211,7 +1283,8 @@ abstract class BasePeerCard extends StatelessWidget {
   MenuEntryBase<String> _terminalRunAsAdminAction(BuildContext context) {
     return _connectCommonAction(
       context,
-      '${translate('Terminal (Run as administrator)')} (beta)',
+      translate('Terminal (Run as administrator)'),
+      icon: Icons.admin_panel_settings_outlined,
       isTerminalRunAsAdmin: true,
     );
   }
@@ -1221,6 +1294,7 @@ abstract class BasePeerCard extends StatelessWidget {
     return _connectCommonAction(
       context,
       translate('TCP tunneling'),
+      icon: Icons.swap_horiz_rounded,
       isTcpTunneling: true,
     );
   }
@@ -1228,37 +1302,48 @@ abstract class BasePeerCard extends StatelessWidget {
   @protected
   MenuEntryBase<String> _rdpAction(BuildContext context, String id) {
     return MenuEntryButton<String>(
-      childBuilder: (TextStyle? style) => Container(
-          alignment: AlignmentDirectional.center,
-          height: CustomPopupMenuTheme.height,
-          child: Row(
-            children: [
-              Text(
-                translate('RDP'),
-                style: style,
+      childBuilder: (TextStyle? style) {
+        final isDark = Theme.of(context).brightness == Brightness.dark;
+        final mutedColor =
+            isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+        final hoverBg =
+            isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0);
+        return _buildMenuItemRow(
+          context,
+          Icons.connected_tv_rounded,
+          translate('RDP'),
+          style: style,
+          trailing: Tooltip(
+            message: translate('RDP Settings'),
+            child: Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(5),
+                hoverColor: hoverBg,
+                splashColor: Colors.transparent,
+                highlightColor: Colors.transparent,
+                onTap: () {
+                  if (Navigator.canPop(context)) {
+                    Navigator.pop(context);
+                  }
+                  _rdpDialog(id);
+                },
+                child: SizedBox(
+                  width: 22,
+                  height: 22,
+                  child: Center(
+                    child: Icon(
+                      Icons.tune_rounded,
+                      size: 14,
+                      color: mutedColor,
+                    ),
+                  ),
+                ),
               ),
-              Expanded(
-                  child: Align(
-                alignment: Alignment.centerRight,
-                child: Transform.scale(
-                    scale: 0.8,
-                    child: IconButton(
-                      icon: const Icon(Icons.edit),
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints(
-                        minWidth: kMinInteractiveDimension - 8,
-                        minHeight: kMinInteractiveDimension,
-                      ),
-                      onPressed: () {
-                        if (Navigator.canPop(context)) {
-                          Navigator.pop(context);
-                        }
-                        _rdpDialog(id);
-                      },
-                    )),
-              ))
-            ],
-          )),
+            ),
+          ),
+        );
+      },
       proc: () {
         connectInPeerTab(context, peer, tab, isRDP: true);
       },
@@ -1273,11 +1358,12 @@ abstract class BasePeerCard extends StatelessWidget {
     required String prompt,
     required String powerAction,
   }) {
+    final icon = powerAction == 'restart'
+        ? Icons.restart_alt_rounded
+        : Icons.power_settings_new_rounded;
     return MenuEntryButton<String>(
-      childBuilder: (TextStyle? style) => Text(
-        translate(title),
-        style: style,
-      ),
+      childBuilder: (TextStyle? style) =>
+          _buildMenuItemRow(context, icon, translate(title), style: style),
       proc: () async {
         final confirmed = await showConfirmRemotePowerAction(
           title: title,
@@ -1319,8 +1405,11 @@ abstract class BasePeerCard extends StatelessWidget {
   @protected
   MenuEntryBase<String> _wolAction(String id) {
     return MenuEntryButton<String>(
+      icon: Icons.settings_power_rounded,
       childBuilder: (TextStyle? style) => Text(
         translate('WOL'),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
         style: style,
       ),
       proc: () {
@@ -1335,8 +1424,11 @@ abstract class BasePeerCard extends StatelessWidget {
   @protected
   MenuEntryBase<String> _createShortCutAction(String id) {
     return MenuEntryButton<String>(
+      icon: Icons.shortcut_rounded,
       childBuilder: (TextStyle? style) => Text(
         translate('Create desktop shortcut'),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
         style: style,
       ),
       proc: () {
@@ -1386,6 +1478,7 @@ abstract class BasePeerCard extends StatelessWidget {
   Future<MenuEntryBase<String>> _forceAlwaysRelayAction(String id) async {
     return MenuEntrySwitch<String>(
       switchType: SwitchType.scheckbox,
+      icon: Icons.alt_route_rounded,
       text: translate('Always connect via relay'),
       getter: () async {
         return await _isForceAlwaysRelay(id);
@@ -1405,8 +1498,11 @@ abstract class BasePeerCard extends StatelessWidget {
   @protected
   MenuEntryBase<String> _renameAction(String id) {
     return MenuEntryButton<String>(
+      icon: Icons.drive_file_rename_outline_rounded,
       childBuilder: (TextStyle? style) => Text(
         translate('Rename'),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
         style: style,
       ),
       proc: () async {
@@ -1434,21 +1530,13 @@ abstract class BasePeerCard extends StatelessWidget {
   @protected
   MenuEntryBase<String> _removeAction(String id) {
     return MenuEntryButton<String>(
-      childBuilder: (TextStyle? style) => Row(
-        children: [
-          Text(
-            translate('Delete'),
-            style: style?.copyWith(color: Colors.red),
-          ),
-          Expanded(
-              child: Align(
-            alignment: Alignment.centerRight,
-            child: Transform.scale(
-              scale: 0.8,
-              child: Icon(Icons.delete_forever, color: Colors.red),
-            ),
-          ).marginOnly(right: 4)),
-        ],
+      isDestructive: true,
+      icon: Icons.delete_outline_rounded,
+      childBuilder: (TextStyle? style) => Text(
+        translate('Delete'),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: style,
       ),
       proc: () {
         onSubmit() async {
@@ -1490,8 +1578,11 @@ abstract class BasePeerCard extends StatelessWidget {
   @protected
   MenuEntryBase<String> _unrememberPasswordAction(String id) {
     return MenuEntryButton<String>(
+      icon: Icons.key_off_outlined,
       childBuilder: (TextStyle? style) => Text(
         translate('Forget Password'),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
         style: style,
       ),
       proc: () async {
@@ -1514,21 +1605,12 @@ abstract class BasePeerCard extends StatelessWidget {
   @protected
   MenuEntryBase<String> _addFavAction(String id) {
     return MenuEntryButton<String>(
-      childBuilder: (TextStyle? style) => Row(
-        children: [
-          Text(
-            translate('Add to Favorites'),
-            style: style,
-          ),
-          Expanded(
-              child: Align(
-            alignment: Alignment.centerRight,
-            child: Transform.scale(
-              scale: 0.8,
-              child: Icon(Icons.star_outline),
-            ),
-          ).marginOnly(right: 4)),
-        ],
+      icon: Icons.star_outline_rounded,
+      childBuilder: (TextStyle? style) => Text(
+        translate('Add to Favorites'),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: style,
       ),
       proc: () {
         () async {
@@ -1549,21 +1631,16 @@ abstract class BasePeerCard extends StatelessWidget {
   MenuEntryBase<String> _rmFavAction(
       String id, Future<void> Function() reloadFunc) {
     return MenuEntryButton<String>(
-      childBuilder: (TextStyle? style) => Row(
-        children: [
-          Text(
-            translate('Remove from Favorites'),
-            style: style,
-          ),
-          Expanded(
-              child: Align(
-            alignment: Alignment.centerRight,
-            child: Transform.scale(
-              scale: 0.8,
-              child: Icon(Icons.star),
-            ),
-          ).marginOnly(right: 4)),
-        ],
+      leading: const Icon(
+        Icons.star_rounded,
+        size: 15,
+        color: Color(0xFFF59E0B),
+      ),
+      childBuilder: (TextStyle? style) => Text(
+        translate('Remove from Favorites'),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: style,
       ),
       proc: () {
         () async {
@@ -1583,8 +1660,11 @@ abstract class BasePeerCard extends StatelessWidget {
   @protected
   MenuEntryBase<String> _addToAb(Peer peer) {
     return MenuEntryButton<String>(
+      icon: Icons.contacts_outlined,
       childBuilder: (TextStyle? style) => Text(
         translate('Add to address book'),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
         style: style,
       ),
       proc: () {
@@ -1697,11 +1777,18 @@ class DiscoveredPeerCard extends BasePeerCard {
 
     final menuItems = await _buildConnectionMenuItems(context);
     if (isDesktop && peer.online && peer.lanAddresses.isNotEmpty) {
+      final isDark = Theme.of(context).brightness == Brightness.dark;
       menuItems.insert(
         1,
         MenuEntryButton<String>(
-          childBuilder: (TextStyle? style) =>
-              Text(translate('Connect via LAN IP'), style: style),
+          childBuilder: (TextStyle? style) => _buildMenuItemRow(
+            context,
+            Icons.bolt_rounded,
+            translate('Connect via LAN IP'),
+            style: style,
+            iconColor:
+                isDark ? const Color(0xFF60A5FA) : const Color(0xFF2563EB),
+          ),
           proc: () => connect(context, peer.lanAddresses.first),
           padding: menuPadding,
           dismissOnClicked: true,
@@ -1711,8 +1798,12 @@ class DiscoveredPeerCard extends BasePeerCard {
     menuItems.add(MenuEntryDivider());
     if (isDesktop && peer.lanAddresses.isNotEmpty) {
       menuItems.add(MenuEntryButton<String>(
-        childBuilder: (TextStyle? style) =>
-            Text(translate('Copy IP address'), style: style),
+        childBuilder: (TextStyle? style) => _buildMenuItemRow(
+          context,
+          Icons.copy_rounded,
+          translate('Copy IP address'),
+          style: style,
+        ),
         proc: () async {
           await Clipboard.setData(
               ClipboardData(text: peer.lanAddresses.join('\n')));
@@ -1798,8 +1889,11 @@ class AddressBookPeerCard extends BasePeerCard {
   @protected
   MenuEntryBase<String> _editTagAction(String id) {
     return MenuEntryButton<String>(
+      icon: Icons.label_outline_rounded,
       childBuilder: (TextStyle? style) => Text(
         translate('Edit Tag'),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
         style: style,
       ),
       proc: () {
@@ -1815,8 +1909,11 @@ class AddressBookPeerCard extends BasePeerCard {
   @protected
   MenuEntryBase<String> _editNoteAction(String id) {
     return MenuEntryButton<String>(
+      icon: Icons.sticky_note_2_outlined,
       childBuilder: (TextStyle? style) => Text(
         translate('Edit note'),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
         style: style,
       ),
       proc: () {
@@ -1834,9 +1931,12 @@ class AddressBookPeerCard extends BasePeerCard {
 
   MenuEntryBase<String> _changeSharedAbPassword() {
     return MenuEntryButton<String>(
+      icon: Icons.password_rounded,
       childBuilder: (TextStyle? style) => Text(
         translate(
             peer.password.isEmpty ? 'Set shared password' : 'Change Password'),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
         style: style,
       ),
       proc: () {
@@ -1851,8 +1951,11 @@ class AddressBookPeerCard extends BasePeerCard {
     final names = gFFI.abModel.idExistIn(peer.id);
     final text = names.join(', ');
     return MenuEntryButton<String>(
+      icon: Icons.info_outline_rounded,
       childBuilder: (TextStyle? style) => Text(
         translate('Exist in'),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
         style: style,
       ),
       proc: () {
@@ -2064,6 +2167,184 @@ Widget build_more(BuildContext context,
       child: button);
 }
 
+class _PeerActionButton extends StatefulWidget {
+  final String label;
+  final VoidCallback onTap;
+  final bool isPrimary;
+  final double height;
+
+  const _PeerActionButton({
+    required this.label,
+    required this.onTap,
+    required this.isPrimary,
+    this.height = 28,
+  });
+
+  @override
+  State<_PeerActionButton> createState() => _PeerActionButtonState();
+}
+
+class _PeerActionButtonState extends State<_PeerActionButton> {
+  bool _btnHover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final Color bg;
+    final Color border;
+    final Color fg;
+
+    if (widget.isPrimary) {
+      if (isDark) {
+        bg = _btnHover ? const Color(0xFF2563EB) : const Color(0x2E2563EB);
+        border = _btnHover ? const Color(0xFF3B82F6) : const Color(0x663B82F6);
+        fg = _btnHover ? Colors.white : const Color(0xFF93C5FD);
+      } else {
+        bg = _btnHover ? const Color(0xFF2563EB) : const Color(0xFFEFF6FF);
+        border = _btnHover ? const Color(0xFF2563EB) : const Color(0xFFBFDBFE);
+        fg = _btnHover ? Colors.white : const Color(0xFF1D4ED8);
+      }
+    } else {
+      if (isDark) {
+        bg = _btnHover ? const Color(0xFF283244) : const Color(0xFF1E2533);
+        border = _btnHover ? const Color(0xFF3E4C66) : const Color(0xFF2E384D);
+        fg = _btnHover ? Colors.white : const Color(0xFFCBD5E1);
+      } else {
+        bg = _btnHover ? const Color(0xFFEEF2F7) : const Color(0xFFF8FAFC);
+        border = _btnHover ? const Color(0xFFCBD5E1) : const Color(0xFFE2E8F0);
+        fg = _btnHover ? const Color(0xFF0F172A) : const Color(0xFF334155);
+      }
+    }
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) {
+        if (!_btnHover) {
+          setState(() => _btnHover = true);
+        }
+      },
+      onExit: (_) {
+        if (_btnHover) {
+          setState(() => _btnHover = false);
+        }
+      },
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(7),
+          hoverColor: Colors.transparent,
+          highlightColor: Colors.transparent,
+          splashColor: Colors.transparent,
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            height: widget.height,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(7),
+              border: Border.all(color: border, width: 1),
+            ),
+            alignment: Alignment.center,
+            child: Text(
+              widget.label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: fg,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PeerIconActionButton extends StatefulWidget {
+  final String tooltip;
+  final IconData icon;
+  final VoidCallback onTap;
+  final double height;
+
+  const _PeerIconActionButton({
+    required this.tooltip,
+    required this.icon,
+    required this.onTap,
+    this.height = 28,
+  });
+
+  @override
+  State<_PeerIconActionButton> createState() => _PeerIconActionButtonState();
+}
+
+class _PeerIconActionButtonState extends State<_PeerIconActionButton> {
+  bool _btnHover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final Color bg;
+    final Color border;
+    final Color iconColor;
+
+    if (isDark) {
+      bg = _btnHover ? const Color(0xFF283244) : const Color(0xFF1E2533);
+      border = _btnHover ? const Color(0xFF3E4C66) : const Color(0xFF2E384D);
+      iconColor = _btnHover ? Colors.white : const Color(0xFFCBD5E1);
+    } else {
+      bg = _btnHover ? const Color(0xFFEFF6FF) : const Color(0xFFF8FAFC);
+      border = _btnHover ? const Color(0xFFBFDBFE) : const Color(0xFFE2E8F0);
+      iconColor = _btnHover ? const Color(0xFF1D4ED8) : const Color(0xFF475569);
+    }
+
+    return Tooltip(
+      message: widget.tooltip,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) {
+          if (!_btnHover) {
+            setState(() => _btnHover = true);
+          }
+        },
+        onExit: (_) {
+          if (_btnHover) {
+            setState(() => _btnHover = false);
+          }
+        },
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(7),
+            hoverColor: Colors.transparent,
+            highlightColor: Colors.transparent,
+            splashColor: Colors.transparent,
+            onTap: widget.onTap,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 120),
+              width: 30,
+              height: widget.height,
+              decoration: BoxDecoration(
+                color: bg,
+                borderRadius: BorderRadius.circular(7),
+                border: Border.all(color: border, width: 1),
+              ),
+              alignment: Alignment.center,
+              child: Icon(
+                widget.icon,
+                size: 14,
+                color: iconColor,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _MoreActionButton extends StatefulWidget {
   final bool invert;
   final VoidCallback? onTap;
@@ -2085,23 +2366,31 @@ class _MoreActionButtonState extends State<_MoreActionButton> {
     final mutedColor =
         isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
     return MouseRegion(
+      cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(12),
-        onTap: widget.onTap ?? () {},
-        child: Container(
-          width: 24,
-          height: 24,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(6),
-            color: _hover ? primary.withOpacity(0.12) : Colors.transparent,
-          ),
-          alignment: Alignment.center,
-          child: Icon(
-            Icons.more_vert_rounded,
-            size: 16,
-            color: _hover ? primary : mutedColor,
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(6),
+          hoverColor: Colors.transparent,
+          highlightColor: Colors.transparent,
+          splashColor: Colors.transparent,
+          onTap: widget.onTap ?? () {},
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            width: 24,
+            height: 24,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(6),
+              color: _hover ? primary.withOpacity(0.12) : Colors.transparent,
+            ),
+            alignment: Alignment.center,
+            child: Icon(
+              Icons.more_vert_rounded,
+              size: 16,
+              color: _hover ? primary : mutedColor,
+            ),
           ),
         ),
       ),

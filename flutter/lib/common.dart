@@ -169,29 +169,29 @@ class ColorThemeExtension extends ThemeExtension<ColorThemeExtension> {
   static final light = ColorThemeExtension(
     border: Color(0xFFCCCCCC),
     border2: Color(0xFFBBBBBB),
-    border3: Colors.black26,
-    highlight: Color(0xFFE5E5E5),
+    border3: const Color(0xFFE2E8F0),
+    highlight: const Color(0xFFF1F5F9),
     drag_indicator: Colors.grey[800],
-    shadow: Colors.black,
+    shadow: const Color(0x240F172A),
     errorBannerBg: Color(0xFFFDEEEB),
     me: Colors.green,
     toastBg: Colors.black.withOpacity(0.6),
     toastText: Colors.white,
-    divider: Colors.black38,
+    divider: const Color(0xFFEAEFF5),
   );
 
   static final dark = ColorThemeExtension(
     border: Color(0xFF555555),
     border2: Color(0xFFE5E5E5),
-    border3: Colors.white24,
-    highlight: Color(0xFF3F3F3F),
+    border3: const Color(0xFF2A3446),
+    highlight: const Color(0xFF252E3F),
     drag_indicator: Colors.grey,
-    shadow: Colors.grey,
+    shadow: const Color(0x66000000),
     errorBannerBg: Color(0xFF470F2D),
     me: Colors.greenAccent,
     toastBg: Colors.white.withOpacity(0.6),
     toastText: Colors.black,
-    divider: Colors.white38,
+    divider: const Color(0xFF262F40),
   );
 
   @override
@@ -279,31 +279,49 @@ class MyTheme {
   );
 
   static SwitchThemeData switchTheme() {
-    final activeColor = Color(0xFFFF4F9A);
+    const activeColor = Color(0xFF2563EB);
     return SwitchThemeData(
       splashRadius: (isDesktop || isWebDesktop) ? 0 : kRadialReactionRadius,
       thumbColor: MaterialStateProperty.resolveWith((states) {
         return states.contains(MaterialState.selected) ? Colors.white : null;
       }),
       trackColor: MaterialStateProperty.resolveWith((states) {
-        return states.contains(MaterialState.selected)
-            ? activeColor
-            : null;
+        return states.contains(MaterialState.selected) ? activeColor : null;
       }),
     );
   }
 
   static RadioThemeData radioTheme() {
     return RadioThemeData(
-        splashRadius: (isDesktop || isWebDesktop) ? 0 : kRadialReactionRadius);
+      splashRadius: (isDesktop || isWebDesktop) ? 0 : kRadialReactionRadius,
+      fillColor: MaterialStateProperty.resolveWith((states) {
+        if (states.contains(MaterialState.disabled)) {
+          return null;
+        }
+        if (states.contains(MaterialState.selected)) {
+          return const Color(0xFF2563EB);
+        }
+        return null;
+      }),
+    );
   }
 
   // Checkbox
-  static const CheckboxThemeData checkboxTheme = CheckboxThemeData(
+  static final CheckboxThemeData checkboxTheme = CheckboxThemeData(
     splashRadius: 0,
-    shape: RoundedRectangleBorder(
+    fillColor: MaterialStateProperty.resolveWith((states) {
+      if (states.contains(MaterialState.disabled)) {
+        return null;
+      }
+      if (states.contains(MaterialState.selected)) {
+        return const Color(0xFF2563EB);
+      }
+      return null;
+    }),
+    checkColor: const MaterialStatePropertyAll(Colors.white),
+    shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.all(
-        Radius.circular(5),
+        Radius.circular(4),
       ),
     ),
   );
@@ -522,19 +540,21 @@ class MyTheme {
             MenuStyle(backgroundColor: MaterialStatePropertyAll(surfaceLight))),
     colorScheme: ColorScheme.light(
         primary: accent,
-        secondary: Color(0xFF14B8A6),
+        secondary: accent,
         surface: surfaceLight,
         onPrimary: Colors.white,
         background: canvasLight),
     popupMenuTheme: PopupMenuThemeData(
         color: surfaceLight,
-        elevation: 10,
+        elevation: 6,
         shape: RoundedRectangleBorder(
           side: BorderSide(
-              color: (isDesktop || isWebDesktop)
-                  ? borderLight
-                  : Colors.transparent),
-          borderRadius: BorderRadius.all(Radius.circular(12.0)),
+            color: (isDesktop || isWebDesktop)
+                ? const Color(0xFFE2E8F0)
+                : Colors.transparent,
+            width: 1,
+          ),
+          borderRadius: const BorderRadius.all(Radius.circular(10.0)),
         )),
   ).copyWith(
     extensions: <ThemeExtension<dynamic>>[
@@ -681,12 +701,12 @@ class MyTheme {
       background: canvasDark,
     ),
     popupMenuTheme: PopupMenuThemeData(
-        color: surfaceDark,
-        elevation: 10,
+        color: const Color(0xFF181E29),
+        elevation: 8,
         shape: RoundedRectangleBorder(
-      side: BorderSide(color: borderDark),
-      borderRadius: BorderRadius.all(Radius.circular(12.0)),
-    )),
+          side: const BorderSide(color: Color(0xFF2A3446), width: 1),
+          borderRadius: const BorderRadius.all(Radius.circular(10.0)),
+        )),
   ).copyWith(
     extensions: <ThemeExtension<dynamic>>[
       ColorThemeExtension.dark,

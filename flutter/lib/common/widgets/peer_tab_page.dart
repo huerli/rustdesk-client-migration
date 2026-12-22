@@ -244,6 +244,11 @@ class _PeerTabPageState extends State<PeerTabPage>
       final active = _desktopTab == tab;
       return InkWell(
         borderRadius: BorderRadius.circular(6),
+        hoverColor: isDark
+            ? Colors.white.withOpacity(0.06)
+            : const Color(0x120F172A),
+        highlightColor: Colors.transparent,
+        splashColor: Colors.transparent,
         onTap: () => _selectDesktopTab(tab),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
@@ -383,6 +388,11 @@ class _PeerTabPageState extends State<PeerTabPage>
           message: translate(tip),
           child: InkWell(
             borderRadius: BorderRadius.circular(5),
+            hoverColor: isDark
+                ? Colors.white.withOpacity(0.06)
+                : const Color(0x120F172A),
+            highlightColor: Colors.transparent,
+            splashColor: Colors.transparent,
             onTap: fixed
                 ? null
                 : () async {
@@ -493,20 +503,16 @@ class _PeerTabPageState extends State<PeerTabPage>
   Widget _buildDesktopOverview(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final emeraldFg =
-        isDark ? const Color(0xFF34D399) : const Color(0xFF059669);
-    final emeraldBg =
-        isDark ? const Color(0x2410B981) : const Color(0xFFECFDF5);
-    final emeraldBorder =
-        isDark ? const Color(0x4734D399) : const Color(0xFFA7F3D0);
     final lanBoxBg =
-        isDark ? const Color(0xFF171C26) : const Color(0xFFF8FAFC);
+        isDark ? const Color(0xFF131822) : const Color(0xFFF8FAFC);
+    final lanBoxBorder =
+        isDark ? const Color(0xFF262F40) : const Color(0xFFE2E8F0);
+    final lanIconColor =
+        isDark ? const Color(0xFF60A5FA) : const Color(0xFF2563EB);
     final titleColor =
         isDark ? const Color(0xFFF1F5F9) : const Color(0xFF0F172A);
     final mutedColor =
-        isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569);
-    final borderStrong =
-        isDark ? const Color(0xFF374258) : const Color(0xFFCBD5E1);
+        isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
 
     return ListenableBuilder(
       listenable: Listenable.merge([
@@ -554,6 +560,19 @@ class _PeerTabPageState extends State<PeerTabPage>
             return _matchesSearch(p, query);
           }).toList();
 
+          final pillBg = onlineLanCount > 0
+              ? (isDark ? const Color(0x1F10B981) : const Color(0xFFF0FDF4))
+              : (isDark ? const Color(0xFF1E2533) : const Color(0xFFF1F5F9));
+          final pillBorder = onlineLanCount > 0
+              ? (isDark ? const Color(0x3834D399) : const Color(0xFFBBF7D0))
+              : (isDark ? const Color(0xFF2E384D) : const Color(0xFFE2E8F0));
+          final pillFg = onlineLanCount > 0
+              ? (isDark ? const Color(0xFF34D399) : const Color(0xFF15803D))
+              : mutedColor;
+          final pillDotColor = onlineLanCount > 0
+              ? const Color(0xFF10B981)
+              : const Color(0xFF94A3B8);
+
           return SingleChildScrollView(
             controller: _overviewScrollController,
             padding: const EdgeInsets.fromLTRB(18, 4, 18, 18),
@@ -564,8 +583,8 @@ class _PeerTabPageState extends State<PeerTabPage>
                   padding: const EdgeInsets.all(13),
                   decoration: BoxDecoration(
                     color: lanBoxBg,
-                    borderRadius: BorderRadius.circular(11),
-                    border: Border.all(color: emeraldBorder, width: 1),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: lanBoxBorder, width: 1),
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -575,7 +594,7 @@ class _PeerTabPageState extends State<PeerTabPage>
                           Icon(
                             Icons.wifi_tethering_rounded,
                             size: 16,
-                            color: emeraldFg,
+                            color: lanIconColor,
                           ),
                           const SizedBox(width: 7),
                           Text(
@@ -591,57 +610,38 @@ class _PeerTabPageState extends State<PeerTabPage>
                             padding: const EdgeInsets.symmetric(
                                 horizontal: 8, vertical: 2),
                             decoration: BoxDecoration(
-                              color: emeraldBg,
+                              color: pillBg,
                               borderRadius: BorderRadius.circular(999),
-                              border:
-                                  Border.all(color: emeraldBorder, width: 1),
+                              border: Border.all(color: pillBorder, width: 1),
                             ),
-                            child: Text(
-                              '$onlineLanCount ${translate("Online")}',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                color: emeraldFg,
-                              ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  width: 6,
+                                  height: 6,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: pillDotColor,
+                                  ),
+                                ),
+                                const SizedBox(width: 5),
+                                Text(
+                                  '$onlineLanCount ${translate("Online")}',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    color: pillFg,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                           const Spacer(),
-                          SizedBox(
-                            height: 28,
-                            child: OutlinedButton.icon(
-                              style: OutlinedButton.styleFrom(
-                                backgroundColor: theme.cardColor,
-                                foregroundColor: titleColor,
-                                side: BorderSide(color: borderStrong, width: 1),
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 10, vertical: 0),
-                                minimumSize: const Size(0, 28),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(7),
-                                ),
-                              ),
-                              onPressed: gFFI.lanPeersModel.discovering
-                                  ? null
-                                  : refreshLanPeers,
-                              icon: gFFI.lanPeersModel.discovering
-                                  ? const SizedBox.square(
-                                      dimension: 13,
-                                      child: CircularProgressIndicator(
-                                          strokeWidth: 2),
-                                    )
-                                  : Icon(
-                                      Icons.refresh_rounded,
-                                      size: 14,
-                                      color: mutedColor,
-                                    ),
-                              label: Text(
-                                translate('Scan LAN'),
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
+                          _ScanLanButton(
+                            discovering: gFFI.lanPeersModel.discovering,
+                            label: translate('Scan LAN'),
+                            onTap: refreshLanPeers,
                           ),
                         ],
                       ),
@@ -1626,6 +1626,112 @@ Widget _hoverAction(
               child: Container(padding: padding, child: child))),
     ),
   );
+}
+
+class _ScanLanButton extends StatefulWidget {
+  final bool discovering;
+  final String label;
+  final VoidCallback onTap;
+
+  const _ScanLanButton({
+    required this.discovering,
+    required this.label,
+    required this.onTap,
+  });
+
+  @override
+  State<_ScanLanButton> createState() => _ScanLanButtonState();
+}
+
+class _ScanLanButtonState extends State<_ScanLanButton> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final activeHover = _hover && !widget.discovering;
+    final Color bg;
+    final Color border;
+    final Color fg;
+    final Color iconColor;
+
+    if (isDark) {
+      bg = activeHover ? const Color(0xFF283244) : const Color(0xFF1E2533);
+      border =
+          activeHover ? const Color(0xFF3E4C66) : const Color(0xFF2E384D);
+      fg = activeHover ? Colors.white : const Color(0xFFCBD5E1);
+      iconColor =
+          activeHover ? const Color(0xFF60A5FA) : const Color(0xFF94A3B8);
+    } else {
+      bg = activeHover ? const Color(0xFFEEF2F7) : Colors.white;
+      border =
+          activeHover ? const Color(0xFFCBD5E1) : const Color(0xFFE2E8F0);
+      fg = activeHover ? const Color(0xFF0F172A) : const Color(0xFF334155);
+      iconColor =
+          activeHover ? const Color(0xFF1D4ED8) : const Color(0xFF475569);
+    }
+
+    return MouseRegion(
+      cursor: widget.discovering
+          ? SystemMouseCursors.basic
+          : SystemMouseCursors.click,
+      onEnter: (_) {
+        if (!_hover) {
+          setState(() => _hover = true);
+        }
+      },
+      onExit: (_) {
+        if (_hover) {
+          setState(() => _hover = false);
+        }
+      },
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(7),
+          hoverColor: Colors.transparent,
+          highlightColor: Colors.transparent,
+          splashColor: Colors.transparent,
+          onTap: widget.discovering ? null : widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            height: 28,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(7),
+              border: Border.all(color: border, width: 1),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (widget.discovering)
+                  const SizedBox.square(
+                    dimension: 13,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                else
+                  Icon(
+                    Icons.refresh_rounded,
+                    size: 14,
+                    color: iconColor,
+                  ),
+                const SizedBox(width: 6),
+                Text(
+                  widget.label,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: widget.discovering ? fg.withOpacity(0.6) : fg,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class PullDownMenuEntryImpl extends StatelessWidget

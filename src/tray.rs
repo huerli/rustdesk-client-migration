@@ -23,15 +23,81 @@ pub fn start_tray() {
     allow_err!(make_tray());
 }
 
-#[cfg(all(target_os = "linux", feature = "flutter"))]
+#[cfg(all(any(target_os = "linux", target_os = "windows"), feature = "flutter"))]
 pub(crate) fn resume_host_on_launch() {
     const STOP_SERVICE: &str = "stop-service";
-    if !hbb_common::config::is_outgoing_only()
-        && !crate::ui_interface::is_option_fixed(STOP_SERVICE)
-        && crate::ipc::get_options().get(STOP_SERVICE).map(String::as_str) == Some("Y")
+    if hbb_common::config::is_outgoing_only() || crate::ui_interface::is_option_fixed(STOP_SERVICE)
+    {
+        return;
+    }
+
+    #[cfg(target_os = "linux")]
+    if crate::ipc::get_options()
+        .get(STOP_SERVICE)
+        .map(String::as_str)
+        == Some("Y")
     {
         crate::ipc::set_option(STOP_SERVICE, "");
         crate::ui_interface::refresh_options();
+    }
+
+    #[cfg(windows)]
+    {
+        let clear_stop_service = |local_stopped: bool, ipc_stopped: bool| {
+            if local_stopped || ipc_stopped {
+                hbb_common::config::Config::set_option(STOP_SERVICE.into(), "".into());
+                crate::ipc::set_option(STOP_SERVICE, "");
+                crate::ui_interface::refresh_options();
+            }
+        };
+        let local_stopped = hbb_common::config::Config::get_option(STOP_SERVICE) == "Y";
+        let ipc_stopped = crate::ipc::get_options()
+            .get(STOP_SERVICE)
+            .map(String::as_str)
+            == Some("Y");
+
+        if !crate::platform::is_installed() {
+            clear_stop_service(local_stopped, ipc_stopped);
+        } else if crate::platform::windows::is_cur_exe_the_installed() {
+            if crate::platform::is_installed_daemon() {
+                clear_stop_service(local_stopped, ipc_stopped);
+                if !crate::platform::is_self_service_running() {
+                    let service_name = crate::get_app_name();
+                    if crate::platform::is_elevated(None).unwrap_or(false) {
+                        log::info!(
+                            "Service {service_name} is installed but not running on launch; attempting best-effort start"
+                        );
+                        std::thread::spawn(move || {
+                            let res =
+                                windows_service::service_manager::ServiceManager::local_computer(
+                                    None::<&str>,
+                                    windows_service::service_manager::ServiceManagerAccess::CONNECT,
+                                )
+                                .and_then(|manager| {
+                                    manager.open_service(
+                                        &service_name,
+                                        windows_service::service::ServiceAccess::START,
+                                    )
+                                })
+                                .and_then(|service| service.start(&([] as [&str; 0])));
+                            if let Err(err) = res {
+                                log::info!(
+                                    "Best-effort start of service {service_name} did not succeed: {err:?}"
+                                );
+                            }
+                        });
+                    } else {
+                        log::info!(
+                            "Service {service_name} is installed but not running on launch; skipping unprivileged start"
+                        );
+                    }
+                }
+            } else if !hbb_common::config::is_disable_installation() {
+                crate::platform::install_service();
+            }
+        } else if crate::platform::is_installed_daemon() {
+            clear_stop_service(local_stopped, ipc_stopped);
+        }
     }
 }
 

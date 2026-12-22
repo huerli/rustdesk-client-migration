@@ -28,9 +28,8 @@ import '../../models/platform_model.dart';
 
 class _MenuTheme {
   static const Color blueColor = MyTheme.button;
-  // kMinInteractiveDimension
-  static const double height = 20.0;
-  static const double dividerHeight = 12.0;
+  static const double height = 30.0;
+  static const double dividerHeight = 9.0;
 }
 
 class ConnectionTabPage extends StatefulWidget {
@@ -46,7 +45,7 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
   final tabController =
       Get.put(DesktopTabController(tabType: DesktopTabType.remoteScreen));
   final contentKey = UniqueKey();
-  static const IconData selectedIcon = Icons.desktop_windows_sharp;
+  static const IconData selectedIcon = Icons.desktop_windows_rounded;
   static const IconData unselectedIcon = Icons.desktop_windows_outlined;
 
   String? peerId;
@@ -208,8 +207,8 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
                   message: '$msgConn\n$msgFingerprint',
                   child: SvgPicture.asset(
                     'assets/${connectionType.secure.value}${connectionType.direct.value}.svg',
-                    width: themeConf.iconSize,
-                    height: themeConf.iconSize,
+                    width: 15,
+                    height: 15,
                   ).paddingOnly(right: 5),
                 ),
                 label,
@@ -269,7 +268,35 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
   // Note: Some dup code to ../widgets/remote_toolbar
   Widget _tabMenuBuilder(String key, CancelFunc cancelFunc) {
     final List<MenuEntryBase<String>> menu = [];
-    const EdgeInsets padding = EdgeInsets.only(left: 8.0, right: 5.0);
+    const EdgeInsets padding = EdgeInsets.symmetric(horizontal: 10.0);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final mutedIconColor =
+        isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+    final dangerColor =
+        isDark ? const Color(0xFFF87171) : const Color(0xFFDC2626);
+
+    Widget menuItemRow(
+      IconData icon,
+      String label,
+      TextStyle? style, {
+      Color? iconColor,
+      Color? textColor,
+    }) {
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 15, color: iconColor ?? mutedIconColor),
+          const SizedBox(width: 9),
+          Text(
+            label,
+            style: textColor == null
+                ? style
+                : (style ?? const TextStyle()).copyWith(color: textColor),
+          ),
+        ],
+      );
+    }
+
     final remotePage = tabController.state.value.tabs
         .firstWhere((tab) => tab.key == key)
         .page as RemotePage;
@@ -280,11 +307,16 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
     final toolbarState = remotePage.toolbarState;
     menu.addAll([
       MenuEntryButton<String>(
-        childBuilder: (TextStyle? style) => Obx(() => Text(
-              translate(
-                  toolbarState.hide.isTrue ? 'Show Toolbar' : 'Hide Toolbar'),
-              style: style,
-            )),
+        childBuilder: (TextStyle? style) => Obx(() {
+          final isHidden = toolbarState.hide.isTrue;
+          return menuItemRow(
+            isHidden
+                ? Icons.visibility_outlined
+                : Icons.visibility_off_outlined,
+            translate(isHidden ? 'Show Toolbar' : 'Hide Toolbar'),
+            style,
+          );
+        }),
         proc: () {
           toolbarState.switchHide(sessionId);
           cancelFunc();
@@ -295,9 +327,10 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
 
     if (tabController.state.value.tabs.length > 1) {
       final splitAction = MenuEntryButton<String>(
-        childBuilder: (TextStyle? style) => Text(
+        childBuilder: (TextStyle? style) => menuItemRow(
+          Icons.open_in_new_rounded,
           translate('Move tab to new window'),
-          style: style,
+          style,
         ),
         proc: () async {
           await DesktopMultiWindow.invokeMethod(
@@ -316,9 +349,10 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
             pi.platform == kPeerPlatformWindows ||
             pi.platform == kPeerPlatformMacOS)) {
       menu.add(MenuEntryButton<String>(
-        childBuilder: (TextStyle? style) => Text(
+        childBuilder: (TextStyle? style) => menuItemRow(
+          Icons.restart_alt_rounded,
           translate('Restart remote device'),
-          style: style,
+          style,
         ),
         proc: () => showRestartRemoteDevice(
             pi, peerId ?? '', sessionId, ffi.dialogManager),
@@ -333,9 +367,10 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
             pi.platform == kPeerPlatformWindows ||
             pi.platform == kPeerPlatformMacOS)) {
       menu.add(MenuEntryButton<String>(
-        childBuilder: (TextStyle? style) => Text(
+        childBuilder: (TextStyle? style) => menuItemRow(
+          Icons.power_settings_new_rounded,
           translate('Shutdown remote device'),
-          style: style,
+          style,
         ),
         proc: () => showShutdownRemoteDevice(
             pi, peerId ?? '', sessionId, ffi.dialogManager),
@@ -358,9 +393,10 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
     menu.addAll([
       MenuEntryDivider<String>(),
       MenuEntryButton<String>(
-        childBuilder: (TextStyle? style) => Text(
+        childBuilder: (TextStyle? style) => menuItemRow(
+          Icons.fingerprint_rounded,
           translate('Copy Fingerprint'),
-          style: style,
+          style,
         ),
         proc: () => onCopyFingerprint(FingerprintState.find(key).value),
         padding: padding,
@@ -368,9 +404,12 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
         dismissCallback: cancelFunc,
       ),
       MenuEntryButton<String>(
-        childBuilder: (TextStyle? style) => Text(
+        childBuilder: (TextStyle? style) => menuItemRow(
+          Icons.close_rounded,
           translate('Close'),
-          style: style,
+          style,
+          iconColor: dangerColor,
+          textColor: dangerColor,
         ),
         proc: () async {
           if (await desktopTryShowTabAuditDialogCloseCancelled(
@@ -640,21 +679,28 @@ class _RelativeMouseModeHint extends StatelessWidget {
         return const SizedBox.shrink();
       }
 
+      final isDark = Theme.of(context).brightness == Brightness.dark;
+      final pillFg =
+          isDark ? const Color(0xFFFBBF24) : const Color(0xFFB45309);
       return Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        margin: const EdgeInsets.only(right: 8),
+        height: 22,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        margin: const EdgeInsets.only(right: 6),
         decoration: BoxDecoration(
-          color: Colors.orange.withOpacity(0.2),
-          borderRadius: BorderRadius.circular(4),
-          border: Border.all(color: Colors.orange.withOpacity(0.5)),
+          color: isDark ? const Color(0x26F59E0B) : const Color(0xFFFFFBEB),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: isDark ? const Color(0x4DFBBF24) : const Color(0xFFFDE68A),
+            width: 1,
+          ),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(
-              Icons.mouse,
-              size: 14,
-              color: Colors.orange[700],
+              Icons.mouse_rounded,
+              size: 13,
+              color: pillFg,
             ),
             const SizedBox(width: 4),
             Text(
@@ -662,7 +708,8 @@ class _RelativeMouseModeHint extends StatelessWidget {
                   'rel-mouse-exit-{${isMacOS ? "Cmd+G" : "Ctrl+Alt"}}-tip'),
               style: TextStyle(
                 fontSize: 11,
-                color: Colors.orange[700],
+                fontWeight: FontWeight.w600,
+                color: pillFg,
               ),
             ),
           ],

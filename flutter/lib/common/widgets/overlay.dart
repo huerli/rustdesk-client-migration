@@ -563,6 +563,12 @@ class QualityMonitor extends StatelessWidget {
   final QualityMonitorModel qualityMonitorModel;
   QualityMonitor(this.qualityMonitorModel);
 
+  double? _rttMs(QualityMonitorData data) {
+    if ((data.rttUs ?? 0) > 0) return data.rttUs! / 1000.0;
+    final ms = int.tryParse(data.delay ?? '');
+    return ms != null && ms > 0 ? ms.toDouble() : null;
+  }
+
   Widget _timing(BuildContext context, Map<int, VideoTiming?> timings) {
     // The floating monitor must stay compact in multi-screen mode. Show
     // the busiest receive queue here and all screens in session details.
@@ -570,19 +576,47 @@ class QualityMonitor extends StatelessWidget {
         (a, b) => (a.value?.queue ?? -1) >= (b.value?.queue ?? -1) ? a : b);
     final sample = entry.value;
     final size = MediaQuery.sizeOf(context);
-    const style = TextStyle(fontSize: 12, color: Colors.white);
     return Column(
+      mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Divider(height: 8, color: Colors.white38),
-        AutoSizeText(
-          '#${entry.key + 1}  ${sample?.path ?? translate("Idle")}'
-          '${sample == null ? "" : "   ${translate('Skipped')} ${sample.skipped}"}',
-          style: style,
-          maxLines: 1,
-          textAlign: TextAlign.center,
+        Container(
+          height: 1,
+          margin: const EdgeInsets.only(top: 6, bottom: 5),
+          color: const Color(0x2694A3B8),
         ),
-        if (size.width >= 480 && size.height >= 360 && sample != null)
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                '#${entry.key + 1}  ${sample?.path ?? translate("Idle")}',
+                style: const TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFFCBD5E1),
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            if (sample != null) ...[
+              const SizedBox(width: 6),
+              Text(
+                '${translate('Skipped')} ${sample.skipped}',
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w600,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                  color: sample.skipped > 0
+                      ? const Color(0xFFFBBF24)
+                      : const Color(0xFF94A3B8),
+                ),
+              ),
+            ],
+          ],
+        ),
+        if (size.width >= 480 && size.height >= 360 && sample != null) ...[
+          const SizedBox(height: 2),
           AutoSizeText(
             '${translate("frame_timing_short")} '
             '${[
@@ -592,64 +626,172 @@ class QualityMonitor extends StatelessWidget {
               sample.decode,
               sample.submit
             ].map(VideoTiming.ms).join("/")} ms',
-            style: style,
+            style: const TextStyle(
+              fontSize: 10.5,
+              fontFeatures: [FontFeature.tabularFigures()],
+              color: Color(0xFF94A3B8),
+            ),
             maxLines: 1,
             minFontSize: 9,
-            textAlign: TextAlign.center,
+            textAlign: TextAlign.left,
           ),
+        ],
       ],
     );
   }
 
-  Widget _row(String info, String? value, {Color? rightColor}) {
-    return Row(
-      children: [
-        Expanded(
-            flex: 8,
-            child: AutoSizeText(info,
-                style: TextStyle(color: Color.fromARGB(255, 210, 210, 210)),
-                textAlign: TextAlign.right,
-                maxLines: 1)),
-        Spacer(flex: 1),
-        Expanded(
-            flex: 8,
-            child: AutoSizeText(value ?? '',
-                style: TextStyle(color: rightColor ?? Colors.white),
-                maxLines: 1)),
-      ],
+  Widget _row(String label, String? value) {
+    final display = (value == null || value.isEmpty) ? '—' : value;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 1.5),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(
+            label,
+            style: const TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w500,
+              color: Color(0xFF94A3B8),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Flexible(
+            child: Text(
+              display,
+              textAlign: TextAlign.right,
+              style: const TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                fontFeatures: [FontFeature.tabularFigures()],
+                color: Color(0xFFF8FAFC),
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      ),
     );
   }
 
   @override
   Widget build(BuildContext context) => ChangeNotifierProvider.value(
-      value: qualityMonitorModel,
-      child: Consumer<QualityMonitorModel>(
-          builder: (context, qualityMonitorModel, child) => qualityMonitorModel
-                  .show
-              ? Container(
-                  constraints: BoxConstraints(maxWidth: isWindows ? 240 : 200),
-                  padding: const EdgeInsets.all(8),
-                  color: MyTheme.canvasColor.withAlpha(150),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+        value: qualityMonitorModel,
+        child: Consumer<QualityMonitorModel>(
+          builder: (context, qualityMonitorModel, child) {
+            if (!qualityMonitorModel.show) {
+              return const SizedBox.shrink();
+            }
+            final data = qualityMonitorModel.data;
+            final rtt = _rttMs(data);
+            final Color dotColor;
+            final Color rttColor;
+            if (rtt == null || rtt < 60) {
+              dotColor = const Color(0xFF10B981);
+              rttColor = const Color(0xFF34D399);
+            } else if (rtt < 150) {
+              dotColor = const Color(0xFFF59E0B);
+              rttColor = const Color(0xFFFBBF24);
+            } else {
+              dotColor = const Color(0xFFEF4444);
+              rttColor = const Color(0xFFF87171);
+            }
+            final codec = data.codecFormat?.trim();
+            final bitrate =
+                (data.targetBitrate == null || data.targetBitrate!.isEmpty)
+                    ? '—'
+                    : '${data.targetBitrate} kb/s';
+
+            return Container(
+              constraints: const BoxConstraints(minWidth: 184, maxWidth: 236),
+              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+              decoration: BoxDecoration(
+                color: const Color(0xDE0F172A),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: const Color(0x3894A3B8),
+                  width: 1,
+                ),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x40000000),
+                    blurRadius: 12,
+                    offset: Offset(0, 4),
+                  ),
+                ],
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
                     children: [
-                      _row("Speed", qualityMonitorModel.data.speed ?? '-'),
-                      _row("FPS", qualityMonitorModel.data.fps ?? '-'),
-                      _row("RTT", qualityMonitorModel.data.rttLabel,
-                          rightColor: Colors.greenAccent),
-                      _row("Target Bitrate",
-                          "${qualityMonitorModel.data.targetBitrate ?? '-'}kb"),
-                      _row(
-                          "Codec", qualityMonitorModel.data.codecFormat ?? '-'),
-                      _row("Chroma", qualityMonitorModel.data.chroma ?? '-'),
-                      if (qualityMonitorModel.webrtcTransport != null)
-                        _row("Transport", qualityMonitorModel.webrtcTransport!),
-                      if (qualityMonitorModel.visibleTimings.isNotEmpty)
-                        _timing(context, qualityMonitorModel.visibleTimings),
+                      Container(
+                        width: 6,
+                        height: 6,
+                        decoration: BoxDecoration(
+                          color: dotColor,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          'RTT ${data.rttLabel}',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                            color: rttColor,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: const Color(0x2E3B82F6),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text(
+                          (codec == null || codec.isEmpty)
+                              ? '-'
+                              : codec.toUpperCase(),
+                          style: const TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.3,
+                            color: Color(0xFF93C5FD),
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
                     ],
                   ),
-                )
-              : const SizedBox.shrink()));
+                  Container(
+                    height: 1,
+                    margin: const EdgeInsets.symmetric(vertical: 6),
+                    color: const Color(0x2694A3B8),
+                  ),
+                  _row(translate('FPS'), data.fps),
+                  _row(translate('Speed'), data.speed),
+                  _row(translate('Bitrate'), bitrate),
+                  _row('Chroma', data.chroma),
+                  if (qualityMonitorModel.webrtcTransport != null)
+                    _row('Transport', qualityMonitorModel.webrtcTransport!),
+                  if (qualityMonitorModel.visibleTimings.isNotEmpty)
+                    _timing(context, qualityMonitorModel.visibleTimings),
+                ],
+              ),
+            );
+          },
+        ),
+      );
 }
 
 class BlockableOverlayState extends OverlayKeyState {

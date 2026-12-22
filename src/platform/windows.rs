@@ -3656,11 +3656,21 @@ reg add {subkey} /f /v EstimatedSize /t REG_DWORD /d {size}
         format!("{}{}", reg_cmd_main, reg_cmd_msi)
     };
 
+    if !config::is_outgoing_only() && !crate::ui_interface::is_option_fixed("stop-service") {
+        if Config::get_option("stop-service") == "Y" {
+            Config::set_option("stop-service".into(), "".into());
+        }
+    }
+
     let filter = format!(" /FI \"PID ne {}\"", get_current_pid());
     let restore_service_cmd = if is_service_running {
         format!("sc start {}", &app_name)
-    } else {
+    } else if config::is_outgoing_only() || Config::get_option("stop-service") == "Y" {
         "".to_owned()
+    } else if is_installed_daemon() {
+        format!("sc config {app_name} start= auto\nsc start {app_name}")
+    } else {
+        service_control_command("create-service", &exe, true)?
     };
 
     // No need to check the install option here, `is_rd_printer_installed` rarely fails.

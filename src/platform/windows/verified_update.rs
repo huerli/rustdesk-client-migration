@@ -75,9 +75,27 @@ fn launch_verified_update(
     Ok(())
 }
 
+fn clear_stop_service_before_update() {
+    if !hbb_common::config::is_outgoing_only()
+        && !crate::ui_interface::is_option_fixed("stop-service")
+    {
+        if hbb_common::config::Config::get_option("stop-service") == "Y" {
+            hbb_common::config::Config::set_option("stop-service".into(), "".into());
+        }
+        if crate::ipc::get_options()
+            .get("stop-service")
+            .map(String::as_str)
+            == Some("Y")
+        {
+            crate::ipc::set_option("stop-service", "");
+        }
+    }
+}
+
 fn launch_verified_exe(exe: &str, expected_sha256: &str) -> ResultType<()> {
     let update = ProtectedInstallFile::copy_verified(Path::new(exe), expected_sha256)?;
     let source = path_for_cmd_environment(update.path())?;
+    clear_stop_service_before_update();
     let commands = format!(
         "set \"RUSTDESK_VERIFIED_EXE_SOURCE={source}\"\r\n\
          set \"RUSTDESK_VERIFIED_EXE=%RUSTDESK_OUTPUT_DIR%\\{VERIFIED_EXE_FILENAME}\"\r\n\
@@ -139,9 +157,11 @@ pub(super) fn install_verified_msi(
     quiet: bool,
 ) -> ResultType<()> {
     let update = ProtectedInstallFile::copy_verified(Path::new(msi), expected_sha256)?;
+    let script = verified_msi_install_commands(update.path(), quiet)?;
+    clear_stop_service_before_update();
     run_cmds(
         InstallCommands {
-            script: verified_msi_install_commands(update.path(), quiet)?,
+            script,
             files: vec![update],
         },
         false,

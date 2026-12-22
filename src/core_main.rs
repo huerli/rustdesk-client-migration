@@ -232,7 +232,7 @@ pub fn core_main() -> Option<CoreMainAction> {
             hbb_common::config::PeerConfig::preload_peers();
         }
         std::thread::spawn(move || {
-            #[cfg(all(target_os = "linux", feature = "flutter"))]
+            #[cfg(all(any(target_os = "linux", target_os = "windows"), feature = "flutter"))]
             if !no_server {
                 crate::tray::resume_host_on_launch();
             }

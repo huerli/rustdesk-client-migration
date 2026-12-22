@@ -79,6 +79,7 @@ enum SettingsTabKey {
 
 class DesktopSettingPage extends StatefulWidget {
   final SettingsTabKey initialTabkey;
+  static SettingsTabKey? _pendingTabKey;
   static final List<SettingsTabKey> tabKeys = [
     if (bind.mainGetBuildinOption(key: kOptionHideGeneralSetting) != 'Y')
       SettingsTabKey.general,
@@ -109,9 +110,11 @@ class DesktopSettingPage extends StatefulWidget {
       if (index == -1) {
         return;
       }
+      _pendingTabKey = page;
+      DesktopTabPage.onAddSetting(initialPage: page);
       if (Get.isRegistered<PageController>(tag: _kSettingPageControllerTag) &&
           Get.isRegistered<Rx<SettingsTabKey>>(tag: _kSettingPageTabKeyTag)) {
-        DesktopTabPage.onAddSetting(initialPage: page);
+        _pendingTabKey = null;
         if (Get.isRegistered<VoidCallback>(tag: _kSettingPageClearSearchTag)) {
           Get.find<VoidCallback>(tag: _kSettingPageClearSearchTag).call();
         }
@@ -122,9 +125,18 @@ class DesktopSettingPage extends StatefulWidget {
         selected.value = page;
         if (controller.hasClients) {
           controller.jumpToPage(index);
+        } else {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (Get.isRegistered<PageController>(
+                    tag: _kSettingPageControllerTag) &&
+                identical(
+                    Get.find<PageController>(tag: _kSettingPageControllerTag),
+                    controller) &&
+                controller.hasClients) {
+              controller.jumpToPage(index);
+            }
+          });
         }
-      } else {
-        DesktopTabPage.onAddSetting(initialPage: page);
       }
     } catch (e) {
       debugPrintStack(label: '$e');
@@ -178,7 +190,10 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
   @override
   void initState() {
     super.initState();
-    var initialIndex = DesktopSettingPage.tabKeys.indexOf(widget.initialTabkey);
+    final initialKey =
+        DesktopSettingPage._pendingTabKey ?? widget.initialTabkey;
+    DesktopSettingPage._pendingTabKey = null;
+    var initialIndex = DesktopSettingPage.tabKeys.indexOf(initialKey);
     if (initialIndex == -1) {
       initialIndex = 0;
     }
