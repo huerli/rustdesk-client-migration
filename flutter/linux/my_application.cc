@@ -245,8 +245,9 @@ static void my_application_activate(GApplication* application) {
   // bdw->setCustomFrame(true);               // <-- add this line
   int width = 800, height = 600;
   if (gIsConnectionManager) {
-    width = 300;
-    height = 490;
+    // Match kCmBadgeWindowSize before Mutter places the first mapped window.
+    width = 216;
+    height = 44;
   }
   gtk_window_set_default_size(window, width, height);   // <-- comment this line
   // gtk_widget_show(GTK_WIDGET(window));
@@ -387,6 +388,25 @@ void host_channel_call_handler(FlMethodChannel* channel, FlMethodCall* method_ca
     }
 
     fl_value_unref(result_value);
+  } else if (strcmp(fl_method_call_get_name(method_call), "setCmBounds") == 0) {
+    bool applied = false;
+#ifdef GDK_WINDOWING_X11
+    FlValue* args = fl_method_call_get_args(method_call);
+    GList* windows = gtk_application_get_windows(GTK_APPLICATION(user_data));
+    if (gIsConnectionManager && windows && args &&
+        fl_value_get_type(args) == FL_VALUE_TYPE_INT32_LIST && fl_value_get_length(args) == 4) {
+      GdkWindow* window = gtk_widget_get_window(GTK_WIDGET(windows->data));
+      const int32_t* rect = fl_value_get_int32_list(args);
+      if (window && GDK_IS_X11_WINDOW(window) && rect[2] > 0 && rect[3] > 0) {
+        // A separate move is clamped to the old, expanded size by Mutter.
+        // Submit one X11 configure request so the bottom-right anchor stays put.
+        gdk_window_move_resize(window, rect[0], rect[1], rect[2], rect[3]);
+        applied = true;
+      }
+    }
+#endif
+    g_autoptr(FlValue) result = fl_value_new_bool(applied);
+    fl_method_call_respond_success(method_call, result, nullptr);
   } else if (strcmp(fl_method_call_get_name(method_call), "startDragging") == 0) {
     bool ok = false;
     MyApplication* self = MY_APPLICATION(user_data);

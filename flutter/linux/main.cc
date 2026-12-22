@@ -66,13 +66,15 @@ bool flutter_rustdesk_core_main() {
 }
 
 int main(int argc, char** argv) {
+  gIsConnectionManager = argc > 1 && strcmp(argv[1], "--cm") == 0;
+  if (gIsConnectionManager && g_getenv("WAYLAND_DISPLAY") && g_getenv("DISPLAY")) {
+    // Wayland toplevels cannot set their global position. Prefer XWayland for
+    // the floating connection manager before GTK opens a display. Keep other
+    // backends available and let GDK honor an explicit GDK_BACKEND.
+    gdk_set_allowed_backends("x11,*");
+  }
   if (!flutter_rustdesk_core_main()) {
       return 0;
-  }
-  for (int i = 0; i < argc; i++) {
-    if (strcmp(argv[i], "--cm") == 0) {
-      gIsConnectionManager = true;
-    }
   }
   g_autoptr(MyApplication) app = my_application_new();
   return g_application_run(G_APPLICATION(app), argc, argv);

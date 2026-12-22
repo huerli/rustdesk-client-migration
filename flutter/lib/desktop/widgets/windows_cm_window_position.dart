@@ -1,5 +1,7 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:window_manager/window_manager.dart';
@@ -15,6 +17,23 @@ bool _applyingCmBounds = false;
 
 void markCmWindowMovedByUser() {
   _userMovedCmWindow = true;
+}
+
+Future<void> _setCmBounds(Rect bounds) async {
+  if (isLinux) {
+    const channel = MethodChannel('org.rustdesk.rustdesk/host');
+    final applied = await channel.invokeMethod<bool>(
+      'setCmBounds',
+      Int32List.fromList([
+        bounds.left.round(),
+        bounds.top.round(),
+        bounds.width.round(),
+        bounds.height.round(),
+      ]),
+    );
+    if (applied == true) return;
+  }
+  await windowManager.setBounds(bounds);
 }
 
 Future<void> _resizeCmWindowAnchored(Size size) async {
@@ -51,7 +70,7 @@ Future<void> _resizeCmWindowAnchored(Size size) async {
   var top = current.bottom - size.height;
   if (current.left >= 0 && left < 0) left = 0;
   if (current.top >= 0 && top < 0) top = 0;
-  await windowManager.setBounds(
+  await _setCmBounds(
     Rect.fromLTWH(left, top, size.width, size.height),
   );
 }
@@ -120,7 +139,7 @@ Future<void> applyCmWindowBounds(
         // after an async setSizeAlignment() X11 move, which can read the stale
         // centered coordinates and pull the window back to the screen center.
         final pos = await calcWindowPosition(targetSize, Alignment.bottomRight);
-        await windowManager.setBounds(
+        await _setCmBounds(
           Rect.fromLTWH(
             pos.dx - targetMargin,
             pos.dy - targetMargin,
