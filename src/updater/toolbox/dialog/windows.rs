@@ -3,7 +3,10 @@ use std::{
     num::NonZeroIsize,
     path::PathBuf,
     ptr,
-    sync::mpsc::{self, SyncSender},
+    sync::{
+        atomic::{AtomicIsize, Ordering},
+        mpsc::{self, SyncSender},
+    },
 };
 use winapi::{
     shared::{
@@ -20,42 +23,35 @@ use wry::{
     WebContext, WebViewBuilder,
 };
 
-// Never disable another process's window if focus changed during the FFI call.
-struct Owner(HWND, bool);
-impl Owner {
-    fn foreground() -> Option<Self> {
-        let mut pid = 0;
-        // SAFETY: Win32 owns the HWND. Only borrow an enabled window in this process.
-        unsafe {
-            let hwnd = GetForegroundWindow();
-            GetWindowThreadProcessId(hwnd, &mut pid);
-            if pid != std::process::id() || IsWindowEnabled(hwnd) == 0 {
-                return None;
-            }
-            Some(Self(hwnd, false))
-        }
-    }
+static ACTIVE_HWND: AtomicIsize = AtomicIsize::new(0);
 
-    fn disable(&mut self) {
-        let mut pid = 0;
-        // Do not block the main window while WebView2 is initializing.
-        unsafe {
-            GetWindowThreadProcessId(self.0, &mut pid);
-            if pid == std::process::id() && IsWindowEnabled(self.0) != 0 {
-                EnableWindow(self.0, 0);
-                self.1 = true;
-            }
+// Use the active main window of this process only as a placement reference so
+// the update window stays modeless and never blocks dragging or interacting
+// with the main RustDesk window behind it.
+fn reference_process_window() -> HWND {
+    let mut pid = 0;
+    // SAFETY: Win32 owns the HWND. Only read its process id and bounds.
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.is_null() {
+            return ptr::null_mut();
+        }
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid == std::process::id() {
+            hwnd
+        } else {
+            ptr::null_mut()
         }
     }
 }
-impl Drop for Owner {
-    fn drop(&mut self) {
-        // SAFETY: Restore the owner on every exit, including initialization failures.
+
+pub(super) fn focus_existing() {
+    let raw = ACTIVE_HWND.load(Ordering::Acquire);
+    if raw != 0 {
+        // SAFETY: PostMessageW safely ignores stale handles and wakes the
+        // owning thread to restore and focus its window.
         unsafe {
-            if self.1 && IsWindow(self.0) != 0 {
-                EnableWindow(self.0, 1);
-                SetForegroundWindow(self.0);
-            }
+            PostMessageW(raw as HWND, FOCUS_WINDOW, 0, 0);
         }
     }
 }
@@ -64,7 +60,9 @@ impl Drop for Owner {
 // update window would register new raw input hooks and leave a waiting thread.
 const REQUEST_CLOSE: UINT = WM_APP + 1;
 const WAKE: UINT = WM_APP + 2;
-const STYLE: u32 = WS_OVERLAPPEDWINDOW & !WS_MINIMIZEBOX;
+const FOCUS_WINDOW: UINT = WM_APP + 3;
+const STYLE: u32 = WS_OVERLAPPEDWINDOW;
+const IDI_APP_ICON: usize = 101;
 
 // GetDpiForWindow is unavailable before Windows 10 version 1607.
 unsafe fn window_dpi(hwnd: HWND) -> i32 {
@@ -84,7 +82,19 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: UINT, w: WPARAM, l: LPARA
             0
         }
         WM_DESTROY => {
+            ACTIVE_HWND
+                .compare_exchange(hwnd as isize, 0, Ordering::AcqRel, Ordering::Acquire)
+                .ok();
             PostQuitMessage(0);
+            0
+        }
+        FOCUS_WINDOW => {
+            if IsIconic(hwnd) != 0 {
+                ShowWindow(hwnd, SW_RESTORE);
+            } else {
+                ShowWindow(hwnd, SW_SHOW);
+            }
+            SetForegroundWindow(hwnd);
             0
         }
         WM_GETMINMAXINFO => {
@@ -120,16 +130,18 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: UINT, w: WPARAM, l: LPARA
 
 struct Window(HWND, u16);
 impl Window {
-    fn create(owner: HWND) -> Result<Self> {
+    fn create(reference_window: HWND) -> Result<Self> {
         let title: Vec<_> = "RustDesk".encode_utf16().chain([0]).collect();
         let name: Vec<_> = "RustDeskToolboxUpdate".encode_utf16().chain([0]).collect();
         // SAFETY: this thread registers and owns one class and its only window.
         // All strings are nul terminated. Windows copies them during these calls.
         unsafe {
             let instance = GetModuleHandleW(ptr::null());
+            let app_icon = LoadIconW(instance, IDI_APP_ICON as *const u16);
             let atom = RegisterClassW(&WNDCLASSW {
                 lpfnWndProc: Some(window_proc),
                 hInstance: instance,
+                hIcon: app_icon,
                 hCursor: LoadCursorW(ptr::null_mut(), IDC_ARROW),
                 lpszClassName: name.as_ptr(),
                 ..std::mem::zeroed()
@@ -137,6 +149,9 @@ impl Window {
             if atom == 0 {
                 return Err(std::io::Error::last_os_error().to_string());
             }
+            // Create an unowned top-level window (hWndParent = NULL) so it stays
+            // modeless, avoids cross-thread input-queue coupling, and allows the
+            // user to freely drag or use the main RustDesk window behind/beside it.
             let hwnd = CreateWindowExW(
                 0,
                 name.as_ptr(),
@@ -146,7 +161,7 @@ impl Window {
                 CW_USEDEFAULT,
                 580,
                 500,
-                owner,
+                ptr::null_mut(),
                 ptr::null_mut(),
                 instance,
                 ptr::null_mut(),
@@ -156,7 +171,12 @@ impl Window {
                 UnregisterClassW(name.as_ptr(), instance);
                 return Err(err.to_string());
             }
-            let reference = if owner.is_null() { hwnd } else { owner };
+            ACTIVE_HWND.store(hwnd as isize, Ordering::Release);
+            let reference = if reference_window.is_null() {
+                hwnd
+            } else {
+                reference_window
+            };
             let mut rect: RECT = std::mem::zeroed();
             let mut info: MONITORINFO = std::mem::zeroed();
             info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
@@ -203,6 +223,9 @@ impl Window {
 impl Drop for Window {
     fn drop(&mut self) {
         // SAFETY: WebView is dropped first. The class atom belongs to this window.
+        ACTIVE_HWND
+            .compare_exchange(self.0 as isize, 0, Ordering::AcqRel, Ordering::Acquire)
+            .ok();
         unsafe {
             DestroyWindow(self.0);
             UnregisterClassW(self.1 as usize as *const u16, GetModuleHandleW(ptr::null()));
@@ -211,8 +234,8 @@ impl Drop for Window {
 }
 
 pub(super) fn run(dark: bool, ready: &SyncSender<Result<()>>) -> Result<()> {
-    let mut owner = Owner::foreground();
-    let window = Window::create(owner.as_ref().map_or(ptr::null_mut(), |o| o.0))?;
+    let reference_window = reference_process_window();
+    let window = Window::create(reference_window)?;
     let (tx, rx) = mpsc::channel();
     let hwnd = window.0 as isize;
     let post = move |event| {
@@ -241,9 +264,6 @@ pub(super) fn run(dark: bool, ready: &SyncSender<Result<()>>) -> Result<()> {
     .map_err(|e| e.to_string())?;
     if ready.send(Ok(())).is_err() {
         return Ok(());
-    }
-    if let Some(owner) = &mut owner {
-        owner.disable();
     }
     // SAFETY: this thread owns the window and pumps only its own messages.
     unsafe {

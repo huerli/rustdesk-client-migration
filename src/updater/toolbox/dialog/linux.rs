@@ -1,7 +1,21 @@
 use super::{view, Action, Event, OpenGuard, Result, Session, CONFIRM};
 use gtk::{glib, prelude::*};
 use hbb_common::tokio::sync::mpsc::unbounded_channel;
+use std::cell::RefCell;
 use wry::{WebViewBuilder, WebViewBuilderExtUnix};
+
+thread_local! {
+    static ACTIVE_WINDOW: RefCell<Option<glib::WeakRef<gtk::Window>>> = const { RefCell::new(None) };
+}
+
+pub(super) fn focus_existing() {
+    ACTIVE_WINDOW.with(|slot| {
+        if let Some(window) = slot.borrow().as_ref().and_then(|w| w.upgrade()) {
+            window.deiconify();
+            window.present();
+        }
+    });
+}
 
 pub(super) fn show(dark: bool, guard: OpenGuard) -> Result<()> {
     // Flutter already runs GTK on the default main context. Never create a
@@ -19,11 +33,15 @@ pub(super) fn show(dark: bool, guard: OpenGuard) -> Result<()> {
     })?;
     let window = gtk::Window::builder()
         .title("RustDesk")
-        .modal(true)
+        .modal(false)
         .destroy_with_parent(true)
-        .window_position(gtk::WindowPosition::CenterOnParent)
+        .window_position(gtk::WindowPosition::Center)
         .build();
-    window.set_transient_for(parent.as_ref());
+    ACTIVE_WINDOW.with(|slot| {
+        let weak = glib::WeakRef::new();
+        weak.set(Some(&window));
+        *slot.borrow_mut() = Some(weak);
+    });
     let monitor = parent
         .as_ref()
         .and_then(|w| w.window())
@@ -55,6 +73,9 @@ pub(super) fn show(dark: bool, guard: OpenGuard) -> Result<()> {
         glib::Propagation::Stop
     });
     window.connect_destroy(move |_| {
+        ACTIVE_WINDOW.with(|slot| {
+            *slot.borrow_mut() = None;
+        });
         let _ = tx.send(Event::Closed);
     });
     window.show_all();

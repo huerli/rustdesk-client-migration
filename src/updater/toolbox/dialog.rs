@@ -30,6 +30,10 @@ impl Drop for OpenGuard {
 
 pub(super) fn open(dark: bool) -> Result<()> {
     if OPEN.swap(true, Ordering::AcqRel) {
+        #[cfg(windows)]
+        windows::focus_existing();
+        #[cfg(target_os = "linux")]
+        gtk::glib::idle_add_once(linux::focus_existing);
         return Ok(());
     }
     let guard = OpenGuard;
