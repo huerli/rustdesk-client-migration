@@ -87,7 +87,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
               children: [
                 buildLeftPane(
                   context,
-                  sidebarWidth: constraints.maxWidth < 840 ? 208.0 : 228.0,
+                  sidebarWidth: constraints.maxWidth < 860 ? 202.0 : 216.0,
                 ),
                 VerticalDivider(width: 1, color: dividerColor),
                 Expanded(child: buildRightPane(context)),
@@ -160,12 +160,8 @@ class _DesktopHomePageState extends State<DesktopHomePage>
       ),
       buildTip(context),
       if (!isOutgoingOnly) ...[
-        const SizedBox(height: 10),
-        buildIDBoard(context),
-        const SizedBox(height: 10),
-        buildPasswordBoard(context),
-        const SizedBox(height: 10),
-        buildLanSelfCard(context),
+        const SizedBox(height: 8),
+        _buildLocalDesktopCard(context),
         buildActiveSessionPill(context),
       ],
       Obx(() {
@@ -198,7 +194,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
 
     Widget buildFooter() {
       return Container(
-        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
         decoration: BoxDecoration(
           color: sidebarBg,
           border: Border(top: BorderSide(color: borderColor, width: 1)),
@@ -274,7 +270,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     return ChangeNotifierProvider.value(
       value: gFFI.serverModel,
       child: Container(
-        width: sidebarWidth ?? (isIncomingOnly ? 280.0 : 228.0),
+        width: sidebarWidth ?? (isIncomingOnly ? 280.0 : 216.0),
         color: sidebarBg,
         child: Column(
           children: [
@@ -282,8 +278,8 @@ class _DesktopHomePageState extends State<DesktopHomePage>
               child: SingleChildScrollView(
                 controller: _leftPaneScrollController,
                 padding: isIncomingOnly
-                    ? const EdgeInsets.fromLTRB(13, 14, 13, 8)
-                    : const EdgeInsets.fromLTRB(13, 14, 13, 12),
+                    ? const EdgeInsets.fromLTRB(12, 12, 12, 8)
+                    : const EdgeInsets.fromLTRB(12, 12, 12, 10),
                 child: Column(
                   key: _childKey,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -494,11 +490,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      buildIDBoard(context),
-                      const SizedBox(height: 8),
-                      buildPasswordBoard(context),
-                      const SizedBox(height: 8),
-                      buildLanSelfCard(context),
+                      _buildLocalDesktopCard(context),
                       buildActiveSessionPill(context),
                     ],
                   ),
@@ -514,51 +506,43 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   buildRightPane(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
-      color: isDark ? const Color(0xFF161B24) : const Color(0xFFF8FAFC),
+      color: isDark ? const Color(0xFF0F141D) : const Color(0xFFF6F8FB),
       child: ConnectionPage(key: _rightPaneKey),
     );
   }
 
-  Widget _buildCardAccentLabel(BuildContext context, String label) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final mutedColor =
-        isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569);
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          width: 3,
-          height: 11,
-          decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.primary,
-            borderRadius: BorderRadius.circular(2),
-          ),
-        ),
-        const SizedBox(width: 6),
-        Flexible(
-          child: Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: mutedColor,
-            ),
-          ),
-        ),
-      ],
+  Widget _buildLocalDesktopCard(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final cardBorderColor =
+        isDark ? const Color(0xFF283040) : const Color(0xFFE2E8F0);
+
+    return Container(
+      decoration: BoxDecoration(
+        color: theme.cardColor,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: cardBorderColor, width: 1),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildIdSection(context),
+          Divider(height: 1, thickness: 1, color: cardBorderColor),
+          _buildSecuritySection(context),
+          Divider(height: 1, thickness: 1, color: cardBorderColor),
+          _buildLanSection(context),
+        ],
+      ),
     );
   }
 
-  Widget buildIDBoard(BuildContext context) {
+  Widget _buildIdSection(BuildContext context) {
     final model = gFFI.serverModel;
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final borderColor =
-        isDark ? const Color(0xFF283040) : const Color(0xFFE2E8F0);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final textColor =
         isDark ? const Color(0xFFF1F5F9) : const Color(0xFF0F172A);
+    final mutedColor =
+        isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
 
     void copyId() {
       final idText = model.serverId.text;
@@ -568,19 +552,25 @@ class _DesktopHomePageState extends State<DesktopHomePage>
       }
     }
 
-    return Container(
+    return Padding(
       padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
-      decoration: BoxDecoration(
-        color: theme.cardColor,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: borderColor, width: 1),
-      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Expanded(child: _buildCardAccentLabel(context, translate("ID"))),
+              Expanded(
+                child: Text(
+                  translate("ID"),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: mutedColor,
+                  ),
+                ),
+              ),
               _SidebarIconButton(
                 icon: Icons.copy_rounded,
                 size: 15,
@@ -596,7 +586,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
               ),
             ],
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 4),
           ValueListenableBuilder<TextEditingValue>(
             valueListenable: model.serverId,
             builder: (context, value, _) {
@@ -612,7 +602,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 20,
+                        fontSize: 19,
                         fontWeight: FontWeight.w700,
                         letterSpacing: 0.4,
                         color: textColor,
@@ -629,188 +619,120 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     );
   }
 
-  Widget buildPasswordBoard(BuildContext context) {
+  Widget _buildSecuritySection(BuildContext context) {
     return Consumer<ServerModel>(
       builder: (context, model, child) {
-        return buildPasswordBoard2(context, model);
-      },
-    );
-  }
+        final theme = Theme.of(context);
+        final isDark = theme.brightness == Brightness.dark;
+        final primary = theme.colorScheme.primary;
+        final textColor =
+            isDark ? const Color(0xFFF1F5F9) : const Color(0xFF0F172A);
+        final mutedColor =
+            isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+        final slatePillBg =
+            isDark ? const Color(0xFF1E2636) : const Color(0xFFF1F5F9);
+        final slatePillBorder =
+            isDark ? const Color(0xFF2E3A50) : const Color(0xFFE2E8F0);
+        final slatePillFg =
+            isDark ? const Color(0xFFCBD5E1) : const Color(0xFF475569);
 
-  Widget buildPasswordBoard2(BuildContext context, ServerModel model) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final primary = theme.colorScheme.primary;
-    final borderColor =
-        isDark ? const Color(0xFF283040) : const Color(0xFFE2E8F0);
-    final textColor =
-        isDark ? const Color(0xFFF1F5F9) : const Color(0xFF0F172A);
-    final mutedColor =
-        isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569);
-    final slatePillBg =
-        isDark ? const Color(0xFF1E2636) : const Color(0xFFF1F5F9);
-    final slatePillBorder =
-        isDark ? const Color(0xFF2E3A50) : const Color(0xFFE2E8F0);
-    final slatePillFg =
-        isDark ? const Color(0xFFCBD5E1) : const Color(0xFF475569);
+        final showOneTime = model.approveMode != 'click' &&
+            model.verificationMethod != kUsePermanentPassword;
+        final hideCm = _hideCm;
 
-    final showOneTime = model.approveMode != 'click' &&
-        model.verificationMethod != kUsePermanentPassword;
-    final hideCm = _hideCm;
+        void copyOtp() {
+          if (showOneTime && model.serverPasswd.text.isNotEmpty) {
+            Clipboard.setData(ClipboardData(text: model.serverPasswd.text));
+            showToast(translate("Copied"));
+          }
+        }
 
-    void copyOtp() {
-      if (showOneTime && model.serverPasswd.text.isNotEmpty) {
-        Clipboard.setData(ClipboardData(text: model.serverPasswd.text));
-        showToast(translate("Copied"));
-      }
-    }
-
-    Widget buildPill({
-      required String text,
-      required Color bg,
-      required Color fg,
-      Color? border,
-      IconData? icon,
-    }) {
-      return Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-        decoration: BoxDecoration(
-          color: bg,
-          borderRadius: BorderRadius.circular(999),
-          border: border != null ? Border.all(color: border, width: 1) : null,
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (icon != null) ...[
-              Icon(icon, size: 12, color: fg),
-              const SizedBox(width: 4),
-            ],
-            Flexible(
-              child: Text(
-                text,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                  color: fg,
-                ),
-              ),
+        Widget buildPill({
+          required String text,
+          required Color bg,
+          required Color fg,
+          Color? border,
+          IconData? icon,
+        }) {
+          return Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(999),
+              border:
+                  border != null ? Border.all(color: border, width: 1) : null,
             ),
-          ],
-        ),
-      );
-    }
-
-    return Container(
-      padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
-      decoration: BoxDecoration(
-        color: theme.cardColor,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: borderColor, width: 1),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: _buildCardAccentLabel(
-                  context,
-                  showOneTime
-                      ? translate("One-time Password")
-                      : translate("Security"),
-                ),
-              ),
-              if (showOneTime) ...[
-                _SidebarIconButton(
-                  icon: Icons.copy_rounded,
-                  size: 14,
-                  tooltip: translate('Copy to clipboard'),
-                  onTap: copyOtp,
-                ),
-                const SizedBox(width: 2),
-                AnimatedRotationWidget(
-                  onPressed: () => bind.mainUpdateTemporaryPassword(),
-                  child: Tooltip(
-                    message: translate('Refresh Password'),
-                    child: SizedBox(
-                      width: 24,
-                      height: 24,
-                      child: Center(
-                        child: Icon(
-                          Icons.refresh_rounded,
-                          color: mutedColor,
-                          size: 16,
-                        ),
-                      ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (icon != null) ...[
+                  Icon(icon, size: 11.5, color: fg),
+                  const SizedBox(width: 3.5),
+                ],
+                Flexible(
+                  child: Text(
+                    text,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: fg,
                     ),
                   ),
                 ),
               ],
-              if (!bind.isDisableSettings()) ...[
-                const SizedBox(width: 2),
-                _SidebarIconButton(
-                  icon: Icons.edit_outlined,
-                  size: 15,
-                  tooltip: translate('Change Password'),
-                  onTap: () =>
-                      DesktopSettingPage.switch2page(SettingsTabKey.safety),
-                ),
-              ],
-            ],
-          ),
-          const SizedBox(height: 8),
-          if (!showOneTime)
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                buildPill(
-                  icon: Icons.lock_outline_rounded,
-                  text: translate(model.approveMode == 'click'
-                      ? 'Accept sessions via click'
-                      : 'Permanent password'),
-                  bg: primary.withOpacity(isDark ? 0.20 : 0.10),
-                  fg: isDark ? const Color(0xFF60A5FA) : primary,
-                ),
-                if (hideCm)
-                  buildPill(
-                    text: translate('CM hidden'),
-                    bg: slatePillBg,
-                    fg: slatePillFg,
-                    border: slatePillBorder,
-                  ),
-              ],
-            )
-          else
-            Column(
+            ),
+          );
+        }
+
+        if (!showOneTime) {
+          final modeLabel = translate(model.approveMode == 'click'
+              ? 'Accept sessions via click'
+              : 'Permanent password');
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(12, 9, 8, 9),
+            child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                ValueListenableBuilder<TextEditingValue>(
-                  valueListenable: model.serverPasswd,
-                  builder: (context, value, _) {
-                    return MouseRegion(
-                      cursor: SystemMouseCursors.click,
-                      child: GestureDetector(
-                        onTap: copyOtp,
-                        onDoubleTap: copyOtp,
-                        child: Text(
-                          value.text,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 0.6,
-                            color: textColor,
-                            fontFeatures: const [FontFeature.tabularFigures()],
+                Row(
+                  children: [
+                    Text(
+                      translate("Security"),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: mutedColor,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: Tooltip(
+                          message: modeLabel,
+                          child: buildPill(
+                            icon: Icons.lock_outline_rounded,
+                            text: modeLabel,
+                            bg: primary.withOpacity(isDark ? 0.20 : 0.10),
+                            fg: isDark ? const Color(0xFF60A5FA) : primary,
                           ),
                         ),
                       ),
-                    );
-                  },
+                    ),
+                    if (!bind.isDisableSettings()) ...[
+                      const SizedBox(width: 2),
+                      _SidebarIconButton(
+                        icon: Icons.edit_outlined,
+                        size: 14,
+                        tooltip: translate('Change Password'),
+                        onTap: () => DesktopSettingPage.switch2page(
+                            SettingsTabKey.safety),
+                      ),
+                    ],
+                  ],
                 ),
                 if (hideCm) ...[
                   const SizedBox(height: 6),
@@ -823,17 +745,113 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                 ],
               ],
             ),
-        ],
-      ),
+          );
+        }
+
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(12, 9, 8, 9),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      translate("One-time Password"),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: mutedColor,
+                      ),
+                    ),
+                  ),
+                  _SidebarIconButton(
+                    icon: Icons.copy_rounded,
+                    size: 14,
+                    tooltip: translate('Copy to clipboard'),
+                    onTap: copyOtp,
+                  ),
+                  const SizedBox(width: 2),
+                  AnimatedRotationWidget(
+                    onPressed: () => bind.mainUpdateTemporaryPassword(),
+                    child: Tooltip(
+                      message: translate('Refresh Password'),
+                      child: SizedBox(
+                        width: 24,
+                        height: 24,
+                        child: Center(
+                          child: Icon(
+                            Icons.refresh_rounded,
+                            color: mutedColor,
+                            size: 15.5,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (!bind.isDisableSettings()) ...[
+                    const SizedBox(width: 2),
+                    _SidebarIconButton(
+                      icon: Icons.edit_outlined,
+                      size: 14,
+                      tooltip: translate('Change Password'),
+                      onTap: () =>
+                          DesktopSettingPage.switch2page(SettingsTabKey.safety),
+                    ),
+                  ],
+                ],
+              ),
+              const SizedBox(height: 4),
+              ValueListenableBuilder<TextEditingValue>(
+                valueListenable: model.serverPasswd,
+                builder: (context, value, _) {
+                  return MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: GestureDetector(
+                      onTap: copyOtp,
+                      onDoubleTap: copyOtp,
+                      child: Tooltip(
+                        message: translate('Copy to clipboard'),
+                        child: Text(
+                          value.text,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 16.5,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.6,
+                            color: textColor,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+              if (hideCm) ...[
+                const SizedBox(height: 6),
+                buildPill(
+                  text: translate('CM hidden'),
+                  bg: slatePillBg,
+                  fg: slatePillFg,
+                  border: slatePillBorder,
+                ),
+              ],
+            ],
+          ),
+        );
+      },
     );
   }
 
-  Widget buildLanSelfCard(BuildContext context) {
+  Widget _buildLanSection(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final primary = theme.colorScheme.primary;
     final enabled = _lanDiscoveryEnabled;
-    final border = isDark ? const Color(0xFF283040) : const Color(0xFFE2E8F0);
     final iconColor = enabled
         ? primary
         : (isDark ? const Color(0xFF64748B) : const Color(0xFF94A3B8));
@@ -847,13 +865,8 @@ class _DesktopHomePageState extends State<DesktopHomePage>
         : (isDark ? const Color(0xFF64748B) : const Color(0xFF94A3B8));
     final ipColor = isDark ? const Color(0xFFF1F5F9) : const Color(0xFF0F172A);
 
-    return Container(
+    return Padding(
       padding: const EdgeInsets.fromLTRB(12, 9, 8, 9),
-      decoration: BoxDecoration(
-        color: theme.cardColor,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: border, width: 1),
-      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -872,7 +885,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: 11.5,
-                    fontWeight: FontWeight.w700,
+                    fontWeight: FontWeight.w600,
                     color: titleColor,
                   ),
                 ),
@@ -893,7 +906,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                     translate(enabled ? 'On' : 'Off'),
                     style: TextStyle(
                       fontSize: 11,
-                      fontWeight: FontWeight.w700,
+                      fontWeight: FontWeight.w600,
                       color: statusColor,
                     ),
                   ),
@@ -903,7 +916,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
             ],
           ),
           if (_localLanIp.isNotEmpty) ...[
-            const SizedBox(height: 5),
+            const SizedBox(height: 4),
             Row(
               children: [
                 Expanded(
@@ -983,9 +996,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     final titleColor =
         isDark ? const Color(0xFFF1F5F9) : const Color(0xFF0F172A);
     final mutedColor =
-        isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569);
-    final borderColor =
-        isDark ? const Color(0xFF283040) : const Color(0xFFE2E8F0);
+        isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
 
     if (isOutgoingOnly) {
       return Text(
@@ -1000,7 +1011,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
         Text(
           translate("Your Desktop"),
           style: TextStyle(
-            fontSize: 15,
+            fontSize: 13.5,
             fontWeight: FontWeight.w700,
             color: titleColor,
           ),
@@ -1012,23 +1023,14 @@ class _DesktopHomePageState extends State<DesktopHomePage>
               alignment: Alignment.centerRight,
               child: Tooltip(
                 message: _localHostname,
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: theme.cardColor,
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(color: borderColor, width: 1),
-                  ),
-                  child: Text(
-                    _localHostname,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: mutedColor,
-                    ),
+                child: Text(
+                  _localHostname,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w500,
+                    color: mutedColor,
                   ),
                 ),
               ),

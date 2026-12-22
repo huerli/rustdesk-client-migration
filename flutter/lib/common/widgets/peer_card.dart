@@ -502,7 +502,7 @@ class _PeerCardState extends State<_PeerCard>
     );
   }
 
-  Widget _buildFileTransferIconButton(Peer peer, {double height = 28}) {
+  Widget _buildFileTransferIconButton(Peer peer, {double height = 30}) {
     return _PeerIconActionButton(
       tooltip: translate('Transfer file'),
       icon: Icons.folder_open_rounded,
@@ -710,7 +710,7 @@ class _PeerCardState extends State<_PeerCard>
                               ? 'Direct connect'
                               : 'Connect'),
                       height: 26,
-                      isPrimary: true,
+                      isPrimary: peer.online,
                       onTap: () => widget.connect(context, peer.id),
                     ),
                   ),
@@ -732,19 +732,18 @@ class _PeerCardState extends State<_PeerCard>
   Widget _buildPeerCard(BuildContext context, Peer peer) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final primary = theme.colorScheme.primary;
     final surfaceColor = isDark ? const Color(0xFF181E29) : Colors.white;
     final borderColor =
         isDark ? const Color(0xFF283142) : const Color(0xFFE2E8F0);
     final hoverBorderColor =
         isDark ? const Color(0xFF475569) : const Color(0xFF94A3B8);
+    final directBorderColor =
+        isDark ? const Color(0x473B82F6) : const Color(0x3D2563EB);
     final titleColor =
         isDark ? const Color(0xFFF1F5F9) : const Color(0xFF0F172A);
     final mutedColor =
         isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
-    final metaBg =
-        isDark ? const Color(0xFF121720) : const Color(0xFFF8FAFC);
-    final metaBorder =
-        isDark ? const Color(0xFF1F2736) : const Color(0xFFF1F5F9);
     final onlineStatusColor =
         isDark ? const Color(0xFFE2E8F0) : const Color(0xFF334155);
 
@@ -756,7 +755,15 @@ class _PeerCardState extends State<_PeerCard>
             : (isDark ? const Color(0xFF64748B) : const Color(0xFFCBD5E1)));
     final title = _peerTitle(peer);
     final subtitle = _peerSubtitle(peer);
+    final displaySubtitle = (hideUsernameOnCard != true &&
+            peer.username.isNotEmpty &&
+            peer.hostname == title)
+        ? peer.username
+        : subtitle;
     final isDirect = (_desktopLan || firstIp.isNotEmpty) && peer.online;
+    final cardBorderColor = _hover
+        ? (isDirect ? primary : hoverBorderColor)
+        : (isDirect ? directBorderColor : borderColor);
 
     final card = AnimatedContainer(
       duration: const Duration(milliseconds: 120),
@@ -765,7 +772,7 @@ class _PeerCardState extends State<_PeerCard>
         color: surfaceColor,
         borderRadius: BorderRadius.circular(10),
         border: Border.all(
-          color: _hover ? hoverBorderColor : borderColor,
+          color: cardBorderColor,
           width: 1,
         ),
         boxShadow: _hover
@@ -794,7 +801,7 @@ class _PeerCardState extends State<_PeerCard>
         children: [
           Row(
             children: [
-              _buildPlatformAvatar(peer, size: 36, iconSize: 20),
+              _buildPlatformAvatar(peer, size: 34, iconSize: 18),
               const SizedBox(width: 9),
               Expanded(
                 child: Column(
@@ -808,22 +815,22 @@ class _PeerCardState extends State<_PeerCard>
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 13.5,
+                          fontSize: 13,
                           fontWeight: FontWeight.w700,
                           color: titleColor,
                         ),
                       ),
                     ),
-                    const SizedBox(height: 2),
+                    const SizedBox(height: 1.5),
                     Tooltip(
                       message: subtitle,
                       waitDuration: const Duration(seconds: 1),
                       child: Text(
-                        subtitle,
+                        displaySubtitle,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 11.5,
+                          fontSize: 11,
                           color: mutedColor,
                         ),
                       ),
@@ -835,13 +842,8 @@ class _PeerCardState extends State<_PeerCard>
               checkBoxOrActionMoreLandscape(peer, isTile: false),
             ],
           ),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-            decoration: BoxDecoration(
-              color: metaBg,
-              borderRadius: BorderRadius.circular(6),
-              border: Border.all(color: metaBorder, width: 1),
-            ),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 1),
             child: LayoutBuilder(
               builder: (context, stripConstraints) {
                 final narrowStrip = stripConstraints.maxWidth < 185;
@@ -849,8 +851,8 @@ class _PeerCardState extends State<_PeerCard>
                 return Row(
                   children: [
                     Container(
-                      width: 7,
-                      height: 7,
+                      width: 6.5,
+                      height: 6.5,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
                         color: dotColor,
@@ -909,6 +911,7 @@ class _PeerCardState extends State<_PeerCard>
                 Expanded(
                   child: _PeerActionButton(
                     label: 'WOL',
+                    height: 30,
                     isPrimary: false,
                     onTap: () {
                       bind.mainWol(id: peer.id);
@@ -920,6 +923,7 @@ class _PeerCardState extends State<_PeerCard>
                 Expanded(
                   child: _PeerActionButton(
                     label: translate('Connect'),
+                    height: 30,
                     isPrimary: false,
                     onTap: () => widget.connect(context, peer.id),
                   ),
@@ -928,12 +932,13 @@ class _PeerCardState extends State<_PeerCard>
                 Expanded(
                   child: _PeerActionButton(
                     label: translate(isDirect ? 'Direct connect' : 'Connect'),
-                    isPrimary: true,
+                    height: 30,
+                    isPrimary: peer.online,
                     onTap: () => widget.connect(context, peer.id),
                   ),
                 ),
                 const SizedBox(width: 6),
-                _buildFileTransferIconButton(peer),
+                _buildFileTransferIconButton(peer, height: 30),
               ],
             ],
           ),
@@ -2239,7 +2244,7 @@ class _PeerActionButton extends StatefulWidget {
     required this.label,
     required this.onTap,
     required this.isPrimary,
-    this.height = 28,
+    this.height = 30,
   });
 
   @override
@@ -2335,7 +2340,7 @@ class _PeerIconActionButton extends StatefulWidget {
     required this.tooltip,
     required this.icon,
     required this.onTap,
-    this.height = 28,
+    this.height = 30,
   });
 
   @override

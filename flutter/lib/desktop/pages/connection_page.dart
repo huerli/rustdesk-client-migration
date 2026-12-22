@@ -430,22 +430,18 @@ class _ConnectionPageState extends State<ConnectionPage>
     final primary = theme.colorScheme.primary;
     final borderColor =
         isDark ? const Color(0xFF283040) : const Color(0xFFE2E8F0);
-    final inputBorderColor =
-        isDark ? const Color(0xFF374258) : const Color(0xFFCBD5E1);
-    final inputBgColor =
-        isDark ? const Color(0xFF11151D) : const Color(0xFFF4F7FB);
     final titleColor =
         isDark ? const Color(0xFFF1F5F9) : const Color(0xFF0F172A);
+    final mutedLabelColor =
+        isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final showLabel = constraints.maxWidth >= 500;
+        final hPad = constraints.maxWidth < 500 ? 12.0 : 16.0;
+        final showLabel = constraints.maxWidth >= 560;
         final stackButtons = constraints.maxWidth < 310;
-        final barPadding = constraints.maxWidth < 500
-            ? const EdgeInsets.symmetric(horizontal: 12, vertical: 10)
-            : const EdgeInsets.fromLTRB(18, 12, 18, 12);
         final optionsMaxWidth =
-            min(380.0, max(180.0, constraints.maxWidth - 24));
+            min(380.0, max(180.0, constraints.maxWidth - hPad * 2));
 
         final autocompleteField = RawAutocomplete<Peer>(
           optionsBuilder: (TextEditingValue textEditingValue) {
@@ -501,100 +497,84 @@ class _ConnectionPageState extends State<ConnectionPage>
           ) {
             updateTextAndPreserveSelection(
                 fieldTextEditingController, _idController.text);
-            final baseBorder = OutlineInputBorder(
-              borderRadius: BorderRadius.circular(8),
-              borderSide: BorderSide(color: inputBorderColor, width: 1),
-            );
-            final focusedBorder = OutlineInputBorder(
-              borderRadius: BorderRadius.circular(8),
-              borderSide: BorderSide(color: primary, width: 1.5),
-            );
             return ValueListenableBuilder<TextEditingValue>(
               valueListenable: fieldTextEditingController,
               builder: (context, value, _) {
-                return Obx(() => TextField(
-                      autocorrect: false,
-                      enableSuggestions: false,
-                      keyboardType: TextInputType.visiblePassword,
-                      focusNode: fieldFocusNode,
-                      textAlignVertical: TextAlignVertical.center,
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                        color: titleColor,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                      maxLines: 1,
-                      cursorColor: primary,
-                      decoration: InputDecoration(
-                        filled: true,
-                        fillColor: _idInputFocused.value
-                            ? theme.cardColor
-                            : inputBgColor,
-                        isDense: true,
-                        counterText: '',
-                        hintText: _idInputFocused.value
-                            ? null
-                            : translate('Enter Remote ID'),
-                        hintStyle: TextStyle(
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        autocorrect: false,
+                        enableSuggestions: false,
+                        keyboardType: TextInputType.visiblePassword,
+                        focusNode: fieldFocusNode,
+                        textAlignVertical: TextAlignVertical.center,
+                        style: TextStyle(
                           fontSize: 13.5,
-                          fontWeight: FontWeight.w500,
-                          color: theme.hintColor,
+                          fontWeight: FontWeight.w600,
+                          color: titleColor,
+                          fontFeatures: const [FontFeature.tabularFigures()],
                         ),
-                        prefixIcon: !showLabel
-                            ? Icon(
-                                Icons.desktop_windows_rounded,
-                                size: 15.5,
-                                color: primary,
-                              )
-                            : null,
-                        prefixIconConstraints: !showLabel
-                            ? const BoxConstraints(
-                                minWidth: 34,
-                                minHeight: 36,
-                              )
-                            : null,
-                        contentPadding: EdgeInsets.fromLTRB(
-                          showLabel ? 12 : 0,
-                          9,
-                          12,
-                          9,
+                        maxLines: 1,
+                        cursorColor: primary,
+                        decoration: InputDecoration(
+                          filled: false,
+                          fillColor: Colors.transparent,
+                          hoverColor: Colors.transparent,
+                          border: InputBorder.none,
+                          enabledBorder: InputBorder.none,
+                          focusedBorder: InputBorder.none,
+                          isDense: true,
+                          counterText: '',
+                          hintText: translate('Enter Remote ID'),
+                          hintStyle: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w500,
+                            color: theme.hintColor,
+                          ),
+                          contentPadding: EdgeInsets.symmetric(
+                            vertical: stackButtons ? 6 : 8,
+                          ),
                         ),
-                        border: baseBorder,
-                        enabledBorder: baseBorder,
-                        focusedBorder: focusedBorder,
-                        suffixIcon: value.text.isNotEmpty
-                            ? IconButton(
-                                padding: EdgeInsets.zero,
-                                constraints: const BoxConstraints(
-                                  minWidth: 30,
-                                  minHeight: 30,
-                                ),
-                                splashRadius: 14,
-                                tooltip: translate('Clear'),
-                                icon: Icon(
-                                  Icons.close_rounded,
-                                  size: 16,
-                                  color: theme.hintColor,
-                                ),
-                                onPressed: () {
-                                  setState(() {
-                                    _idController.id = '';
-                                    fieldTextEditingController.clear();
-                                  });
-                                },
-                              )
-                            : null,
+                        controller: fieldTextEditingController,
+                        inputFormatters: [IDTextInputFormatter()],
+                        onChanged: (v) {
+                          _idController.id = v;
+                        },
+                        onSubmitted: (_) {
+                          onConnect();
+                        },
+                      ).workaroundFreezeLinuxMint(),
+                    ),
+                    if (value.text.isNotEmpty)
+                      SizedBox(
+                        width: 28,
+                        height: 28,
+                        child: IconButton(
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(
+                            minWidth: 28,
+                            minHeight: 28,
+                          ),
+                          visualDensity: VisualDensity.compact,
+                          splashRadius: 13,
+                          tooltip: translate('Clear'),
+                          icon: Icon(
+                            Icons.close_rounded,
+                            size: 15,
+                            color: theme.hintColor,
+                          ),
+                          onPressed: () {
+                            setState(() {
+                              _idController.id = '';
+                              fieldTextEditingController.clear();
+                            });
+                          },
+                        ),
                       ),
-                      controller: fieldTextEditingController,
-                      inputFormatters: [IDTextInputFormatter()],
-                      onChanged: (v) {
-                        _idController.id = v;
-                      },
-                      onSubmitted: (_) {
-                        onConnect();
-                      },
-                    ).workaroundFreezeLinuxMint());
+                  ],
+                );
               },
             );
           },
@@ -620,7 +600,7 @@ class _ConnectionPageState extends State<ConnectionPage>
             return Align(
               alignment: Alignment.topLeft,
               child: Container(
-                margin: const EdgeInsets.only(top: 4),
+                margin: const EdgeInsets.only(top: 8),
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(8),
                   boxShadow: [
@@ -669,225 +649,283 @@ class _ConnectionPageState extends State<ConnectionPage>
           },
         );
 
-        Widget buildSplitConnectButton({required bool expandPrimary}) {
-          final connectButton = SizedBox(
-            height: 36,
-            child: ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: primary,
-                foregroundColor: Colors.white,
-                elevation: 0,
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                minimumSize: const Size(0, 36),
-                shape: const RoundedRectangleBorder(
-                  borderRadius: BorderRadius.only(
-                    topLeft: Radius.circular(8),
-                    bottomLeft: Radius.circular(8),
-                  ),
-                ),
-              ),
-              onPressed: () {
-                onConnect();
-              },
+        Widget buildSplitConnectButton({
+          required bool expandPrimary,
+          required double buttonHeight,
+          EdgeInsetsGeometry margin = EdgeInsets.zero,
+        }) {
+          const radius = 7.0;
+          final connectButton = InkWell(
+            borderRadius: const BorderRadius.only(
+              topLeft: Radius.circular(radius),
+              bottomLeft: Radius.circular(radius),
+            ),
+            hoverColor: Colors.black.withOpacity(0.10),
+            highlightColor: Colors.black.withOpacity(0.14),
+            splashColor: Colors.white.withOpacity(0.16),
+            onTap: () {
+              onConnect();
+            },
+            child: Container(
+              height: buttonHeight,
+              padding: const EdgeInsets.symmetric(horizontal: 13),
+              alignment: Alignment.center,
               child: Text(
                 translate("Connect"),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
-                  fontSize: 13.5,
+                  fontSize: 13,
                   fontWeight: FontWeight.w600,
+                  color: Colors.white,
                 ),
               ),
             ),
           );
 
-          return SizedBox(
-            height: 36,
-            child: Row(
-              mainAxisSize: expandPrimary ? MainAxisSize.max : MainAxisSize.min,
-              children: [
-                if (expandPrimary)
-                  Expanded(child: connectButton)
-                else
-                  connectButton,
-                Container(
-                  width: 1,
-                  height: 36,
-                  color: primary,
-                  child: Center(
-                    child: Container(
+          return Padding(
+            padding: margin,
+            child: Material(
+              color: primary,
+              borderRadius: BorderRadius.circular(radius),
+              clipBehavior: Clip.antiAlias,
+              child: SizedBox(
+                height: buttonHeight,
+                child: Row(
+                  mainAxisSize:
+                      expandPrimary ? MainAxisSize.max : MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    if (expandPrimary)
+                      Expanded(child: connectButton)
+                    else
+                      connectButton,
+                    Container(
                       width: 1,
-                      height: 20,
+                      height: buttonHeight - 12,
                       color: Colors.white24,
                     ),
-                  ),
-                ),
-                Builder(
-                  builder: (btnContext) {
-                    var offset = Offset.zero;
-                    return Material(
-                      color: primary,
-                      borderRadius: const BorderRadius.only(
-                        topRight: Radius.circular(8),
-                        bottomRight: Radius.circular(8),
-                      ),
-                      child: InkWell(
-                        borderRadius: const BorderRadius.only(
-                          topRight: Radius.circular(8),
-                          bottomRight: Radius.circular(8),
-                        ),
-                        hoverColor: Colors.black.withOpacity(0.10),
-                        highlightColor: Colors.black.withOpacity(0.14),
-                        splashColor: Colors.white.withOpacity(0.16),
-                        onTapDown: (e) {
-                          offset = e.globalPosition;
-                        },
-                        onTap: () async {
-                          _menuOpen.value = true;
-                          double x = offset.dx;
-                          double y = offset.dy;
-                          final renderBox =
-                              btnContext.findRenderObject() as RenderBox?;
-                          if (renderBox != null) {
-                            final bottomRight = renderBox.localToGlobal(
-                              Offset(renderBox.size.width,
-                                  renderBox.size.height + 4),
-                            );
-                            x = bottomRight.dx;
-                            y = bottomRight.dy;
-                          }
-                          await mod_menu
-                              .showMenu(
-                            context: context,
-                            position: RelativeRect.fromLTRB(x, y, x, y),
-                            constraints: const BoxConstraints(
-                              minWidth: 188,
-                              maxWidth: 260,
-                            ),
-                            items: [
-                              (
-                                'Transfer file',
-                                Icons.folder_open_rounded,
-                                () => onConnect(isFileTransfer: true)
-                              ),
-                              if (!isViewCameraMenuHidden())
-                                (
-                                  'View camera',
-                                  Icons.videocam_outlined,
-                                  () => onConnect(isViewCamera: true)
-                                ),
-                              if (!isTerminalMenuHidden())
-                                (
-                                  'Terminal',
-                                  Icons.terminal_rounded,
-                                  () => onConnect(isTerminal: true)
-                                ),
-                              if (isDesktop && !isTcpTunnelingMenuHidden())
-                                (
-                                  'TCP tunneling',
-                                  Icons.swap_horiz_rounded,
-                                  () => onConnect(isTcpTunneling: true)
-                                ),
-                            ]
-                                .map<MenuEntryBase<String>>((e) =>
-                                    MenuEntryButton<String>(
-                                      icon: e.$2,
-                                      childBuilder: (TextStyle? style) => Text(
-                                        translate(e.$1),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: style,
-                                      ),
-                                      proc: () => e.$3(),
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 10),
-                                      dismissOnClicked: true,
-                                    ))
-                                .followedBy([
-                                  MenuEntryDivider<String>(),
-                                  _requestApprovalMenu(context),
-                                ])
-                                .map((e) => e.build(
-                                    context,
-                                    const MenuConfig(
-                                        commonColor:
-                                            CustomPopupMenuTheme.commonColor,
-                                        height: CustomPopupMenuTheme.height,
-                                        dividerHeight: CustomPopupMenuTheme
-                                            .dividerHeight)))
-                                .expand((i) => i)
-                                .toList(),
-                          )
-                              .then((_) {
-                            _menuOpen.value = false;
-                          });
-                        },
-                        child: SizedBox(
-                          width: 32,
-                          height: 36,
-                          child: Center(
-                            child: Obx(() => Transform.rotate(
-                                  angle: _menuOpen.value ? pi : 0,
-                                  child: const Icon(
-                                    Icons.keyboard_arrow_down_rounded,
-                                    size: 18,
-                                    color: Colors.white,
-                                  ),
-                                )),
+                    Builder(
+                      builder: (btnContext) {
+                        var offset = Offset.zero;
+                        return InkWell(
+                          borderRadius: const BorderRadius.only(
+                            topRight: Radius.circular(radius),
+                            bottomRight: Radius.circular(radius),
                           ),
-                        ),
-                      ),
-                    );
-                  },
+                          hoverColor: Colors.black.withOpacity(0.10),
+                          highlightColor: Colors.black.withOpacity(0.14),
+                          splashColor: Colors.white.withOpacity(0.16),
+                          onTapDown: (e) {
+                            offset = e.globalPosition;
+                          },
+                          onTap: () async {
+                            _menuOpen.value = true;
+                            double x = offset.dx;
+                            double y = offset.dy;
+                            final renderBox =
+                                btnContext.findRenderObject() as RenderBox?;
+                            if (renderBox != null) {
+                              final bottomRight = renderBox.localToGlobal(
+                                Offset(renderBox.size.width,
+                                    renderBox.size.height + 4),
+                              );
+                              x = bottomRight.dx;
+                              y = bottomRight.dy;
+                            }
+                            try {
+                              await mod_menu.showMenu(
+                                context: context,
+                                position: RelativeRect.fromLTRB(x, y, x, y),
+                                constraints: const BoxConstraints(
+                                  minWidth: 188,
+                                  maxWidth: 260,
+                                ),
+                                items: [
+                                  (
+                                    'Transfer file',
+                                    Icons.folder_open_rounded,
+                                    () => onConnect(isFileTransfer: true)
+                                  ),
+                                  if (!isViewCameraMenuHidden())
+                                    (
+                                      'View camera',
+                                      Icons.videocam_outlined,
+                                      () => onConnect(isViewCamera: true)
+                                    ),
+                                  if (!isTerminalMenuHidden())
+                                    (
+                                      'Terminal',
+                                      Icons.terminal_rounded,
+                                      () => onConnect(isTerminal: true)
+                                    ),
+                                  if (isDesktop && !isTcpTunnelingMenuHidden())
+                                    (
+                                      'TCP tunneling',
+                                      Icons.swap_horiz_rounded,
+                                      () => onConnect(isTcpTunneling: true)
+                                    ),
+                                ]
+                                    .map<MenuEntryBase<String>>((e) =>
+                                        MenuEntryButton<String>(
+                                          icon: e.$2,
+                                          childBuilder: (TextStyle? style) =>
+                                              Text(
+                                            translate(e.$1),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: style,
+                                          ),
+                                          proc: () => e.$3(),
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 10),
+                                          dismissOnClicked: true,
+                                        ))
+                                    .followedBy([
+                                      MenuEntryDivider<String>(),
+                                      _requestApprovalMenu(context),
+                                    ])
+                                    .map((e) => e.build(
+                                        context,
+                                        const MenuConfig(
+                                            commonColor: CustomPopupMenuTheme
+                                                .commonColor,
+                                            height: CustomPopupMenuTheme.height,
+                                            dividerHeight: CustomPopupMenuTheme
+                                                .dividerHeight)))
+                                    .expand((i) => i)
+                                    .toList(),
+                              );
+                            } finally {
+                              _menuOpen.value = false;
+                            }
+                          },
+                          child: SizedBox(
+                            width: 28,
+                            height: buttonHeight,
+                            child: Center(
+                              child: Obx(() => Transform.rotate(
+                                    angle: _menuOpen.value ? pi : 0,
+                                    child: const Icon(
+                                      Icons.keyboard_arrow_down_rounded,
+                                      size: 17,
+                                      color: Colors.white,
+                                    ),
+                                  )),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
           );
         }
 
-        return Container(
-          width: double.infinity,
-          padding: barPadding,
-          decoration: BoxDecoration(
-            color: theme.cardColor,
-            border: Border(bottom: BorderSide(color: borderColor, width: 1)),
+        Widget buildInputCard({
+          required double height,
+          required Widget child,
+        }) {
+          return Obx(() {
+            final focused = _idInputFocused.value;
+            return Container(
+              height: height,
+              decoration: BoxDecoration(
+                color: theme.cardColor,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: focused ? primary : borderColor,
+                  width: focused ? 1.5 : 1,
+                ),
+              ),
+              child: child,
+            );
+          });
+        }
+
+        final leadingPrefix = GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onTap: () => _idFocusNode.requestFocus(),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              SizedBox(width: showLabel ? 12 : 10),
+              Icon(
+                Icons.desktop_windows_rounded,
+                size: 16,
+                color: primary,
+              ),
+              if (showLabel) ...[
+                const SizedBox(width: 7),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 200),
+                  child: Text(
+                    translate('Control Remote Desktop'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: mutedLabelColor,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Container(
+                  width: 1,
+                  height: 16,
+                  color: borderColor,
+                ),
+                const SizedBox(width: 10),
+              ] else
+                const SizedBox(width: 8),
+            ],
           ),
+        );
+
+        return Padding(
+          padding: EdgeInsets.fromLTRB(hPad, 12, hPad, 0),
           child: stackButtons
               ? Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    SizedBox(height: 36, child: autocompleteField),
+                    buildInputCard(
+                      height: 36,
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          leadingPrefix,
+                          Expanded(child: autocompleteField),
+                          const SizedBox(width: 4),
+                        ],
+                      ),
+                    ),
                     const SizedBox(height: 8),
-                    buildSplitConnectButton(expandPrimary: true),
+                    buildSplitConnectButton(
+                      expandPrimary: true,
+                      buttonHeight: 34,
+                    ),
                   ],
                 )
-              : Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    if (showLabel) ...[
-                      Icon(
-                        Icons.desktop_windows_rounded,
-                        size: 18,
-                        color: primary,
+              : buildInputCard(
+                  height: 40,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      leadingPrefix,
+                      Expanded(child: autocompleteField),
+                      const SizedBox(width: 4),
+                      buildSplitConnectButton(
+                        expandPrimary: false,
+                        buttonHeight: 30,
+                        margin: const EdgeInsets.only(right: 4),
                       ),
-                      const SizedBox(width: 8),
-                      Text(
-                        translate('Control Remote Desktop'),
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                          color: titleColor,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
                     ],
-                    Expanded(
-                      child: SizedBox(height: 36, child: autocompleteField),
-                    ),
-                    const SizedBox(width: 10),
-                    buildSplitConnectButton(expandPrimary: false),
-                  ],
+                  ),
                 ),
         );
       },

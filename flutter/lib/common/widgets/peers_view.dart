@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:math' as math;
 
-import 'package:dynamic_layouts/dynamic_layouts.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/consts.dart';
@@ -271,7 +271,8 @@ class _PeersViewState extends State<_PeersView>
             var peers = snapshot.data!;
             if (peers.length > 1000) peers = peers.sublist(0, 1000);
             gFFI.peerTabModel.setCurrentTabCachedPeers(peers);
-            buildOnePeer(Peer peer, bool isPortrait) {
+            Widget buildOnePeer(
+                Peer peer, bool isPortrait, PeerUiType uiType) {
               final visibilityChild = VisibilityDetector(
                 key: ValueKey(_cardId(peer.id)),
                 onVisibilityChanged: onVisibilityChanged,
@@ -283,47 +284,69 @@ class _PeersViewState extends State<_PeersView>
               // No need to listen the currentTab change event.
               // Because the currentTab change event will trigger the peers change event,
               // and the peers change event will trigger _buildPeersView().
-              return !isPortrait
-                  ? Obx(() => peerCardUiType.value == PeerUiType.list
-                      ? SizedBox(height: 52, child: visibilityChild)
-                      : peerCardUiType.value == PeerUiType.grid
-                          ? SizedBox(
-                              width: 236, height: 146, child: visibilityChild)
-                          : SizedBox(
-                              width: 236, height: 54, child: visibilityChild))
-                  : Container(child: visibilityChild);
+              if (isPortrait) {
+                return Container(child: visibilityChild);
+              }
+              if (uiType == PeerUiType.list) {
+                return SizedBox(height: 52, child: visibilityChild);
+              }
+              return visibilityChild;
             }
 
             // We should avoid too many rebuilds. Win10(Some machines) on Flutter 3.19.6.
             // Continuous rebuilds of `ListView.builder` will cause memory leak.
             // Simple demo can reproduce this issue.
-            final Widget child = Obx(() => stateGlobal.isPortrait.isTrue
-                ? ListView.builder(
+            final Widget child = Obx(() {
+              final uiType = peerCardUiType.value;
+              if (stateGlobal.isPortrait.isTrue) {
+                return ListView.builder(
+                  itemCount: peers.length,
+                  itemBuilder: (BuildContext context, int index) {
+                    return buildOnePeer(peers[index], true, uiType).marginOnly(
+                        top: index == 0 ? 0 : space / 2, bottom: space / 2);
+                  },
+                );
+              }
+              if (uiType == PeerUiType.list) {
+                return ListView.builder(
+                  controller: _scrollController,
+                  itemCount: peers.length,
+                  itemBuilder: (BuildContext context, int index) {
+                    return buildOnePeer(peers[index], false, uiType).marginOnly(
+                        right: space,
+                        top: index == 0 ? 0 : space / 2,
+                        bottom: space / 2);
+                  },
+                );
+              }
+              const double spacing = 10.0;
+              const double minCardWidth = 224.0;
+              final double cardHeight =
+                  uiType == PeerUiType.grid ? 126.0 : 54.0;
+              return LayoutBuilder(
+                builder: (context, constraints) {
+                  final maxWidth = math.max(120.0, constraints.maxWidth);
+                  final cols = math.max(
+                    1,
+                    ((maxWidth + spacing) / (minCardWidth + spacing)).floor(),
+                  );
+                  return GridView.builder(
+                    controller: _scrollController,
+                    padding: EdgeInsets.zero,
+                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: cols,
+                      mainAxisSpacing: spacing,
+                      crossAxisSpacing: spacing,
+                      mainAxisExtent: cardHeight,
+                    ),
                     itemCount: peers.length,
                     itemBuilder: (BuildContext context, int index) {
-                      return buildOnePeer(peers[index], true).marginOnly(
-                          top: index == 0 ? 0 : space / 2, bottom: space / 2);
+                      return buildOnePeer(peers[index], false, uiType);
                     },
-                  )
-                : peerCardUiType.value == PeerUiType.list
-                    ? ListView.builder(
-                        controller: _scrollController,
-                        itemCount: peers.length,
-                        itemBuilder: (BuildContext context, int index) {
-                          return buildOnePeer(peers[index], false).marginOnly(
-                              right: space,
-                              top: index == 0 ? 0 : space / 2,
-                              bottom: space / 2);
-                        },
-                      )
-                    : DynamicGridView.builder(
-                        gridDelegate: SliverGridDelegateWithWrapping(
-                            mainAxisSpacing: space / 2,
-                            crossAxisSpacing: space),
-                        itemCount: peers.length,
-                        itemBuilder: (BuildContext context, int index) {
-                          return buildOnePeer(peers[index], false);
-                        }));
+                  );
+                },
+              );
+            });
 
             if (!_desktopLan && updateEvent == UpdateEvent.load) {
               _curPeers.clear();

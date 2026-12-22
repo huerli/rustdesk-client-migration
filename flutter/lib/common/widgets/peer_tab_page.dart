@@ -200,12 +200,12 @@ class _PeerTabPageState extends State<PeerTabPage>
     final model = Provider.of<PeerTabModel>(context);
     return LayoutBuilder(
       builder: (context, constraints) {
-        final hPad = constraints.maxWidth < 500 ? 12.0 : 18.0;
+        final hPad = constraints.maxWidth < 500 ? 12.0 : 16.0;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Padding(
-              padding: EdgeInsets.fromLTRB(hPad, 12, hPad, 8),
+              padding: EdgeInsets.fromLTRB(hPad, 10, hPad, 8),
               child: model.multiSelectionMode &&
                       _desktopTab != _DesktopWorkspaceTab.overview
                   ? SizedBox(height: 34, child: createMultiSelectionBar(model))
@@ -513,15 +513,18 @@ class _PeerTabPageState extends State<PeerTabPage>
         ],
       );
     }
-    const double spacing = 10;
-    const double minCardWidth = 216;
-    final double cardHeight = uiType == PeerUiType.grid ? 146 : 54;
+    const double spacing = 10.0;
+    const double minCardWidth = 224.0;
+    final double cardHeight = uiType == PeerUiType.grid ? 126.0 : 54.0;
     return LayoutBuilder(
       builder: (context, constraints) {
         final maxWidth = math.max(120.0, constraints.maxWidth);
-        final cols =
-            math.max(1, ((maxWidth + spacing) / (minCardWidth + spacing)).floor());
-        final itemWidth = (maxWidth - spacing * (cols - 1)) / cols;
+        final cols = math.max(
+          1,
+          ((maxWidth + spacing) / (minCardWidth + spacing)).floor(),
+        );
+        final itemWidth =
+            ((maxWidth - spacing * (cols - 1)) / cols).floorToDouble();
         return Wrap(
           spacing: spacing,
           runSpacing: spacing,
@@ -539,12 +542,12 @@ class _PeerTabPageState extends State<PeerTabPage>
     );
   }
 
-  Widget _buildDesktopOverview(BuildContext context, {double hPad = 18.0}) {
+  Widget _buildDesktopOverview(BuildContext context, {double hPad = 16.0}) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final lanBoxBg =
+    final emptyBg =
         isDark ? const Color(0xFF131822) : const Color(0xFFF8FAFC);
-    final lanBoxBorder =
+    final emptyBorder =
         isDark ? const Color(0xFF262F40) : const Color(0xFFE2E8F0);
     final lanIconColor =
         isDark ? const Color(0xFF60A5FA) : const Color(0xFF2563EB);
@@ -614,138 +617,129 @@ class _PeerTabPageState extends State<PeerTabPage>
 
           return SingleChildScrollView(
             controller: _overviewScrollController,
-            padding: EdgeInsets.fromLTRB(hPad, 4, hPad, 18),
+            padding: EdgeInsets.fromLTRB(hPad, 2, hPad, 16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Container(
-                  padding: const EdgeInsets.all(13),
-                  decoration: BoxDecoration(
-                    color: lanBoxBg,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: lanBoxBorder, width: 1),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      LayoutBuilder(
-                        builder: (context, headerConstraints) {
-                          final compactScan = headerConstraints.maxWidth < 360;
-                          final hideOnlinePill =
-                              headerConstraints.maxWidth < 250;
-                          final titleText = Text(
-                            translate('LAN negotiated devices'),
+                LayoutBuilder(
+                  builder: (context, headerConstraints) {
+                    final compactScan = headerConstraints.maxWidth < 360;
+                    final hideOnlinePill = headerConstraints.maxWidth < 250;
+                    final titleText = Text(
+                      translate('LAN negotiated devices'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: titleColor,
+                      ),
+                    );
+                    final onlinePill = Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 7, vertical: 1.5),
+                      decoration: BoxDecoration(
+                        color: pillBg,
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: pillBorder, width: 1),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 6,
+                            height: 6,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: pillDotColor,
+                            ),
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            '$onlineLanCount ${translate("Online")}',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              fontSize: 13.5,
+                              fontSize: 11,
                               fontWeight: FontWeight.w700,
-                              color: titleColor,
+                              color: pillFg,
                             ),
-                          );
-                          final onlinePill = Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 8, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: pillBg,
-                              borderRadius: BorderRadius.circular(999),
-                              border: Border.all(color: pillBorder, width: 1),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Container(
-                                  width: 6,
-                                  height: 6,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: pillDotColor,
-                                  ),
-                                ),
-                                const SizedBox(width: 5),
-                                Text(
-                                  '$onlineLanCount ${translate("Online")}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w700,
-                                    color: pillFg,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          );
-                          return Row(
-                            children: [
-                              Expanded(
-                                child: Row(
-                                  children: [
-                                    Icon(
-                                      Icons.wifi_tethering_rounded,
-                                      size: 16,
-                                      color: lanIconColor,
-                                    ),
-                                    const SizedBox(width: 7),
-                                    Flexible(child: titleText),
-                                    if (!hideOnlinePill) ...[
-                                      const SizedBox(width: 8),
-                                      onlinePill,
-                                    ],
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              _ScanLanButton(
-                                discovering: gFFI.lanPeersModel.discovering,
-                                label: translate('Scan LAN'),
-                                iconOnly: compactScan,
-                                onTap: refreshLanPeers,
-                              ),
-                            ],
-                          );
-                        },
-                      ),
-                      const SizedBox(height: 11),
-                      if (filteredLanPeers.isNotEmpty)
-                        _buildResponsivePeerCollection(
-                          peers: filteredLanPeers,
-                          uiType: uiType,
-                          cardBuilder: (peer) => DiscoveredPeerCard(
-                            peer: peer,
-                            menuPadding: _menuPadding(),
                           ),
-                        )
-                      else
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 10, vertical: 14),
-                          alignment: Alignment.center,
-                          child: Text(
-                            allLanPeers.isEmpty
-                                ? translate(gFFI.lanPeersModel.discovering
-                                    ? 'Searching for LAN devices...'
-                                    : 'No devices found on this LAN')
-                                : translate('Empty'),
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              color: mutedColor,
-                            ),
+                        ],
+                      ),
+                    );
+                    return Row(
+                      children: [
+                        Expanded(
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.wifi_tethering_rounded,
+                                size: 15,
+                                color: lanIconColor,
+                              ),
+                              const SizedBox(width: 6),
+                              Flexible(child: titleText),
+                              if (!hideOnlinePill) ...[
+                                const SizedBox(width: 8),
+                                onlinePill,
+                              ],
+                            ],
                           ),
                         ),
-                    ],
-                  ),
+                        const SizedBox(width: 8),
+                        _ScanLanButton(
+                          discovering: gFFI.lanPeersModel.discovering,
+                          label: translate('Scan LAN'),
+                          iconOnly: compactScan,
+                          onTap: refreshLanPeers,
+                        ),
+                      ],
+                    );
+                  },
                 ),
+                const SizedBox(height: 8),
+                if (filteredLanPeers.isNotEmpty)
+                  _buildResponsivePeerCollection(
+                    peers: filteredLanPeers,
+                    uiType: uiType,
+                    cardBuilder: (peer) => DiscoveredPeerCard(
+                      peer: peer,
+                      menuPadding: _menuPadding(),
+                    ),
+                  )
+                else
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 14),
+                    decoration: BoxDecoration(
+                      color: emptyBg,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: emptyBorder, width: 1),
+                    ),
+                    alignment: Alignment.center,
+                    child: Text(
+                      allLanPeers.isEmpty
+                          ? translate(gFFI.lanPeersModel.discovering
+                              ? 'Searching for LAN devices...'
+                              : 'No devices found on this LAN')
+                          : translate('Empty'),
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: mutedColor,
+                      ),
+                    ),
+                  ),
                 if (recentRemotePeers.isNotEmpty) ...[
                   const SizedBox(height: 16),
                   Padding(
-                    padding: const EdgeInsets.only(bottom: 9),
+                    padding: const EdgeInsets.only(bottom: 8),
                     child: Text(
                       translate('Recent and remote devices'),
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w700,
-                        color: mutedColor,
+                        color: titleColor,
                       ),
                     ),
                   ),
@@ -1738,12 +1732,12 @@ class _ScanLanButtonState extends State<_ScanLanButton> {
 
     final iconWidget = widget.discovering
         ? const SizedBox.square(
-            dimension: 13,
+            dimension: 12,
             child: CircularProgressIndicator(strokeWidth: 2),
           )
         : Icon(
             Icons.refresh_rounded,
-            size: 14,
+            size: 13.5,
             color: iconColor,
           );
 
@@ -1770,13 +1764,13 @@ class _ScanLanButtonState extends State<_ScanLanButton> {
           splashColor: Colors.transparent,
           onTap: widget.discovering ? null : widget.onTap,
           child: SizedBox(
-            width: widget.iconOnly ? 28 : null,
-            height: 28,
+            width: widget.iconOnly ? 26 : null,
+            height: 26,
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 120),
               padding: widget.iconOnly
                   ? EdgeInsets.zero
-                  : const EdgeInsets.symmetric(horizontal: 10),
+                  : const EdgeInsets.symmetric(horizontal: 9),
               alignment: widget.iconOnly ? Alignment.center : null,
               decoration: BoxDecoration(
                 color: bg,
@@ -1789,11 +1783,11 @@ class _ScanLanButtonState extends State<_ScanLanButton> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         iconWidget,
-                        const SizedBox(width: 6),
+                        const SizedBox(width: 5),
                         Text(
                           widget.label,
                           style: TextStyle(
-                            fontSize: 12,
+                            fontSize: 11.5,
                             fontWeight: FontWeight.w600,
                             color:
                                 widget.discovering ? fg.withOpacity(0.6) : fg,
