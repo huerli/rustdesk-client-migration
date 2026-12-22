@@ -569,124 +569,162 @@ class _PeerCardState extends State<_PeerCard>
                     ),
                   ]),
       ),
-      child: Row(
-        children: [
-          _buildPlatformAvatar(peer, size: 32, iconSize: 18),
-          const SizedBox(width: 9),
-          Expanded(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final w = constraints.maxWidth;
+          final compactList = isList && w < 380;
+          final narrowList = isList && w < 300;
+          final hideListActions = isList && w < 240;
+          final hideSecondaryMeta =
+              firstIp.isNotEmpty && (isList ? w < 380 : w < 260);
+          return Row(
+            children: [
+              _buildPlatformAvatar(peer, size: 32, iconSize: 18),
+              const SizedBox(width: 9),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Container(
-                      width: 7,
-                      height: 7,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: dotColor,
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Flexible(
-                      child: Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          color: titleColor,
-                        ),
-                      ),
-                    ),
-                    if (isList && subtitle != title) ...[
-                      const SizedBox(width: 8),
-                      Flexible(
-                        child: Text(
-                          subtitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            color: mutedColor,
+                    Row(
+                      children: [
+                        Container(
+                          width: 7,
+                          height: 7,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: dotColor,
                           ),
                         ),
-                      ),
-                    ],
-                  ],
-                ),
-                const SizedBox(height: 2),
-                Row(
-                  children: [
-                    if (firstIp.isNotEmpty) ...[
-                      Flexible(
-                        child: _buildLanIpInline(
-                          peer,
-                          firstIp,
-                          isDark,
-                          fontSize: 11,
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: titleColor,
+                            ),
+                          ),
                         ),
-                      ),
-                      Text(
-                        ' · ',
-                        style: TextStyle(fontSize: 11, color: mutedColor),
-                      ),
-                    ],
-                    Expanded(
-                      child: Text(
-                        isList ? formatID(peer.id) : subtitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: mutedColor,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                      ),
+                        if (isList && !compactList && subtitle != title) ...[
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Text(
+                              subtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: mutedColor,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Row(
+                      children: [
+                        if (firstIp.isNotEmpty) ...[
+                          if (hideSecondaryMeta)
+                            Expanded(
+                              child: _buildLanIpInline(
+                                peer,
+                                firstIp,
+                                isDark,
+                                fontSize: 11,
+                              ),
+                            )
+                          else ...[
+                            Flexible(
+                              child: _buildLanIpInline(
+                                peer,
+                                firstIp,
+                                isDark,
+                                fontSize: 11,
+                              ),
+                            ),
+                            Text(
+                              ' · ',
+                              style: TextStyle(fontSize: 11, color: mutedColor),
+                            ),
+                          ],
+                        ],
+                        if (!hideSecondaryMeta)
+                          Expanded(
+                            child: Text(
+                              isList ? formatID(peer.id) : subtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: mutedColor,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures()
+                                ],
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
                   ],
                 ),
+              ),
+              if (isList && !hideListActions) ...[
+                const SizedBox(width: 8),
+                if (_desktopLan && !peer.online) ...[
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: narrowList ? 84 : double.infinity,
+                    ),
+                    child: _PeerActionButton(
+                      label: 'WOL',
+                      height: 26,
+                      isPrimary: false,
+                      onTap: () {
+                        bind.mainWol(id: peer.id);
+                        showToast(translate('Successful'));
+                      },
+                    ),
+                  ),
+                  if (!narrowList) ...[
+                    const SizedBox(width: 6),
+                    _PeerActionButton(
+                      label: translate('Connect'),
+                      height: 26,
+                      isPrimary: false,
+                      onTap: () => widget.connect(context, peer.id),
+                    ),
+                  ],
+                ] else ...[
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: narrowList ? 92 : double.infinity,
+                    ),
+                    child: _PeerActionButton(
+                      label: translate(
+                          ((_desktopLan || firstIp.isNotEmpty) && peer.online)
+                              ? 'Direct connect'
+                              : 'Connect'),
+                      height: 26,
+                      isPrimary: true,
+                      onTap: () => widget.connect(context, peer.id),
+                    ),
+                  ),
+                  if (!narrowList) ...[
+                    const SizedBox(width: 6),
+                    _buildFileTransferIconButton(peer, height: 26),
+                  ],
+                ],
+                const SizedBox(width: 4),
               ],
-            ),
-          ),
-          if (isList) ...[
-            const SizedBox(width: 8),
-            if (_desktopLan && !peer.online) ...[
-              _PeerActionButton(
-                label: 'WOL',
-                height: 26,
-                isPrimary: false,
-                onTap: () {
-                  bind.mainWol(id: peer.id);
-                  showToast(translate('Successful'));
-                },
-              ),
-              const SizedBox(width: 6),
-              _PeerActionButton(
-                label: translate('Connect'),
-                height: 26,
-                isPrimary: false,
-                onTap: () => widget.connect(context, peer.id),
-              ),
-            ] else ...[
-              _PeerActionButton(
-                label: translate(((_desktopLan || firstIp.isNotEmpty) &&
-                        peer.online)
-                    ? 'Direct connect'
-                    : 'Connect'),
-                height: 26,
-                isPrimary: true,
-                onTap: () => widget.connect(context, peer.id),
-              ),
-              const SizedBox(width: 6),
-              _buildFileTransferIconButton(peer, height: 26),
+              checkBoxOrActionMoreLandscape(peer, isTile: true),
             ],
-            const SizedBox(width: 4),
-          ],
-          checkBoxOrActionMoreLandscape(peer, isTile: true),
-        ],
+          );
+        },
       ),
     );
   }
@@ -804,43 +842,65 @@ class _PeerCardState extends State<_PeerCard>
               borderRadius: BorderRadius.circular(6),
               border: Border.all(color: metaBorder, width: 1),
             ),
-            child: Row(
-              children: [
-                Container(
-                  width: 7,
-                  height: 7,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: dotColor,
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: firstIp.isNotEmpty
-                      ? _buildLanIpInline(peer, firstIp, isDark)
-                      : Text(
-                          translate(peer.online ? 'Online' : 'Offline'),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w600,
-                            color: peer.online ? onlineStatusColor : mutedColor,
+            child: LayoutBuilder(
+              builder: (context, stripConstraints) {
+                final narrowStrip = stripConstraints.maxWidth < 185;
+                final showTrailingId = !(narrowStrip && firstIp.isNotEmpty);
+                return Row(
+                  children: [
+                    Container(
+                      width: 7,
+                      height: 7,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: dotColor,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: firstIp.isNotEmpty
+                          ? _buildLanIpInline(peer, firstIp, isDark)
+                          : Text(
+                              translate(peer.online ? 'Online' : 'Offline'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: peer.online
+                                    ? onlineStatusColor
+                                    : mutedColor,
+                              ),
+                            ),
+                    ),
+                    if (showTrailingId) ...[
+                      const SizedBox(width: 6),
+                      Flexible(
+                        flex: 0,
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxWidth:
+                                math.max(0, stripConstraints.maxWidth * 0.46),
+                          ),
+                          child: Text(
+                            formatID(peer.id),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: mutedColor,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures()
+                              ],
+                            ),
                           ),
                         ),
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  formatID(peer.id),
-                  maxLines: 1,
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    color: mutedColor,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ],
+                      ),
+                    ],
+                  ],
+                );
+              },
             ),
           ),
           Row(
@@ -857,10 +917,12 @@ class _PeerCardState extends State<_PeerCard>
                   ),
                 ),
                 const SizedBox(width: 6),
-                _PeerActionButton(
-                  label: translate('Connect'),
-                  isPrimary: false,
-                  onTap: () => widget.connect(context, peer.id),
+                Expanded(
+                  child: _PeerActionButton(
+                    label: translate('Connect'),
+                    isPrimary: false,
+                    onTap: () => widget.connect(context, peer.id),
+                  ),
                 ),
               ] else ...[
                 Expanded(
@@ -2239,7 +2301,7 @@ class _PeerActionButtonState extends State<_PeerActionButton> {
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 120),
             height: widget.height,
-            padding: const EdgeInsets.symmetric(horizontal: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 8),
             decoration: BoxDecoration(
               color: bg,
               borderRadius: BorderRadius.circular(7),

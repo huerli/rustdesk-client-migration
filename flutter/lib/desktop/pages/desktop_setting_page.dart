@@ -26,6 +26,7 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 const double _kSidebarWidth = 224;
+const double _kCompactBreakpoint = 680;
 const double _kContentMaxWidth = 920;
 const Color _accentColor = MyTheme.accent;
 const String _kSettingPageControllerTag = 'settingPageController';
@@ -152,8 +153,10 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
   late final PageController controller;
   late final Rx<SettingsTabKey> selectedTab;
 
+  final GlobalKey _contentStackKey = GlobalKey();
   final TextEditingController _searchController = TextEditingController();
   final ScrollController _sidebarScrollController = ScrollController();
+  final ScrollController _compactNavScrollController = ScrollController();
   final ScrollController _searchScrollController = ScrollController();
 
   final RxBool _block = false.obs;
@@ -238,6 +241,7 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
     controller.dispose();
     _searchController.dispose();
     _sidebarScrollController.dispose();
+    _compactNavScrollController.dispose();
     _searchScrollController.dispose();
     super.dispose();
   }
@@ -747,6 +751,75 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
     });
   }
 
+  Widget _buildSearchField(BuildContext context, {required double height}) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final strongBorderColor =
+        isDark ? const Color(0xFF374258) : const Color(0xFFCBD5E1);
+    final textSec = isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569);
+
+    return SizedBox(
+      height: height,
+      child: TextField(
+        controller: _searchController,
+        onChanged: (value) {
+          setState(() => _searchQuery = value);
+        },
+        style: TextStyle(
+          fontSize: 12.5,
+          color: theme.colorScheme.onSurface,
+        ),
+        decoration: InputDecoration(
+          isDense: true,
+          filled: true,
+          fillColor: theme.cardColor,
+          hintText: translate('Search settings...'),
+          hintStyle: TextStyle(
+            fontSize: 12.5,
+            color: isDark ? const Color(0xFF64748B) : const Color(0xFF94A3B8),
+          ),
+          contentPadding: const EdgeInsets.symmetric(vertical: 0),
+          prefixIcon: Icon(
+            Icons.search_rounded,
+            size: 16,
+            color: isDark ? const Color(0xFF64748B) : const Color(0xFF94A3B8),
+          ),
+          prefixIconConstraints: BoxConstraints(
+            minWidth: 32,
+            minHeight: height,
+          ),
+          suffixIcon: _searchQuery.isNotEmpty
+              ? IconButton(
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(
+                    minWidth: 28,
+                    minHeight: 28,
+                  ),
+                  icon: Icon(
+                    Icons.close_rounded,
+                    size: 15,
+                    color: textSec,
+                  ),
+                  onPressed: _clearSearch,
+                )
+              : null,
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(8),
+            borderSide: BorderSide(color: strongBorderColor, width: 1),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(8),
+            borderSide: BorderSide(color: strongBorderColor, width: 1),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(8),
+            borderSide: const BorderSide(color: _accentColor, width: 1.2),
+          ),
+        ),
+      ).workaroundFreezeLinuxMint(),
+    );
+  }
+
   Widget _buildSidebar(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
@@ -754,8 +827,6 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
         isDark ? const Color(0xFF12161E) : const Color(0xFFF3F6FA);
     final borderColor =
         isDark ? const Color(0xFF283040) : const Color(0xFFE2E8F0);
-    final strongBorderColor =
-        isDark ? const Color(0xFF374258) : const Color(0xFFCBD5E1);
     final textSec = isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569);
     final tabs = _settingTabs();
 
@@ -796,70 +867,7 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
                 ],
               ),
             ),
-          SizedBox(
-            height: 32,
-            child: TextField(
-              controller: _searchController,
-              onChanged: (value) {
-                setState(() => _searchQuery = value);
-              },
-              style: TextStyle(
-                fontSize: 12.5,
-                color: theme.colorScheme.onSurface,
-              ),
-              decoration: InputDecoration(
-                isDense: true,
-                filled: true,
-                fillColor: theme.cardColor,
-                hintText: translate('Search settings...'),
-                hintStyle: TextStyle(
-                  fontSize: 12.5,
-                  color: isDark
-                      ? const Color(0xFF64748B)
-                      : const Color(0xFF94A3B8),
-                ),
-                contentPadding: const EdgeInsets.symmetric(vertical: 0),
-                prefixIcon: Icon(
-                  Icons.search_rounded,
-                  size: 16,
-                  color: isDark
-                      ? const Color(0xFF64748B)
-                      : const Color(0xFF94A3B8),
-                ),
-                prefixIconConstraints: const BoxConstraints(
-                  minWidth: 32,
-                  minHeight: 32,
-                ),
-                suffixIcon: _searchQuery.isNotEmpty
-                    ? IconButton(
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(
-                          minWidth: 28,
-                          minHeight: 28,
-                        ),
-                        icon: Icon(
-                          Icons.close_rounded,
-                          size: 15,
-                          color: textSec,
-                        ),
-                        onPressed: _clearSearch,
-                      )
-                    : null,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(8),
-                  borderSide: BorderSide(color: strongBorderColor, width: 1),
-                ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(8),
-                  borderSide: BorderSide(color: strongBorderColor, width: 1),
-                ),
-                focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(8),
-                  borderSide: const BorderSide(color: _accentColor, width: 1.2),
-                ),
-              ),
-            ).workaroundFreezeLinuxMint(),
-          ),
+          _buildSearchField(context, height: 32),
           const SizedBox(height: 10),
           Expanded(
             child: ListView.separated(
@@ -930,9 +938,149 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
     );
   }
 
+  Widget _buildCompactNavPill(
+    _TabInfo tab, {
+    required bool active,
+    required Color activeBg,
+    required Color activeFg,
+    required Color activeBorder,
+    required Color textSec,
+  }) {
+    return Material(
+      color: active ? activeBg : Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(8),
+        side: BorderSide(
+          color: active ? activeBorder : Colors.transparent,
+          width: 1,
+        ),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(8),
+        hoverColor: const Color(0xFF94A3B8).withOpacity(0.10),
+        onTap: () {
+          final index = DesktopSettingPage.tabKeys.indexOf(tab.key);
+          if (index == -1) return;
+          _clearSearch();
+          selectedTab.value = tab.key;
+          if (controller.hasClients) {
+            controller.jumpToPage(index);
+          }
+        },
+        child: SizedBox(
+          height: 30,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  active ? tab.selected : tab.unselected,
+                  size: 14.5,
+                  color: active ? activeFg : textSec,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  translate(tab.label),
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: active ? activeFg : textSec,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCompactTopNav(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final navBg = isDark ? const Color(0xFF12161E) : const Color(0xFFF3F6FA);
+    final bottomBorderColor =
+        isDark ? const Color(0xFF262D3B) : const Color(0xFFE2E8F0);
+    final textSec = isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569);
+    final activeBg = isDark ? const Color(0x332563EB) : const Color(0xFFEFF6FF);
+    final activeFg = isDark ? const Color(0xFF60A5FA) : const Color(0xFF2563EB);
+    final activeBorder =
+        isDark ? const Color(0x4D60A5FA) : const Color(0xFFBFDBFE);
+    final tabs = _settingTabs();
+    final searching = _searchQuery.trim().isNotEmpty;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: navBg,
+        border: Border(
+          bottom: BorderSide(color: bottomBorderColor, width: 1),
+        ),
+      ),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (isWeb && Navigator.canPop(context))
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                children: [
+                  IconButton(
+                    icon: const Icon(Icons.arrow_back_rounded, size: 18),
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () {
+                      if (Navigator.canPop(context)) {
+                        Navigator.pop(context);
+                      }
+                    },
+                  ),
+                  Text(
+                    translate('Settings'),
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: theme.colorScheme.onSurface,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          _buildSearchField(context, height: 33),
+          const SizedBox(height: 8),
+          SingleChildScrollView(
+            controller: _compactNavScrollController,
+            scrollDirection: Axis.horizontal,
+            child: Obx(() {
+              final currentTab = selectedTab.value;
+              return Row(
+                children: [
+                  for (int i = 0; i < tabs.length; i++) ...[
+                    _buildCompactNavPill(
+                      tabs[i],
+                      active: !searching && currentTab == tabs[i].key,
+                      activeBg: activeBg,
+                      activeFg: activeFg,
+                      activeBorder: activeBorder,
+                      textSec: textSec,
+                    ),
+                    if (i != tabs.length - 1) const SizedBox(width: 6),
+                  ],
+                ],
+              );
+            }),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildSearchResults(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final horizontalPadding =
+        MediaQuery.sizeOf(context).width < _kCompactBreakpoint ? 12.0 : 22.0;
     final query = _searchQuery.trim();
     final matched =
         _buildCardSpecs().where((spec) => spec.matches(query)).toList();
@@ -941,7 +1089,8 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
 
     return SingleChildScrollView(
       controller: _searchScrollController,
-      padding: const EdgeInsets.fromLTRB(22, 18, 22, 24),
+      padding:
+          EdgeInsets.fromLTRB(horizontalPadding, 18, horizontalPadding, 24),
       child: Align(
         alignment: Alignment.topLeft,
         child: ConstrainedBox(
@@ -1034,33 +1183,47 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
         isDark ? const Color(0xFF161B24) : const Color(0xFFF8FAFC);
     final searching = _searchQuery.trim().isNotEmpty;
 
+    final contentPane = Container(
+      key: _contentStackKey,
+      color: contentBg,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Offstage(
+            offstage: searching,
+            child: PageView(
+              controller: controller,
+              physics: const NeverScrollableScrollPhysics(),
+              children: _buildTabPages(),
+            ),
+          ),
+          if (searching) _buildSearchResults(context),
+        ],
+      ),
+    );
+
     return Scaffold(
       backgroundColor: contentBg,
       body: _buildBlock(
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _buildSidebar(context),
-            Expanded(
-              child: Container(
-                color: contentBg,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    Offstage(
-                      offstage: searching,
-                      child: PageView(
-                        controller: controller,
-                        physics: const NeverScrollableScrollPhysics(),
-                        children: _buildTabPages(),
-                      ),
-                    ),
-                    if (searching) _buildSearchResults(context),
-                  ],
-                ),
-              ),
-            ),
-          ],
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            if (constraints.maxWidth >= _kCompactBreakpoint) {
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _buildSidebar(context),
+                  Expanded(child: contentPane),
+                ],
+              );
+            }
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _buildCompactTopNav(context),
+                Expanded(child: contentPane),
+              ],
+            );
+          },
         ),
       ),
     );
@@ -1098,9 +1261,12 @@ class _SettingsTabScrollViewState extends State<_SettingsTabScrollView>
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    final horizontalPadding =
+        MediaQuery.sizeOf(context).width < _kCompactBreakpoint ? 12.0 : 22.0;
     return SingleChildScrollView(
       controller: _scrollController,
-      padding: const EdgeInsets.fromLTRB(22, 18, 22, 24),
+      padding:
+          EdgeInsets.fromLTRB(horizontalPadding, 18, horizontalPadding, 24),
       child: Align(
         alignment: Alignment.topLeft,
         child: ConstrainedBox(
@@ -1400,8 +1566,26 @@ class _SettingRow extends StatelessWidget {
               ),
             )
           : null,
-      child: wrap
-          ? Wrap(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final isSwitchTrailing = trailing is _CleanSwitch;
+          if (!isSwitchTrailing && constraints.maxWidth < 360) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                titleRow,
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: trailing,
+                ),
+              ],
+            );
+          }
+          final useWrap =
+              wrap || (!isSwitchTrailing && constraints.maxWidth < 420);
+          if (useWrap) {
+            return Wrap(
               alignment: WrapAlignment.spaceBetween,
               crossAxisAlignment: WrapCrossAlignment.center,
               spacing: 12,
@@ -1410,15 +1594,18 @@ class _SettingRow extends StatelessWidget {
                 titleRow,
                 trailing,
               ],
-            )
-          : Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                Expanded(child: titleRow),
-                const SizedBox(width: 12),
-                trailing,
-              ],
-            ),
+            );
+          }
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(child: titleRow),
+              const SizedBox(width: 12),
+              trailing,
+            ],
+          );
+        },
+      ),
     );
   }
 }
@@ -2420,6 +2607,7 @@ class _GeneralAudioRecordCardState extends State<_GeneralAudioRecordCard> {
                 if (showRootDir && !outgoingOnly)
                   _SettingRow(
                     title: translate(incomingOnly ? 'Directory' : 'Incoming'),
+                    wrap: true,
                     trailing: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 460),
                       child: GestureDetector(
@@ -2448,21 +2636,23 @@ class _GeneralAudioRecordCardState extends State<_GeneralAudioRecordCard> {
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 360),
-                          child: GestureDetector(
-                            onTap: userDirExists
-                                ? () => launchUrl(Uri.file(userDir))
-                                : null,
-                            child: Text(
-                              userDir,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: userDirExists ? _accentColor : null,
-                                decoration: userDirExists
-                                    ? TextDecoration.underline
-                                    : null,
+                        Flexible(
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 360),
+                            child: GestureDetector(
+                              onTap: userDirExists
+                                  ? () => launchUrl(Uri.file(userDir))
+                                  : null,
+                              child: Text(
+                                userDir,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: userDirExists ? _accentColor : null,
+                                  decoration: userDirExists
+                                      ? TextDecoration.underline
+                                      : null,
+                                ),
                               ),
                             ),
                           ),

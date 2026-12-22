@@ -22,7 +22,6 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:window_manager/window_manager.dart';
 import 'package:window_size/window_size.dart' as window_size;
-import '../widgets/button.dart';
 
 class DesktopHomePage extends StatefulWidget {
   const DesktopHomePage({Key? key}) : super(key: key);
@@ -52,10 +51,13 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   String _localHostname = '';
   bool _hideCm = true;
   bool _lanDiscoveryEnabled = true;
+  bool _narrowLocalExpanded = false;
+  bool _isNarrowLayout = false;
 
   final RxBool _block = false.obs;
 
   final GlobalKey _childKey = GlobalKey();
+  final GlobalKey _rightPaneKey = GlobalKey();
 
   @override
   Widget build(BuildContext context) {
@@ -64,15 +66,45 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final dividerColor =
         isDark ? const Color(0xFF283040) : const Color(0xFFE2E8F0);
-    return _buildBlock(
+    if (isIncomingOnly) {
+      _isNarrowLayout = false;
+      return _buildBlock(
         child: Row(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        buildLeftPane(context),
-        if (!isIncomingOnly) VerticalDivider(width: 1, color: dividerColor),
-        if (!isIncomingOnly) Expanded(child: buildRightPane(context)),
-      ],
-    ));
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            buildLeftPane(context),
+          ],
+        ),
+      );
+    }
+    return _buildBlock(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          if (constraints.maxWidth >= 680) {
+            _isNarrowLayout = false;
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                buildLeftPane(
+                  context,
+                  sidebarWidth: constraints.maxWidth < 840 ? 208.0 : 228.0,
+                ),
+                VerticalDivider(width: 1, color: dividerColor),
+                Expanded(child: buildRightPane(context)),
+              ],
+            );
+          }
+          _isNarrowLayout = true;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _buildNarrowTopBar(context, constraints.maxWidth),
+              Expanded(child: buildRightPane(context)),
+            ],
+          );
+        },
+      ),
+    );
   }
 
   Widget _buildBlock({required Widget child}) {
@@ -102,7 +134,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     } catch (_) {}
   }
 
-  Widget buildLeftPane(BuildContext context) {
+  Widget buildLeftPane(BuildContext context, {double? sidebarWidth}) {
     final isIncomingOnly = bind.isIncomingOnly();
     final isOutgoingOnly = bind.isOutgoingOnly();
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -149,33 +181,35 @@ class _DesktopHomePageState extends State<DesktopHomePage>
       }),
     ];
 
+    Widget buildOnlineStatus() => OnlineStatusWidget(
+          compact: true,
+          onSvcStatusChanged: isIncomingOnly
+              ? () {
+                  if (isInHomePage()) {
+                    Future.delayed(const Duration(milliseconds: 300), () {
+                      if (mounted) {
+                        _updateWindowSize();
+                      }
+                    });
+                  }
+                }
+              : null,
+        );
+
     Widget buildFooter() {
       return Container(
-        padding: const EdgeInsets.fromLTRB(13, 10, 13, 10),
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
         decoration: BoxDecoration(
+          color: sidebarBg,
           border: Border(top: BorderSide(color: borderColor, width: 1)),
         ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (!isOutgoingOnly)
-              OnlineStatusWidget(
-                compact: true,
-                onSvcStatusChanged: isIncomingOnly
-                    ? () {
-                        if (isInHomePage()) {
-                          Future.delayed(const Duration(milliseconds: 300), () {
-                            if (mounted) {
-                              _updateWindowSize();
-                            }
-                          });
-                        }
-                      }
-                    : null,
-              ),
-            if (isOutgoingOnly)
-              Row(
+        child: Obx(() {
+          final stopped = svcStopped.value;
+          if (isOutgoingOnly) {
+            return SizedBox(
+              height: 28,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
                   _SidebarIconButton(
                     icon: Icons.settings_outlined,
@@ -188,14 +222,47 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                       }
                     },
                   ),
+                  const Spacer(),
+                  if (hasUpdater) const ToolboxUpdateButton(compact: true),
                 ],
               ),
-            if (hasUpdater) ...[
-              if (!isOutgoingOnly) const SizedBox(height: 6),
-              const ToolboxUpdateButton(),
-            ],
-          ],
-        ),
+            );
+          }
+          if (hasUpdater && !stopped) {
+            return SizedBox(
+              height: 28,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Expanded(child: buildOnlineStatus()),
+                  const SizedBox(width: 8),
+                  const ToolboxUpdateButton(compact: true),
+                ],
+              ),
+            );
+          }
+          if (hasUpdater && stopped) {
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                buildOnlineStatus(),
+                const SizedBox(height: 8),
+                const SizedBox(
+                  width: double.infinity,
+                  child: ToolboxUpdateButton(compact: true),
+                ),
+              ],
+            );
+          }
+          return ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 28),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: buildOnlineStatus(),
+            ),
+          );
+        }),
       );
     }
 
@@ -207,7 +274,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     return ChangeNotifierProvider.value(
       value: gFFI.serverModel,
       child: Container(
-        width: isIncomingOnly ? 280.0 : 228.0,
+        width: sidebarWidth ?? (isIncomingOnly ? 280.0 : 228.0),
         color: sidebarBg,
         child: Column(
           children: [
@@ -231,11 +298,224 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     );
   }
 
+  Widget _buildNarrowTopBar(BuildContext context, double maxWidth) {
+    final isOutgoingOnly = bind.isOutgoingOnly();
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final primary = theme.colorScheme.primary;
+    final sidebarBg =
+        isDark ? const Color(0xFF12161E) : const Color(0xFFF3F6FA);
+    final dividerColor =
+        isDark ? const Color(0xFF283040) : const Color(0xFFE2E8F0);
+    final titleColor =
+        isDark ? const Color(0xFFF1F5F9) : const Color(0xFF0F172A);
+    final hasUpdater = !isWeb &&
+        (isWindows || isLinux) &&
+        !bind.isCustomClient() &&
+        bind.mainGetCommonSync(key: 'toolbox-updater') == 'true';
+
+    return ChangeNotifierProvider.value(
+      value: gFFI.serverModel,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            color: sidebarBg,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Obx(() {
+                  final stopped = svcStopped.value;
+                  final status = stateGlobal.svcStatus.value;
+                  final Color dotColor;
+                  final String statusText;
+                  if (stopped) {
+                    dotColor = kColorWarn;
+                    statusText = translate('Service is not running');
+                  } else if (status == SvcStatus.connecting) {
+                    dotColor = kColorWarn;
+                    statusText = translate('connecting_status');
+                  } else if (status == SvcStatus.ready) {
+                    dotColor = const Color(0xFF10B981);
+                    statusText = translate('Ready');
+                  } else {
+                    dotColor = const Color(0xFFEF4444);
+                    statusText = translate('not_ready_status');
+                  }
+                  return Tooltip(
+                    message: statusText,
+                    child: Container(
+                      width: 8,
+                      height: 8,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: dotColor,
+                        boxShadow: status == SvcStatus.ready && !stopped
+                            ? [
+                                BoxShadow(
+                                  color: dotColor.withOpacity(0.24),
+                                  spreadRadius: 2.5,
+                                ),
+                              ]
+                            : null,
+                      ),
+                    ),
+                  );
+                }),
+                const SizedBox(width: 7),
+                if (!isOutgoingOnly) ...[
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: primary.withOpacity(isDark ? 0.18 : 0.10),
+                      borderRadius: BorderRadius.circular(5),
+                    ),
+                    child: Text(
+                      translate('ID'),
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                        color: isDark ? const Color(0xFF93C5FD) : primary,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: ValueListenableBuilder<TextEditingValue>(
+                      valueListenable: gFFI.serverModel.serverId,
+                      builder: (context, value, _) {
+                        void copyId() {
+                          final idText = value.text;
+                          if (idText.isNotEmpty) {
+                            Clipboard.setData(ClipboardData(text: idText));
+                            showToast(translate('Copied'));
+                          }
+                        }
+
+                        return MouseRegion(
+                          cursor: SystemMouseCursors.click,
+                          child: GestureDetector(
+                            onTap: copyId,
+                            child: Tooltip(
+                              message: translate('Copy to clipboard'),
+                              child: Text(
+                                value.text,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 0.3,
+                                  color: titleColor,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures()
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ] else
+                  Expanded(
+                    child: Text(
+                      translate('Your Desktop'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        color: titleColor,
+                      ),
+                    ),
+                  ),
+                if (!isOutgoingOnly)
+                  Obx(() => svcStopped.value
+                      ? Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: _NarrowBarPillButton(
+                            label: translate('Start service'),
+                            accent: true,
+                            onTap: () async {
+                              await start_service(true);
+                            },
+                          ),
+                        )
+                      : const SizedBox.shrink()),
+                if (hasUpdater)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: ToolboxUpdateButton(
+                      compact: true,
+                      iconOnly: maxWidth < 480,
+                    ),
+                  ),
+                if (!isOutgoingOnly)
+                  _NarrowBarPillButton(
+                    icon: _narrowLocalExpanded
+                        ? Icons.expand_less_rounded
+                        : Icons.tune_rounded,
+                    label: maxWidth >= 420 ? translate('Your Desktop') : null,
+                    tooltip: translate('Your Desktop'),
+                    active: _narrowLocalExpanded,
+                    onTap: () {
+                      setState(() {
+                        _narrowLocalExpanded = !_narrowLocalExpanded;
+                      });
+                    },
+                  )
+                else
+                  _SidebarIconButton(
+                    icon: Icons.settings_outlined,
+                    size: 18,
+                    tooltip: translate('Settings'),
+                    onTap: () {
+                      if (DesktopSettingPage.tabKeys.isNotEmpty) {
+                        DesktopSettingPage.switch2page(
+                            DesktopSettingPage.tabKeys[0]);
+                      }
+                    },
+                  ),
+              ],
+            ),
+          ),
+          if (_narrowLocalExpanded && !isOutgoingOnly)
+            Container(
+              color: sidebarBg,
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 240),
+                child: SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      buildIDBoard(context),
+                      const SizedBox(height: 8),
+                      buildPasswordBoard(context),
+                      const SizedBox(height: 8),
+                      buildLanSelfCard(context),
+                      buildActiveSessionPill(context),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          Divider(height: 1, thickness: 1, color: dividerColor),
+        ],
+      ),
+    );
+  }
+
   buildRightPane(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
       color: isDark ? const Color(0xFF161B24) : const Color(0xFFF8FAFC),
-      child: const ConnectionPage(),
+      child: ConnectionPage(key: _rightPaneKey),
     );
   }
 
@@ -1107,6 +1387,24 @@ class _DesktopHomePageState extends State<DesktopHomePage>
         svcStopped.value = v;
         setState(() {});
       }
+      if (_isNarrowLayout && !bind.isOutgoingOnly()) {
+        try {
+          final status = jsonDecode(await bind.mainGetConnectStatus())
+              as Map<String, dynamic>;
+          final statusNum = status['status_num'] as int;
+          if (statusNum == 0) {
+            stateGlobal.svcStatus.value = SvcStatus.connecting;
+          } else if (statusNum == 1) {
+            stateGlobal.svcStatus.value = SvcStatus.ready;
+          } else {
+            stateGlobal.svcStatus.value = SvcStatus.notReady;
+          }
+          try {
+            stateGlobal.videoConnCount.value =
+                status['video_conn_count'] as int;
+          } catch (_) {}
+        } catch (_) {}
+      }
       if (watchIsCanScreenRecording) {
         if (bind.mainIsCanScreenRecording(prompt: false)) {
           watchIsCanScreenRecording = false;
@@ -1279,6 +1577,120 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     if (state == AppLifecycleState.resumed) {
       shouldBeBlocked(_block, canBeBlocked);
     }
+  }
+}
+
+class _NarrowBarPillButton extends StatefulWidget {
+  final IconData? icon;
+  final String? label;
+  final String? tooltip;
+  final bool accent;
+  final bool active;
+  final VoidCallback onTap;
+
+  const _NarrowBarPillButton({
+    this.icon,
+    this.label,
+    this.tooltip,
+    this.accent = false,
+    this.active = false,
+    required this.onTap,
+  });
+
+  @override
+  State<_NarrowBarPillButton> createState() => _NarrowBarPillButtonState();
+}
+
+class _NarrowBarPillButtonState extends State<_NarrowBarPillButton> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final Color bg;
+    final Color border;
+    final Color fg;
+
+    if (widget.accent || widget.active) {
+      if (isDark) {
+        bg = _hover ? const Color(0x472563EB) : const Color(0x332563EB);
+        border = const Color(0x663B82F6);
+        fg = const Color(0xFF93C5FD);
+      } else {
+        bg = _hover ? const Color(0xFFDBEAFE) : const Color(0xFFEFF6FF);
+        border = const Color(0xFFBFDBFE);
+        fg = const Color(0xFF1D4ED8);
+      }
+    } else {
+      if (isDark) {
+        bg = _hover ? const Color(0xFF252E3F) : const Color(0xFF181E29);
+        border = _hover ? const Color(0xFF3B4963) : const Color(0xFF283040);
+        fg = _hover ? Colors.white : const Color(0xFFCBD5E1);
+      } else {
+        bg = _hover ? const Color(0xFFEEF2F7) : Colors.white;
+        border = _hover ? const Color(0xFFCBD5E1) : const Color(0xFFE2E8F0);
+        fg = _hover ? const Color(0xFF0F172A) : const Color(0xFF334155);
+      }
+    }
+
+    final hasLabel = widget.label != null && widget.label!.isNotEmpty;
+    final button = MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: Container(
+        height: 28,
+        width: !hasLabel ? 28 : null,
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(7),
+          border: Border.all(color: border, width: 1),
+        ),
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(7),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(7),
+            hoverColor: Colors.transparent,
+            highlightColor: Colors.transparent,
+            splashColor: Colors.transparent,
+            onTap: widget.onTap,
+            child: !hasLabel
+                ? Center(
+                    child: Icon(widget.icon, size: 14, color: fg),
+                  )
+                : Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        if (widget.icon != null) ...[
+                          Icon(widget.icon, size: 14, color: fg),
+                          const SizedBox(width: 4),
+                        ],
+                        Text(
+                          widget.label!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: fg,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+          ),
+        ),
+      ),
+    );
+
+    if (widget.tooltip != null && widget.tooltip!.isNotEmpty) {
+      return Tooltip(message: widget.tooltip!, child: button);
+    }
+    return button;
   }
 }
 

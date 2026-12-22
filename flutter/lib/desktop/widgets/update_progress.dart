@@ -13,29 +13,131 @@ const _eventKeyUpdateMe = 'update-me';
 bool isToolboxUpdate(String url) => url.startsWith(
     'https://64.81.112.231:9443/rustdesk-client-migration/releases/');
 
-class ToolboxUpdateButton extends StatelessWidget {
-  const ToolboxUpdateButton({super.key});
+class ToolboxUpdateButton extends StatefulWidget {
+  const ToolboxUpdateButton({
+    super.key,
+    this.compact = false,
+    this.iconOnly = false,
+  });
+
+  final bool compact;
+  final bool iconOnly;
+
+  @override
+  State<ToolboxUpdateButton> createState() => _ToolboxUpdateButtonState();
+}
+
+class _ToolboxUpdateButtonState extends State<ToolboxUpdateButton> {
+  bool _hover = false;
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final height = widget.compact ? 28.0 : 32.0;
+
     return Obx(() {
       final url = stateGlobal.updateUrl.value;
       final available = isToolboxUpdate(url);
-      final label = available
-          ? '${translate('New version available')} ${bind.mainGetNewVersion()}'
+      final newVer = bind.mainGetNewVersion();
+      final tooltipText = available
+          ? '${translate('New version available')} $newVer'
           : translate('Check for updates');
-      final color = Theme.of(context).colorScheme.primary;
-      return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        child: TextButton.icon(
-          style: TextButton.styleFrom(
-            foregroundColor: available ? color : Theme.of(context).hintColor,
-            backgroundColor: available ? color.withOpacity(0.10) : null,
+      final label = widget.compact
+          ? (available
+              ? (newVer.isNotEmpty ? 'v$newVer' : translate('Update'))
+              : translate('Check for updates'))
+          : tooltipText;
+
+      final Color bg;
+      final Color border;
+      final Color fg;
+      final Color iconColor;
+      if (available) {
+        if (isDark) {
+          bg = _hover ? const Color(0x472563EB) : const Color(0x332563EB);
+          border = const Color(0x663B82F6);
+          fg = const Color(0xFF93C5FD);
+        } else {
+          bg = _hover ? const Color(0xFFDBEAFE) : const Color(0xFFEFF6FF);
+          border = const Color(0xFF93C5FD);
+          fg = const Color(0xFF1D4ED8);
+        }
+        iconColor = fg;
+      } else {
+        if (isDark) {
+          bg = _hover ? const Color(0xFF252E3F) : const Color(0xFF181E29);
+          border = _hover ? const Color(0xFF3B4963) : const Color(0xFF283040);
+          fg = _hover ? Colors.white : const Color(0xFFCBD5E1);
+          iconColor =
+              _hover ? const Color(0xFF60A5FA) : const Color(0xFF94A3B8);
+        } else {
+          bg = _hover ? const Color(0xFFEEF2F7) : Colors.white;
+          border = _hover ? const Color(0xFFCBD5E1) : const Color(0xFFE2E8F0);
+          fg = _hover ? const Color(0xFF0F172A) : const Color(0xFF334155);
+          iconColor =
+              _hover ? const Color(0xFF2563EB) : const Color(0xFF64748B);
+        }
+      }
+
+      final icon = Icon(
+        available ? Icons.system_update_alt_rounded : Icons.refresh_rounded,
+        size: widget.compact ? 13.5 : 15,
+        color: iconColor,
+      );
+
+      return Tooltip(
+        message: tooltipText,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          onEnter: (_) => setState(() => _hover = true),
+          onExit: (_) => setState(() => _hover = false),
+          child: Container(
+            width: widget.iconOnly ? (widget.compact ? 28.0 : 32.0) : null,
+            height: height,
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(7),
+              border: Border.all(color: border, width: 1),
+            ),
+            child: Material(
+              color: Colors.transparent,
+              borderRadius: BorderRadius.circular(7),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(7),
+                hoverColor: Colors.transparent,
+                highlightColor: Colors.transparent,
+                splashColor: Colors.transparent,
+                onTap: () => _showToolboxUpdate(context),
+                child: widget.iconOnly
+                    ? Center(child: icon)
+                    : Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: widget.compact ? 8 : 12,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            icon,
+                            const SizedBox(width: 5),
+                            Flexible(
+                              child: Text(
+                                label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: widget.compact ? 11.5 : 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: fg,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+              ),
+            ),
           ),
-          icon: Icon(available ? Icons.system_update_alt : Icons.refresh,
-              size: 16),
-          label: Text(label, textAlign: TextAlign.center),
-          onPressed: () => _showToolboxUpdate(context),
         ),
       );
     });

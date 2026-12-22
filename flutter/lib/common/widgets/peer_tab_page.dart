@@ -198,29 +198,34 @@ class _PeerTabPageState extends State<PeerTabPage>
 
   Widget _buildDesktopWorkspace(BuildContext context) {
     final model = Provider.of<PeerTabModel>(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(18, 12, 18, 8),
-          child: model.multiSelectionMode &&
-                  _desktopTab != _DesktopWorkspaceTab.overview
-              ? SizedBox(height: 34, child: createMultiSelectionBar(model))
-              : _buildDesktopToolbar(context, model),
-        ),
-        Expanded(
-          child: _desktopTab == _DesktopWorkspaceTab.overview
-              ? _buildDesktopOverview(context)
-              : Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 4, 18, 12),
-                  child: _desktopTab == _DesktopWorkspaceTab.lan
-                      ? entries[PeerTabIndex.lan.index].widget
-                      : _desktopTab == _DesktopWorkspaceTab.recent
-                          ? entries[PeerTabIndex.recent.index].widget
-                          : entries[PeerTabIndex.fav.index].widget,
-                ),
-        ),
-      ],
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final hPad = constraints.maxWidth < 500 ? 12.0 : 18.0;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: EdgeInsets.fromLTRB(hPad, 12, hPad, 8),
+              child: model.multiSelectionMode &&
+                      _desktopTab != _DesktopWorkspaceTab.overview
+                  ? SizedBox(height: 34, child: createMultiSelectionBar(model))
+                  : _buildDesktopToolbar(context, model),
+            ),
+            Expanded(
+              child: _desktopTab == _DesktopWorkspaceTab.overview
+                  ? _buildDesktopOverview(context, hPad: hPad)
+                  : Padding(
+                      padding: EdgeInsets.fromLTRB(hPad, 4, hPad, 12),
+                      child: _desktopTab == _DesktopWorkspaceTab.lan
+                          ? entries[PeerTabIndex.lan.index].widget
+                          : _desktopTab == _DesktopWorkspaceTab.recent
+                              ? entries[PeerTabIndex.recent.index].widget
+                              : entries[PeerTabIndex.fav.index].widget,
+                    ),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -305,67 +310,101 @@ class _PeerTabPageState extends State<PeerTabPage>
       );
     }
 
-    return Wrap(
-      spacing: 10,
-      runSpacing: 8,
-      alignment: WrapAlignment.spaceBetween,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        Container(
-          padding: const EdgeInsets.all(3),
-          decoration: BoxDecoration(
-            color: segBg,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: borderColor, width: 1),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final tabBarWidget = ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: constraints.maxWidth),
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Container(
+              padding: const EdgeInsets.all(3),
+              decoration: BoxDecoration(
+                color: segBg,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: borderColor, width: 1),
+              ),
+              child: ListenableBuilder(
+                listenable: gFFI.lanPeersModel,
+                builder: (context, _) {
+                  return Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      buildTabPill(
+                        tab: _DesktopWorkspaceTab.overview,
+                        label: translate('Home overview'),
+                      ),
+                      if (showLanTab)
+                        buildTabPill(
+                          tab: _DesktopWorkspaceTab.lan,
+                          label: translate('Discovered'),
+                          count: gFFI.lanPeersModel.peers.length,
+                        ),
+                      buildTabPill(
+                        tab: _DesktopWorkspaceTab.recent,
+                        label: translate('Recent sessions'),
+                      ),
+                      buildTabPill(
+                        tab: _DesktopWorkspaceTab.fav,
+                        label: translate('Favorites'),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
           ),
-          child: ListenableBuilder(
-            listenable: gFFI.lanPeersModel,
-            builder: (context, _) {
-              return Row(
+        );
+
+        final rightTools = <Widget>[
+          if (_desktopTab != _DesktopWorkspaceTab.overview &&
+              model.currentTabCachedPeers.isNotEmpty) ...[
+            const SizedBox(width: 6),
+            _createMultiSelection(),
+          ],
+          if (_desktopTab == _DesktopWorkspaceTab.lan ||
+              _desktopTab == _DesktopWorkspaceTab.fav) ...[
+            const SizedBox(width: 4),
+            const PeerSortDropdown(),
+          ],
+          const SizedBox(width: 6),
+          _buildDesktopViewModeSwitcher(context),
+        ];
+
+        final bool singleRow = constraints.maxWidth >= 630;
+        if (singleRow) {
+          return Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Flexible(child: tabBarWidget),
+              const SizedBox(width: 10),
+              Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  buildTabPill(
-                    tab: _DesktopWorkspaceTab.overview,
-                    label: translate('Home overview'),
-                  ),
-                  if (showLanTab)
-                    buildTabPill(
-                      tab: _DesktopWorkspaceTab.lan,
-                      label: translate('Discovered'),
-                      count: gFFI.lanPeersModel.peers.length,
-                    ),
-                  buildTabPill(
-                    tab: _DesktopWorkspaceTab.recent,
-                    label: translate('Recent sessions'),
-                  ),
-                  buildTabPill(
-                    tab: _DesktopWorkspaceTab.fav,
-                    label: translate('Favorites'),
-                  ),
+                  const _DesktopPeerSearchField(),
+                  ...rightTools,
                 ],
-              );
-            },
-          ),
-        ),
-        Row(
-          mainAxisSize: MainAxisSize.min,
+              ),
+            ],
+          );
+        }
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const _DesktopPeerSearchField(),
-            if (_desktopTab != _DesktopWorkspaceTab.overview &&
-                model.currentTabCachedPeers.isNotEmpty) ...[
-              const SizedBox(width: 6),
-              _createMultiSelection(),
-            ],
-            if (_desktopTab == _DesktopWorkspaceTab.lan ||
-                _desktopTab == _DesktopWorkspaceTab.fav) ...[
-              const SizedBox(width: 4),
-              const PeerSortDropdown(),
-            ],
-            const SizedBox(width: 6),
-            _buildDesktopViewModeSwitcher(context),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: tabBarWidget,
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                const Expanded(child: _DesktopPeerSearchField(expand: true)),
+                ...rightTools,
+              ],
+            ),
           ],
-        ),
-      ],
+        );
+      },
     );
   }
 
@@ -475,11 +514,11 @@ class _PeerTabPageState extends State<PeerTabPage>
       );
     }
     const double spacing = 10;
-    final double minCardWidth = uiType == PeerUiType.grid ? 226 : 226;
+    const double minCardWidth = 216;
     final double cardHeight = uiType == PeerUiType.grid ? 146 : 54;
     return LayoutBuilder(
       builder: (context, constraints) {
-        final maxWidth = constraints.maxWidth;
+        final maxWidth = math.max(120.0, constraints.maxWidth);
         final cols =
             math.max(1, ((maxWidth + spacing) / (minCardWidth + spacing)).floor());
         final itemWidth = (maxWidth - spacing * (cols - 1)) / cols;
@@ -500,7 +539,7 @@ class _PeerTabPageState extends State<PeerTabPage>
     );
   }
 
-  Widget _buildDesktopOverview(BuildContext context) {
+  Widget _buildDesktopOverview(BuildContext context, {double hPad = 18.0}) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final lanBoxBg =
@@ -575,7 +614,7 @@ class _PeerTabPageState extends State<PeerTabPage>
 
           return SingleChildScrollView(
             controller: _overviewScrollController,
-            padding: const EdgeInsets.fromLTRB(18, 4, 18, 18),
+            padding: EdgeInsets.fromLTRB(hPad, 4, hPad, 18),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -589,24 +628,22 @@ class _PeerTabPageState extends State<PeerTabPage>
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Row(
-                        children: [
-                          Icon(
-                            Icons.wifi_tethering_rounded,
-                            size: 16,
-                            color: lanIconColor,
-                          ),
-                          const SizedBox(width: 7),
-                          Text(
+                      LayoutBuilder(
+                        builder: (context, headerConstraints) {
+                          final compactScan = headerConstraints.maxWidth < 360;
+                          final hideOnlinePill =
+                              headerConstraints.maxWidth < 250;
+                          final titleText = Text(
                             translate('LAN negotiated devices'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               fontSize: 13.5,
                               fontWeight: FontWeight.w700,
                               color: titleColor,
                             ),
-                          ),
-                          const SizedBox(width: 8),
-                          Container(
+                          );
+                          final onlinePill = Container(
                             padding: const EdgeInsets.symmetric(
                                 horizontal: 8, vertical: 2),
                             decoration: BoxDecoration(
@@ -628,6 +665,8 @@ class _PeerTabPageState extends State<PeerTabPage>
                                 const SizedBox(width: 5),
                                 Text(
                                   '$onlineLanCount ${translate("Online")}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
                                     fontSize: 11,
                                     fontWeight: FontWeight.w700,
@@ -636,14 +675,36 @@ class _PeerTabPageState extends State<PeerTabPage>
                                 ),
                               ],
                             ),
-                          ),
-                          const Spacer(),
-                          _ScanLanButton(
-                            discovering: gFFI.lanPeersModel.discovering,
-                            label: translate('Scan LAN'),
-                            onTap: refreshLanPeers,
-                          ),
-                        ],
+                          );
+                          return Row(
+                            children: [
+                              Expanded(
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      Icons.wifi_tethering_rounded,
+                                      size: 16,
+                                      color: lanIconColor,
+                                    ),
+                                    const SizedBox(width: 7),
+                                    Flexible(child: titleText),
+                                    if (!hideOnlinePill) ...[
+                                      const SizedBox(width: 8),
+                                      onlinePill,
+                                    ],
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              _ScanLanButton(
+                                discovering: gFFI.lanPeersModel.discovering,
+                                label: translate('Scan LAN'),
+                                iconOnly: compactScan,
+                                onTap: refreshLanPeers,
+                              ),
+                            ],
+                          );
+                        },
                       ),
                       const SizedBox(height: 11),
                       if (filteredLanPeers.isNotEmpty)
@@ -1130,7 +1191,9 @@ class _PeerTabPageState extends State<PeerTabPage>
 }
 
 class _DesktopPeerSearchField extends StatefulWidget {
-  const _DesktopPeerSearchField();
+  final bool expand;
+
+  const _DesktopPeerSearchField({this.expand = false});
 
   @override
   State<_DesktopPeerSearchField> createState() =>
@@ -1183,7 +1246,7 @@ class _DesktopPeerSearchFieldState extends State<_DesktopPeerSearchField> {
     );
 
     return SizedBox(
-      width: 180,
+      width: widget.expand ? null : 184,
       height: 31,
       child: Obx(() {
         final hasText = peerSearchText.value.isNotEmpty;
@@ -1631,11 +1694,13 @@ Widget _hoverAction(
 class _ScanLanButton extends StatefulWidget {
   final bool discovering;
   final String label;
+  final bool iconOnly;
   final VoidCallback onTap;
 
   const _ScanLanButton({
     required this.discovering,
     required this.label,
+    this.iconOnly = false,
     required this.onTap,
   });
 
@@ -1671,7 +1736,18 @@ class _ScanLanButtonState extends State<_ScanLanButton> {
           activeHover ? const Color(0xFF1D4ED8) : const Color(0xFF475569);
     }
 
-    return MouseRegion(
+    final iconWidget = widget.discovering
+        ? const SizedBox.square(
+            dimension: 13,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          )
+        : Icon(
+            Icons.refresh_rounded,
+            size: 14,
+            color: iconColor,
+          );
+
+    final button = MouseRegion(
       cursor: widget.discovering
           ? SystemMouseCursors.basic
           : SystemMouseCursors.click,
@@ -1693,44 +1769,51 @@ class _ScanLanButtonState extends State<_ScanLanButton> {
           highlightColor: Colors.transparent,
           splashColor: Colors.transparent,
           onTap: widget.discovering ? null : widget.onTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 120),
+          child: SizedBox(
+            width: widget.iconOnly ? 28 : null,
             height: 28,
-            padding: const EdgeInsets.symmetric(horizontal: 10),
-            decoration: BoxDecoration(
-              color: bg,
-              borderRadius: BorderRadius.circular(7),
-              border: Border.all(color: border, width: 1),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (widget.discovering)
-                  const SizedBox.square(
-                    dimension: 13,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                else
-                  Icon(
-                    Icons.refresh_rounded,
-                    size: 14,
-                    color: iconColor,
-                  ),
-                const SizedBox(width: 6),
-                Text(
-                  widget.label,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: widget.discovering ? fg.withOpacity(0.6) : fg,
-                  ),
-                ),
-              ],
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 120),
+              padding: widget.iconOnly
+                  ? EdgeInsets.zero
+                  : const EdgeInsets.symmetric(horizontal: 10),
+              alignment: widget.iconOnly ? Alignment.center : null,
+              decoration: BoxDecoration(
+                color: bg,
+                borderRadius: BorderRadius.circular(7),
+                border: Border.all(color: border, width: 1),
+              ),
+              child: widget.iconOnly
+                  ? iconWidget
+                  : Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        iconWidget,
+                        const SizedBox(width: 6),
+                        Text(
+                          widget.label,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color:
+                                widget.discovering ? fg.withOpacity(0.6) : fg,
+                          ),
+                        ),
+                      ],
+                    ),
             ),
           ),
         ),
       ),
     );
+
+    if (widget.iconOnly) {
+      return Tooltip(
+        message: widget.label,
+        child: button,
+      );
+    }
+    return button;
   }
 }
 
