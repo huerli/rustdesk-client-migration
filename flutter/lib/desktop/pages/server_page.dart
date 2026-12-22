@@ -3,7 +3,9 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common/widgets/audio_input.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';
@@ -29,6 +31,22 @@ import '../../models/server_model.dart';
 /// nothing in that close says who asked for it. It lives at file scope because the control that
 /// sets it (`ConnectionManagerState`) and the handler that reads it (`_DesktopServerPageState`)
 /// are different widgets.
+const MethodChannel _kLinuxHostChannel =
+    MethodChannel('org.rustdesk.rustdesk/host');
+
+Future<void> _startCmWindowDragging() async {
+  markCmWindowMovedByUser();
+  if (isLinux) {
+    try {
+      final ok = await _kLinuxHostChannel.invokeMethod<bool>('startDragging');
+      if (ok == true) return;
+    } catch (e) {
+      debugPrint('Linux host startDragging failed, falling back: $e');
+    }
+  }
+  await windowManager.startDragging();
+}
+
 bool _cmClosedByOperator = false;
 
 class _CmPalette {
@@ -259,6 +277,7 @@ class ConnectionManagerState extends State<ConnectionManager>
 
   bool _cardExpanded = false;
   bool _permsExpanded = false;
+  bool _suppressNextBadgeTap = false;
   Size? _lastRequestedWindowSize;
   int? _lastSyncedClientId;
 
@@ -674,7 +693,15 @@ class ConnectionManagerState extends State<ConnectionManager>
                         ? constraints.maxWidth
                         : targetWindowSize.width - 2.0,
                     height: badgeHeight,
-                    child: secured,
+                    child: _CmDragHandle(
+                      onPointerDown: () {
+                        _suppressNextBadgeTap = false;
+                      },
+                      onDragStart: () {
+                        _suppressNextBadgeTap = true;
+                      },
+                      child: secured,
+                    ),
                   ),
                 ),
               );
@@ -715,25 +742,23 @@ class ConnectionManagerState extends State<ConnectionManager>
               return chatRow;
             }
 
-            final cardContent = _wrapControlSecurity(
-              ClipRect(
-                child: SingleChildScrollView(
-                  controller: _cardScrollController,
-                  physics: const ClampingScrollPhysics(),
-                  child: _buildExpandedCardColumn(
-                    context: context,
-                    palette: palette,
-                    serverModel: serverModel,
-                    activeClient: activeClient,
-                    permItems: permItems,
-                    supportsPerms: supportsPerms,
-                    showPermsPanel: showPermsPanel,
-                    showSessionStrip: showSessionStrip,
-                    hasPendingAttention: hasPendingAttention,
-                    isChatOpen: false,
-                    canElevate: canElevate,
-                    fillHeight: false,
-                  ),
+            final cardContent = ClipRect(
+              child: SingleChildScrollView(
+                controller: _cardScrollController,
+                physics: const ClampingScrollPhysics(),
+                child: _buildExpandedCardColumn(
+                  context: context,
+                  palette: palette,
+                  serverModel: serverModel,
+                  activeClient: activeClient,
+                  permItems: permItems,
+                  supportsPerms: supportsPerms,
+                  showPermsPanel: showPermsPanel,
+                  showSessionStrip: showSessionStrip,
+                  hasPendingAttention: hasPendingAttention,
+                  isChatOpen: false,
+                  canElevate: canElevate,
+                  fillHeight: false,
                 ),
               ),
             );
@@ -763,53 +788,57 @@ class ConnectionManagerState extends State<ConnectionManager>
 
   Widget _buildWaitingPill(_CmPalette palette) {
     return ClipRect(
-      child: GestureDetector(
-        behavior: HitTestBehavior.translucent,
-        onPanStart: (_) => windowManager.startDragging(),
-        child: Container(
-          height: 38.0,
-          color: palette.cardBg,
-          padding: const EdgeInsets.only(left: 11, right: 6),
-          child: Row(
-            children: [
-              Container(
-                width: 8,
-                height: 8,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: palette.textSecondary,
-                    width: 1.5,
-                  ),
+      child: Container(
+        height: 38.0,
+        color: palette.cardBg,
+        padding: const EdgeInsets.only(left: 11, right: 6),
+        child: Row(
+          children: [
+            Expanded(
+              child: _CmDragHandle(
+                child: Row(
+                  children: [
+                    Container(
+                      width: 8,
+                      height: 8,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: palette.textSecondary,
+                          width: 1.5,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        '${translate("Waiting")}...',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w500,
+                          color: palette.textSecondary,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  '${translate("Waiting")}...',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w500,
-                    color: palette.textSecondary,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 6),
-              _CmIconButton(
-                size: 24,
-                borderRadius: 6,
-                icon: Icons.close_rounded,
-                iconSize: 14,
-                iconColor: palette.textSecondary,
-                hoverIconColor: palette.textPrimary,
-                bgColor: Colors.transparent,
-                hoverBgColor: palette.hoverBg,
-                onTap: () => handleWindowCloseButton(),
-              ),
-            ],
-          ),
+            ),
+            const SizedBox(width: 6),
+            _CmIconButton(
+              size: 24,
+              borderRadius: 6,
+              icon: Icons.close_rounded,
+              iconSize: 14,
+              iconColor: palette.textSecondary,
+              hoverIconColor: palette.textPrimary,
+              bgColor: Colors.transparent,
+              hoverBgColor: palette.hoverBg,
+              onTap: () => handleWindowCloseButton(),
+            ),
+          ],
         ),
       ),
     );
@@ -827,8 +856,11 @@ class ConnectionManagerState extends State<ConnectionManager>
 
     return _CmCollapsedBadgeSurface(
       palette: palette,
-      onPanStart: (_) => windowManager.startDragging(),
       onTap: () {
+        if (_suppressNextBadgeTap) {
+          _suppressNextBadgeTap = false;
+          return;
+        }
         checkClickTime(client.id, () {
           if (mounted) {
             setState(() {
@@ -970,21 +1002,19 @@ class ConnectionManagerState extends State<ConnectionManager>
             mask: true,
           );
 
-    final controlColumn = _wrapControlSecurity(
-      _buildExpandedCardColumn(
-        context: context,
-        palette: palette,
-        serverModel: serverModel,
-        activeClient: activeClient,
-        permItems: permItems,
-        supportsPerms: supportsPerms,
-        showPermsPanel: showPermsPanel,
-        showSessionStrip: showSessionStrip,
-        hasPendingAttention: hasPendingAttention,
-        isChatOpen: true,
-        canElevate: canElevate,
-        fillHeight: true,
-      ),
+    final controlColumn = _buildExpandedCardColumn(
+      context: context,
+      palette: palette,
+      serverModel: serverModel,
+      activeClient: activeClient,
+      permItems: permItems,
+      supportsPerms: supportsPerms,
+      showPermsPanel: showPermsPanel,
+      showSessionStrip: showSessionStrip,
+      hasPendingAttention: hasPendingAttention,
+      isChatOpen: true,
+      canElevate: canElevate,
+      fillHeight: true,
     );
 
     return Row(
@@ -1069,19 +1099,21 @@ class ConnectionManagerState extends State<ConnectionManager>
           mainAxisSize: MainAxisSize.max,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (sessionStrip != null) sessionStrip,
+            if (sessionStrip != null) _wrapControlSecurity(sessionStrip),
             identityRow,
             Expanded(
               child: permsPanel != null
-                  ? SingleChildScrollView(
-                      controller: _permsScrollController,
-                      physics: const ClampingScrollPhysics(),
-                      child: permsPanel,
+                  ? _wrapControlSecurity(
+                      SingleChildScrollView(
+                        controller: _permsScrollController,
+                        physics: const ClampingScrollPhysics(),
+                        child: permsPanel,
+                      ),
                     )
                   : const SizedBox.shrink(),
             ),
-            if (contextualStrip != null) contextualStrip,
-            bottomBar,
+            if (contextualStrip != null) _wrapControlSecurity(contextualStrip),
+            _wrapControlSecurity(bottomBar),
           ],
         ),
       );
@@ -1093,11 +1125,11 @@ class ConnectionManagerState extends State<ConnectionManager>
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (sessionStrip != null) sessionStrip,
+          if (sessionStrip != null) _wrapControlSecurity(sessionStrip),
           identityRow,
-          if (permsPanel != null) permsPanel,
-          if (contextualStrip != null) contextualStrip,
-          bottomBar,
+          if (permsPanel != null) _wrapControlSecurity(permsPanel),
+          if (contextualStrip != null) _wrapControlSecurity(contextualStrip),
+          _wrapControlSecurity(bottomBar),
         ],
       ),
     );
@@ -1211,129 +1243,142 @@ class ConnectionManagerState extends State<ConnectionManager>
     final displayName = client.name.isNotEmpty ? client.name : client.peerId;
     final typeLabel = _clientTypeBadgeText(client);
 
-    return GestureDetector(
-      behavior: HitTestBehavior.translucent,
-      onPanStart: (_) => windowManager.startDragging(),
-      child: SizedBox(
-        height: 46.0,
-        child: Padding(
-          padding: const EdgeInsets.only(left: 10, right: 8),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              _buildClientAvatar(palette, client),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
+    return SizedBox(
+      height: 46.0,
+      child: Padding(
+        padding: const EdgeInsets.only(left: 10, right: 8),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(
+              child: _CmDragHandle(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    Text(
-                      displayName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: palette.textPrimary,
-                        height: 1.2,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            client.peerId,
+                    _buildClientAvatar(palette, client),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            displayName,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              fontSize: 11,
-                              color: palette.textSecondary,
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
-                              ],
-                              height: 1.15,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: palette.textPrimary,
+                              height: 1.2,
                             ),
                           ),
-                        ),
-                        if (typeLabel != null) ...[
-                          const SizedBox(width: 5),
-                          Flexible(
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 5,
-                                vertical: 1,
-                              ),
-                              decoration: BoxDecoration(
-                                color: palette.surfaceBg,
-                                borderRadius: BorderRadius.circular(4),
-                                border: Border.all(color: palette.border),
-                              ),
-                              child: Text(
-                                typeLabel,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w500,
-                                  color: palette.textSecondary,
-                                  height: 1.1,
+                          const SizedBox(height: 2),
+                          Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  client.peerId,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: palette.textSecondary,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                    height: 1.15,
+                                  ),
                                 ),
                               ),
-                            ),
+                              if (typeLabel != null) ...[
+                                const SizedBox(width: 5),
+                                Flexible(
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 5,
+                                      vertical: 1,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: palette.surfaceBg,
+                                      borderRadius: BorderRadius.circular(4),
+                                      border:
+                                          Border.all(color: palette.border),
+                                    ),
+                                    child: Text(
+                                      typeLabel,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w500,
+                                        color: palette.textSecondary,
+                                        height: 1.1,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
                           ),
                         ],
-                      ],
+                      ),
                     ),
                   ],
                 ),
               ),
-              const SizedBox(width: 4),
-              if (canCollapse) ...[
-                _CmIconButton(
-                  size: 26,
-                  borderRadius: 6,
-                  icon: Icons.keyboard_arrow_down_rounded,
-                  iconSize: 16,
-                  iconColor: palette.textSecondary,
-                  hoverIconColor: palette.textPrimary,
-                  bgColor: Colors.transparent,
-                  hoverBgColor: palette.hoverBg,
-                  onTap: () {
-                    checkClickTime(client.id, () {
-                      if (isChatOpen && gFFI.chatModel.isShowCMSidePage) {
-                        gFFI.chatModel.toggleCMSidePage();
-                      }
-                      if (mounted) {
-                        setState(() {
-                          _cardExpanded = false;
-                          _permsExpanded = false;
+            ),
+            const SizedBox(width: 4),
+            _wrapControlSecurity(
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (canCollapse) ...[
+                    _CmIconButton(
+                      size: 26,
+                      borderRadius: 6,
+                      icon: Icons.keyboard_arrow_down_rounded,
+                      iconSize: 16,
+                      iconColor: palette.textSecondary,
+                      hoverIconColor: palette.textPrimary,
+                      bgColor: Colors.transparent,
+                      hoverBgColor: palette.hoverBg,
+                      onTap: () {
+                        checkClickTime(client.id, () {
+                          if (isChatOpen && gFFI.chatModel.isShowCMSidePage) {
+                            gFFI.chatModel.toggleCMSidePage();
+                          }
+                          if (mounted) {
+                            setState(() {
+                              _cardExpanded = false;
+                              _permsExpanded = false;
+                            });
+                          }
                         });
-                      }
-                    });
-                  },
-                ),
-                const SizedBox(width: 2),
-              ],
-              _CmIconButton(
-                size: 26,
-                borderRadius: 6,
-                icon: Icons.remove_rounded,
-                iconSize: 15,
-                iconColor: palette.textSecondary,
-                hoverIconColor: palette.textPrimary,
-                bgColor: Colors.transparent,
-                hoverBgColor: palette.hoverBg,
-                tooltip: translate('Minimize'),
-                onTap: () {
-                  checkClickTime(client.id, () {
-                    windowManager.minimize();
-                  });
-                },
+                      },
+                    ),
+                    const SizedBox(width: 2),
+                  ],
+                  _CmIconButton(
+                    size: 26,
+                    borderRadius: 6,
+                    icon: Icons.remove_rounded,
+                    iconSize: 15,
+                    iconColor: palette.textSecondary,
+                    hoverIconColor: palette.textPrimary,
+                    bgColor: Colors.transparent,
+                    hoverBgColor: palette.hoverBg,
+                    tooltip: translate('Minimize'),
+                    onTap: () {
+                      checkClickTime(client.id, () {
+                        windowManager.minimize();
+                      });
+                    },
+                  ),
+                ],
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
@@ -2474,16 +2519,71 @@ Widget buildConnectionCard(Client client) {
   return SizedBox.shrink(key: ValueKey(client.id));
 }
 
+class _CmDragHandle extends StatefulWidget {
+  final VoidCallback? onPointerDown;
+  final VoidCallback? onDragStart;
+  final Widget child;
+
+  const _CmDragHandle({
+    this.onPointerDown,
+    this.onDragStart,
+    required this.child,
+  });
+
+  @override
+  State<_CmDragHandle> createState() => _CmDragHandleState();
+}
+
+class _CmDragHandleState extends State<_CmDragHandle> {
+  static const double _kDragThreshold = 4.0;
+  Offset? _downPosition;
+  bool _dragStarted = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (event) {
+        if (event.buttons == kPrimaryMouseButton) {
+          _downPosition = event.position;
+          _dragStarted = false;
+          widget.onPointerDown?.call();
+        }
+      },
+      onPointerMove: (event) {
+        final down = _downPosition;
+        if (down == null || _dragStarted) return;
+        if ((event.buttons & kPrimaryMouseButton) == 0) {
+          _downPosition = null;
+          return;
+        }
+        if ((event.position - down).distance >= _kDragThreshold) {
+          _dragStarted = true;
+          widget.onDragStart?.call();
+          _startCmWindowDragging();
+        }
+      },
+      onPointerUp: (_) {
+        _downPosition = null;
+        _dragStarted = false;
+      },
+      onPointerCancel: (_) {
+        _downPosition = null;
+        _dragStarted = false;
+      },
+      child: widget.child,
+    );
+  }
+}
+
 class _CmCollapsedBadgeSurface extends StatefulWidget {
   final _CmPalette palette;
   final VoidCallback onTap;
-  final GestureDragStartCallback onPanStart;
   final Widget Function(BuildContext context, bool hovered) builder;
 
   const _CmCollapsedBadgeSurface({
     required this.palette,
     required this.onTap,
-    required this.onPanStart,
     required this.builder,
   });
 
@@ -2508,7 +2608,6 @@ class _CmCollapsedBadgeSurfaceState extends State<_CmCollapsedBadgeSurface> {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: widget.onTap,
-        onPanStart: widget.onPanStart,
         child: widget.builder(context, _hovered),
       ),
     );

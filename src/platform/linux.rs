@@ -2795,6 +2795,32 @@ mod desktop {
             }
         }
 
+        fn get_dbus_x11(&mut self) {
+            self.dbus.clear();
+            let dbus_procs = [
+                IBUS_DAEMON,
+                GNOME_GOA_DAEMON,
+                PLASMA_KDED,
+                XFCE4_PANEL,
+                XDG_DESKTOP_PORTAL,
+            ];
+            for proc in dbus_procs {
+                let dbus = get_envs_of_newest(&self.uid, proc, &[ENV_KEY_DBUS_SESSION_BUS_ADDRESS])
+                    .remove(ENV_KEY_DBUS_SESSION_BUS_ADDRESS)
+                    .unwrap_or_default();
+                if !dbus.is_empty() {
+                    self.dbus = dbus;
+                    return;
+                }
+            }
+            if self.uid != "0" && !self.uid.is_empty() {
+                let bus = format!("/run/user/{}/bus", self.uid);
+                if Path::new(&bus).exists() {
+                    self.dbus = format!("unix:path={bus}");
+                }
+            }
+        }
+
         fn get_home(&mut self) {
             self.home = "".to_string();
 
@@ -3023,6 +3049,7 @@ mod desktop {
             } else {
                 self.get_display_x11();
                 self.get_xauth_x11();
+                self.get_dbus_x11();
             }
         }
     }
@@ -3292,6 +3319,76 @@ pub fn run_cmds_privileged(cmds: &str) -> bool {
 ///
 /// # Arguments
 /// * `secs` - Number of seconds to wait before spawning
+/// Launch the main GUI from the tray inside the user's systemd manager when
+/// available so it inherits a proper desktop session (for D-Bus/polkit) and is
+/// not torn down with `rustdesk.service` during package upgrades.
+pub fn launch_gui_from_tray() -> Option<Child> {
+    let euid = unsafe { hbb_common::libc::geteuid() };
+    if euid != 0 {
+        let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(format!("/run/user/{euid}")));
+        let bus_path = runtime_dir.join("bus");
+        let exe = if is_installed() && Path::new("/usr/bin/rustdesk").is_file() {
+            Some(PathBuf::from("/usr/bin/rustdesk"))
+        } else {
+            std::env::current_exe().ok()
+        };
+        if bus_path.exists() {
+            if let Some(exe) = exe {
+                let systemd_run = if Path::new("/usr/bin/systemd-run").is_file() {
+                    "/usr/bin/systemd-run"
+                } else {
+                    "systemd-run"
+                };
+                let dbus = std::env::var("DBUS_SESSION_BUS_ADDRESS")
+                    .ok()
+                    .filter(|v| !v.is_empty())
+                    .unwrap_or_else(|| format!("unix:path={}", bus_path.to_string_lossy()));
+                let mut cmd = Command::new(systemd_run);
+                cmd.env("XDG_RUNTIME_DIR", &runtime_dir)
+                    .args(["--user", "--no-block", "--collect", "--quiet"])
+                    .arg(format!(
+                        "--setenv=XDG_RUNTIME_DIR={}",
+                        runtime_dir.to_string_lossy()
+                    ))
+                    .arg(format!("--setenv=DBUS_SESSION_BUS_ADDRESS={dbus}"));
+                for key in [
+                    "DISPLAY",
+                    "XAUTHORITY",
+                    "WAYLAND_DISPLAY",
+                    "XDG_CURRENT_DESKTOP",
+                    "DESKTOP_SESSION",
+                    "XDG_SESSION_TYPE",
+                    "HOME",
+                ] {
+                    if let Ok(val) = std::env::var(key) {
+                        if !val.is_empty() {
+                            cmd.arg(format!("--setenv={key}={val}"));
+                        }
+                    }
+                }
+                cmd.arg("--")
+                    .arg(&exe)
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null());
+                match cmd.status() {
+                    Ok(status) if status.success() => return None,
+                    Ok(status) => {
+                        log::warn!("systemd-run --user failed to launch GUI ({status}); falling back");
+                    }
+                    Err(err) => {
+                        log::debug!("systemd-run --user unavailable ({err}); falling back");
+                    }
+                }
+            }
+        }
+    }
+    crate::run_me::<&str>(vec![]).ok()
+}
+
 pub fn run_me_with(secs: u32) {
     let exe = match std::env::current_exe() {
         Ok(path) => path,

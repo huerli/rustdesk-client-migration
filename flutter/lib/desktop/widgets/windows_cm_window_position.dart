@@ -8,9 +8,53 @@ import 'package:window_size/window_size.dart' as window_size;
 Size currentCmTargetWindowSize = kCmBadgeWindowSize;
 Size lastClosedChatCmWindowSize = kCmBadgeWindowSize;
 
+bool _userMovedCmWindow = false;
 Size? _pendingCmBoundsSize;
 double _pendingCmBoundsMargin = kCmBottomRightMargin;
 bool _applyingCmBounds = false;
+
+void markCmWindowMovedByUser() {
+  _userMovedCmWindow = true;
+}
+
+Future<void> _resizeCmWindowAnchored(Size size) async {
+  if (isWindows) {
+    window_size.PlatformWindow? window;
+    try {
+      window = await window_size.getWindowInfo();
+    } catch (e) {
+      debugPrint('Failed to get the CM window screen: $e');
+    }
+    final screen = window?.screen;
+    if (window == null || screen == null) {
+      await windowManager.setSize(size);
+      return;
+    }
+    final current = await windowManager.getBounds(ignoreDevicePixelRatio: true);
+    final scaledSize = size * window.scaleFactor;
+    final frame = screen.visibleFrame;
+    final left = (current.right - scaledSize.width)
+        .clamp(frame.left, math.max(frame.left, frame.right - scaledSize.width))
+        .toDouble();
+    final top = (current.bottom - scaledSize.height)
+        .clamp(frame.top, math.max(frame.top, frame.bottom - scaledSize.height))
+        .toDouble();
+    await windowManager.setBounds(
+      Rect.fromLTWH(left, top, scaledSize.width, scaledSize.height),
+      ignoreDevicePixelRatio: true,
+    );
+    return;
+  }
+
+  final current = await windowManager.getBounds();
+  var left = current.right - size.width;
+  var top = current.bottom - size.height;
+  if (current.left >= 0 && left < 0) left = 0;
+  if (current.top >= 0 && top < 0) top = 0;
+  await windowManager.setBounds(
+    Rect.fromLTWH(left, top, size.width, size.height),
+  );
+}
 
 Future<void> setWindowsCmWindowBounds(
   Size size, {
@@ -67,22 +111,23 @@ Future<void> applyCmWindowBounds(
       final targetSize = _pendingCmBoundsSize!;
       final targetMargin = _pendingCmBoundsMargin;
       _pendingCmBoundsSize = null;
-      if (isWindows) {
+      if (_userMovedCmWindow) {
+        await _resizeCmWindowAnchored(targetSize);
+      } else if (isWindows) {
         await setWindowsCmWindowBounds(targetSize, margin: targetMargin);
       } else {
-        await windowManager.setSizeAlignment(targetSize, Alignment.bottomRight);
-        if (targetMargin > 0) {
-          try {
-            final pos = await windowManager.getPosition();
-            if (pos.dx > targetMargin && pos.dy > targetMargin) {
-              await windowManager.setPosition(
-                Offset(pos.dx - targetMargin, pos.dy - targetMargin),
-              );
-            }
-          } catch (e) {
-            debugPrint('Failed to offset CM window margin: $e');
-          }
-        }
+        // Compute bottom-right directly instead of calling getPosition() right
+        // after an async setSizeAlignment() X11 move, which can read the stale
+        // centered coordinates and pull the window back to the screen center.
+        final pos = await calcWindowPosition(targetSize, Alignment.bottomRight);
+        await windowManager.setBounds(
+          Rect.fromLTWH(
+            pos.dx - targetMargin,
+            pos.dy - targetMargin,
+            targetSize.width,
+            targetSize.height,
+          ),
+        );
       }
     }
   } finally {
