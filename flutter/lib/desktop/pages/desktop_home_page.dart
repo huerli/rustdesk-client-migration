@@ -49,7 +49,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   bool isCardClosed = false;
   String _localLanIp = '';
   String _localHostname = '';
-  bool _hideCm = true;
+  bool _hideCm = false;
   bool _lanDiscoveryEnabled = true;
   bool _narrowLocalExpanded = false;
   bool _isNarrowLayout = false;
@@ -1350,7 +1350,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     try {
       _localHostname = bind.mainGetCommonSync(key: 'local-hostname').trim();
       _localLanIp = _firstLanIp(bind.mainGetCommonSync(key: 'local-lan-ips'));
-      _hideCm = bind.mainGetOptionSync(key: 'allow-hide-cm') != 'N';
+      _hideCm = bind.mainGetOptionSync(key: 'allow-hide-cm') == 'Y';
       _lanDiscoveryEnabled = mainGetBoolOptionSync(kOptionEnableLanDiscovery);
     } catch (_) {}
     _refreshLocalLanIp();
@@ -1363,7 +1363,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
       if (tick == 1 || tick % 20 == 0) {
         await _refreshLocalLanIp();
       }
-      final nextHideCm = bind.mainGetOptionSync(key: 'allow-hide-cm') != 'N';
+      final nextHideCm = bind.mainGetOptionSync(key: 'allow-hide-cm') == 'Y';
       final nextLanDiscovery = mainGetBoolOptionSync(kOptionEnableLanDiscovery);
       if (mounted &&
           (nextHideCm != _hideCm || nextLanDiscovery != _lanDiscoveryEnabled)) {

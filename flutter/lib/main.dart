@@ -16,6 +16,7 @@ import 'package:flutter_hbb/desktop/screen/desktop_port_forward_screen.dart';
 import 'package:flutter_hbb/desktop/screen/desktop_remote_screen.dart';
 import 'package:flutter_hbb/desktop/screen/desktop_terminal_screen.dart';
 import 'package:flutter_hbb/desktop/widgets/refresh_wrapper.dart';
+import 'package:flutter_hbb/desktop/widgets/windows_cm_window_position.dart';
 import 'package:flutter_hbb/models/state_model.dart';
 import 'package:flutter_hbb/utils/multi_window_manager.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -292,7 +293,7 @@ void runConnectionManagerScreen() async {
     const DesktopServerPage(),
     MyTheme.currentThemeMode(),
   );
-  final hide = (await bind.cmGetConfig(name: "hide_cm")) != 'false';
+  final hide = (await bind.cmGetConfig(name: "hide_cm")) == 'true';
   gFFI.serverModel.hideCm = hide;
   if (hide) {
     await hideCmWindow(isStartup: true);
@@ -306,28 +307,31 @@ void runConnectionManagerScreen() async {
 
 bool _isCmReadyToShow = false;
 
-showCmWindow({bool isStartup = false}) async {
+showCmWindow({bool isStartup = false, bool forceRestore = false}) async {
   if (isStartup) {
-    WindowOptions windowOptions = getHiddenTitleBarWindowOptions(
-        size: kConnectionManagerWindowSizeClosedChat, alwaysOnTop: true);
+    final targetSize = currentCmTargetWindowSize;
+    WindowOptions windowOptions =
+        getHiddenTitleBarWindowOptions(size: targetSize, alwaysOnTop: true);
     await windowManager.waitUntilReadyToShow(windowOptions, null);
+    await windowManager.setMinimumSize(const Size(180, 36));
     bind.mainHideDock();
-    await Future.wait([
-      windowManager.show(),
-      windowManager.focus(),
-      windowManager.setOpacity(1)
-    ]);
-    // ensure initial window size to be changed
-    await windowManager.setSizeAlignment(
-        kConnectionManagerWindowSizeClosedChat, Alignment.topRight);
+    await applyCmWindowBounds(targetSize);
+    await Future.wait([windowManager.show(), windowManager.setOpacity(1)]);
+    windowOnTop(null);
     _isCmReadyToShow = true;
   } else if (_isCmReadyToShow) {
-    if (await windowManager.getOpacity() != 1) {
+    final hiddenByOpacity = await windowManager.getOpacity() != 1;
+    final minimized = forceRestore ? await windowManager.isMinimized() : false;
+    if (hiddenByOpacity || minimized) {
+      if (minimized || await windowManager.isMinimized()) {
+        await windowManager.restore();
+      }
+      await windowManager.show();
       await windowManager.setOpacity(1);
-      await windowManager.focus();
-      await windowManager.minimize(); //needed
-      await windowManager.setSizeAlignment(
-          kConnectionManagerWindowSizeClosedChat, Alignment.topRight);
+      await applyCmWindowBounds(currentCmTargetWindowSize);
+      if (forceRestore) {
+        await windowManager.focus();
+      }
       windowOnTop(null);
     }
   }
@@ -336,9 +340,10 @@ showCmWindow({bool isStartup = false}) async {
 hideCmWindow({bool isStartup = false}) async {
   if (isStartup) {
     WindowOptions windowOptions = getHiddenTitleBarWindowOptions(
-        size: kConnectionManagerWindowSizeClosedChat);
+        size: currentCmTargetWindowSize, alwaysOnTop: true);
     windowManager.setOpacity(0);
     await windowManager.waitUntilReadyToShow(windowOptions, null);
+    await windowManager.setMinimumSize(const Size(180, 36));
     bind.mainHideDock();
     await windowManager.minimize();
     await windowManager.hide();

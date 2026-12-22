@@ -2719,7 +2719,7 @@ class _SafetyIncomingCardState extends State<_SafetyIncomingCard> {
         value: gFFI.serverModel,
         child: Consumer<ServerModel>(
           builder: (context, model, _) {
-            final hideCm = bind.mainGetOptionSync(key: 'allow-hide-cm') != 'N';
+            final hideCm = bind.mainGetOptionSync(key: 'allow-hide-cm') == 'Y';
             final hideCmFixed = isOptionFixed('allow-hide-cm');
 
             final modeKeys = ['password', defaultOptionApproveMode, 'click'];

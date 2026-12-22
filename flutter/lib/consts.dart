@@ -380,8 +380,11 @@ extension StringExtension on String {
   String get nonBreaking => replaceAll(' ', String.fromCharCode($nbsp));
 }
 
-const Size kConnectionManagerWindowSizeClosedChat = Size(300, 490);
-const Size kConnectionManagerWindowSizeOpenChat = Size(700, 490);
+const Size kCmBadgeWindowSize = Size(216, 44);
+const Size kCmBadgeMultiWindowSize = Size(240, 44);
+const Size kConnectionManagerWindowSizeClosedChat = Size(304, 96);
+const Size kConnectionManagerWindowSizeOpenChat = Size(580, 320);
+const double kCmBottomRightMargin = 12.0;
 // Tabbar transition duration, now we remove the duration
 const Duration kTabTransitionDuration = Duration.zero;
 const double kEmptyMarginTop = 50;

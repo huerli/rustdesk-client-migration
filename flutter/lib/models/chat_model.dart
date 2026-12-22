@@ -322,36 +322,29 @@ class ChatModel with ChangeNotifier {
   toggleCMSidePage() async {
     if (_togglingCMSidePage) return false;
     _togglingCMSidePage = true;
-    if (_isShowCMSidePage) {
-      _isShowCMSidePage = !_isShowCMSidePage;
-      notifyListeners();
-      await windowManager.show();
-      if (isWindows) {
-        await setWindowsCmWindowBounds(kConnectionManagerWindowSizeClosedChat);
+    try {
+      if (_isShowCMSidePage) {
+        _isShowCMSidePage = false;
+        notifyListeners();
+        await windowManager.show();
+        await applyCmWindowBounds(lastClosedChatCmWindowSize);
       } else {
-        await windowManager.setSizeAlignment(
-            kConnectionManagerWindowSizeClosedChat, Alignment.topRight);
+        final currentSelectedTab =
+            gFFI.serverModel.tabController.state.value.selectedTabInfo;
+        final client = parent.target?.serverModel.clients.firstWhereOrNull(
+            (client) => client.id.toString() == currentSelectedTab.key);
+        if (client != null) {
+          client.unreadChatMessageCount.value = 0;
+        }
+        requestChatInputFocus();
+        _isShowCMSidePage = true;
+        notifyListeners();
+        await windowManager.show();
+        await applyCmWindowBounds(kConnectionManagerWindowSizeOpenChat);
       }
-    } else {
-      final currentSelectedTab =
-          gFFI.serverModel.tabController.state.value.selectedTabInfo;
-      final client = parent.target?.serverModel.clients.firstWhereOrNull(
-          (client) => client.id.toString() == currentSelectedTab.key);
-      if (client != null) {
-        client.unreadChatMessageCount.value = 0;
-      }
-      requestChatInputFocus();
-      await windowManager.show();
-      if (isWindows) {
-        await setWindowsCmWindowBounds(kConnectionManagerWindowSizeOpenChat);
-      } else {
-        await windowManager.setSizeAlignment(
-            kConnectionManagerWindowSizeOpenChat, Alignment.topRight);
-      }
-      _isShowCMSidePage = !_isShowCMSidePage;
-      notifyListeners();
+    } finally {
+      _togglingCMSidePage = false;
     }
-    _togglingCMSidePage = false;
   }
 
   changeCurrentKey(MessageKey key) {
@@ -388,7 +381,7 @@ class ChatModel with ChangeNotifier {
     }
     if (text.isEmpty) return;
     if (desktopType == DesktopType.cm) {
-      await showCmWindow();
+      await showCmWindow(forceRestore: true);
     }
     String? peerId;
     if (id == clientModeID) {

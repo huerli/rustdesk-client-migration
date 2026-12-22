@@ -33,7 +33,7 @@ class ServerModel with ChangeNotifier {
   bool _fileOk = false;
   bool _clipboardOk = false;
   bool _showElevation = false;
-  bool hideCm = true;
+  bool hideCm = false;
   int _connectStatus = 0; // Rendezvous Server status
   String _verificationMethod = "";
   String _temporaryPasswordLength = "";
@@ -142,7 +142,7 @@ class ServerModel with ChangeNotifier {
     _serverId = IDTextEditingController(text: _emptyIdShow);
 
     if (!isTest && desktopType != DesktopType.cm) {
-      hideCm = bind.mainGetOptionSync(key: 'allow-hide-cm') != 'N';
+      hideCm = bind.mainGetOptionSync(key: 'allow-hide-cm') == 'Y';
     }
 
     timerCallback() async {
@@ -155,7 +155,7 @@ class ServerModel with ChangeNotifier {
       }
 
       if (desktopType == DesktopType.cm) {
-        hideCm = (await bind.cmGetConfig(name: "hide_cm")) != 'false';
+        hideCm = (await bind.cmGetConfig(name: "hide_cm")) == 'true';
         final res = await bind.cmCheckClientsLength(length: _clients.length);
         if (res != null) {
           debugPrint("clients not match!");
@@ -239,7 +239,7 @@ class ServerModel with ChangeNotifier {
     final approveMode = await bind.mainGetOption(key: kOptionApproveMode);
     final numericOneTimePassword =
         await mainGetBoolOption(kOptionAllowNumericOneTimePassword);
-    final newHideCm = (await bind.mainGetOption(key: 'allow-hide-cm')) != 'N';
+    final newHideCm = (await bind.mainGetOption(key: 'allow-hide-cm')) == 'Y';
     if (_approveMode != approveMode) {
       _approveMode = approveMode;
       update = true;
@@ -559,7 +559,8 @@ class ServerModel with ChangeNotifier {
       }
       if (desktopType == DesktopType.cm) {
         if (shouldShowCmWindow) {
-          showCmWindow();
+          showCmWindow(
+              forceRestore: !client.authorized || client.incomingVoiceCall);
         } else {
           cmHiddenTimer?.cancel();
           cmHiddenTimer = null;
@@ -589,15 +590,8 @@ class ServerModel with ChangeNotifier {
         hideCmWindow();
       }
     });
-    // Only do the hidden task when on Desktop and CM is not configured to stay hidden.
     cmHiddenTimer?.cancel();
     cmHiddenTimer = null;
-    if (client.authorized && isDesktop && !hideCm) {
-      cmHiddenTimer = Timer(const Duration(seconds: 3), () {
-        if (shouldShowCmWindow && !hideCm) windowManager.minimize();
-        cmHiddenTimer = null;
-      });
-    }
     parent.target?.chatModel
         .updateConnIdOfKey(MessageKey(client.peerId, client.id));
   }
@@ -782,7 +776,7 @@ class ServerModel with ChangeNotifier {
             // Has incoming phone call, let's set the window on top.
             Future.delayed(Duration.zero, () {
               if (desktopType == DesktopType.cm) {
-                showCmWindow();
+                showCmWindow(forceRestore: true);
               } else {
                 windowOnTop(null);
               }
