@@ -318,6 +318,12 @@ class ChatModel with ChangeNotifier {
     await toggleCMSidePage();
   }
 
+  void closeCMSidePageSilently() {
+    if (!_isShowCMSidePage) return;
+    _isShowCMSidePage = false;
+    notifyListeners();
+  }
+
   var _togglingCMSidePage = false; // protect order for await
   toggleCMSidePage() async {
     if (_togglingCMSidePage) return false;
@@ -381,6 +387,9 @@ class ChatModel with ChangeNotifier {
     }
     if (text.isEmpty) return;
     if (desktopType == DesktopType.cm) {
+      if (session.serverModel.cmDockedInTopBar) {
+        session.serverModel.setCmTopBarCardVisible(true);
+      }
       await showCmWindow(forceRestore: true);
     }
     String? peerId;

@@ -1,6 +1,7 @@
 #include "my_application.h"
 
 #include "bump_mouse.h"
+#include "cm_status_bar.h"
 
 #include <flutter_linux/flutter_linux.h>
 #ifdef GDK_WINDOWING_X11
@@ -18,6 +19,7 @@ struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
   FlMethodChannel* host_channel;
+  CmStatusBar* cm_status_bar;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
@@ -283,6 +285,10 @@ static void my_application_activate(GApplication* application) {
     self,
     nullptr);
 
+  if (gIsConnectionManager) {
+    self->cm_status_bar = cm_status_bar_new(self->host_channel);
+  }
+
   // Forward side mouse button events (back/forward) to Dart on the main window.
   FlMethodChannel* side_channel = side_buttons_create_channel(fl_view_get_engine(view));
   side_buttons_init_for_window(window, side_channel);
@@ -316,6 +322,10 @@ static gboolean my_application_local_command_line(GApplication* application, gch
 // Implements GObject::dispose.
 static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
+  if (self->cm_status_bar != nullptr) {
+    cm_status_bar_destroy(self->cm_status_bar);
+    self->cm_status_bar = nullptr;
+  }
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
   g_clear_object(&self->host_channel);
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);
@@ -454,6 +464,18 @@ void host_channel_call_handler(FlMethodChannel* channel, FlMethodCall* method_ca
       g_warning("Failed to send Flutter Platform Channel response: %s", error->message);
       g_error_free(error);
     }
+  } else if (strcmp(fl_method_call_get_name(method_call), "initCmStatusBar") == 0) {
+    MyApplication* self = MY_APPLICATION(user_data);
+    cm_status_bar_handle_init(self != nullptr ? self->cm_status_bar : nullptr,
+                              method_call);
+  } else if (strcmp(fl_method_call_get_name(method_call), "updateCmStatusBar") == 0) {
+    MyApplication* self = MY_APPLICATION(user_data);
+    cm_status_bar_handle_update(self != nullptr ? self->cm_status_bar : nullptr,
+                                method_call);
+  } else if (strcmp(fl_method_call_get_name(method_call), "clearCmStatusBar") == 0) {
+    MyApplication* self = MY_APPLICATION(user_data);
+    cm_status_bar_handle_clear(self != nullptr ? self->cm_status_bar : nullptr,
+                               method_call);
   } else {
     g_autoptr(FlMethodResponse) response = FL_METHOD_RESPONSE(fl_method_not_implemented_response_new());
     fl_method_call_respond(method_call, response, nullptr);

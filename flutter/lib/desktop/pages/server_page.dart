@@ -10,6 +10,7 @@ import 'package:flutter_hbb/common/widgets/audio_input.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';
 import 'package:flutter_hbb/desktop/widgets/windows_cm_window_position.dart';
+import 'package:flutter_hbb/main.dart';
 import 'package:flutter_hbb/models/chat_model.dart';
 import 'package:flutter_hbb/models/cm_file_model.dart';
 import 'package:flutter_hbb/utils/platform_channel.dart';
@@ -199,6 +200,9 @@ class _DesktopServerPageState extends State<DesktopServerPage>
 
   @override
   void onWindowClose() {
+    if (isLinux) {
+      _kLinuxHostChannel.invokeMethod('clearCmStatusBar').catchError((_) {});
+    }
     // Other platforms keep the old behaviour exactly: the ambiguity this guards against is a
     // Linux session logout, which closes every window in the session.
     final byOperator = _cmClosedByOperator || !isLinux;
@@ -280,6 +284,9 @@ class ConnectionManagerState extends State<ConnectionManager>
   bool _suppressNextBadgeTap = false;
   Size? _lastRequestedWindowSize;
   int? _lastSyncedClientId;
+  bool _topBarPushInFlight = false;
+  bool _topBarPushPending = false;
+  Worker? _tabSelectionWorker;
 
   final ScrollController _sessionStripScrollController = ScrollController();
   final ScrollController _cardScrollController = ScrollController();
@@ -301,6 +308,9 @@ class ConnectionManagerState extends State<ConnectionManager>
         if (!mounted) return;
         client.unreadChatMessageCount.value = 0;
         gFFI.chatModel.showChatPage(MessageKey(client.peerId, client.id));
+        if (isLinux) {
+          _pushLinuxTopBarState();
+        }
       });
     }
     windowManager.setTitle(getWindowNameWithId(client.peerId));
@@ -324,12 +334,28 @@ class ConnectionManagerState extends State<ConnectionManager>
     gFFI.serverModel.updateClientState();
     WidgetsBinding.instance.addObserver(this);
 
+    if (isLinux) {
+      _kLinuxHostChannel.setMethodCallHandler(_handleLinuxHostChannelCall);
+      gFFI.serverModel.addListener(_onModelChangedForTopBar);
+      gFFI.chatModel.addListener(_onModelChangedForTopBar);
+      _tabSelectionWorker = ever(
+        gFFI.serverModel.tabController.state,
+        (_) => _pushLinuxTopBarState(),
+      );
+      _pushLinuxTopBarState();
+    }
+
     _elapsedTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted) return;
       final hasAuthorizedActive =
           gFFI.serverModel.clients.any((c) => c.authorized && !c.disconnected);
       if (hasAuthorizedActive) {
-        setState(() {});
+        if (isLinux) {
+          _pushLinuxTopBarState();
+        }
+        if (!isLinux || gFFI.serverModel.shouldShowCmWindow) {
+          setState(() {});
+        }
       }
     });
   }
@@ -347,6 +373,14 @@ class ConnectionManagerState extends State<ConnectionManager>
 
   @override
   void dispose() {
+    if (isLinux) {
+      _kLinuxHostChannel.setMethodCallHandler(null);
+      gFFI.serverModel.removeListener(_onModelChangedForTopBar);
+      gFFI.chatModel.removeListener(_onModelChangedForTopBar);
+      _tabSelectionWorker?.dispose();
+      _tabSelectionWorker = null;
+      _kLinuxHostChannel.invokeMethod('clearCmStatusBar').catchError((_) {});
+    }
     if (gFFI.serverModel.tabController.onSelected == _onTabSelected) {
       gFFI.serverModel.tabController.onSelected = null;
     }
@@ -515,6 +549,499 @@ class ConnectionManagerState extends State<ConnectionManager>
     return 42.0;
   }
 
+  void _onModelChangedForTopBar() {
+    if (!mounted || !isLinux) return;
+    _pushLinuxTopBarState();
+  }
+
+  String _truncateTopBarName(String raw) {
+    final trimmed = raw.trim();
+    final runes = trimmed.runes.toList();
+    if (runes.length <= 16) return trimmed;
+    return '${String.fromCharCodes(runes.take(15))}…';
+  }
+
+  Size _computeExpandedCardSize({
+    required Client activeClient,
+    required ServerModel serverModel,
+    required List<_PermissionItem> permItems,
+    required bool showPermsPanel,
+    required bool showSessionStrip,
+    required bool canElevate,
+  }) {
+    double height = isWindows ? 8.0 : 3.0;
+    if (showSessionStrip) {
+      height += 30.0;
+    }
+    height += 46.0;
+    if (showPermsPanel) {
+      height += _computePermsPanelHeight(permItems.length);
+    }
+    height += _computeContextualStripHeight(
+      activeClient,
+      serverModel,
+      canElevate,
+    );
+    height += _computeBottomBarHeight(activeClient);
+    return Size(
+      kConnectionManagerWindowSizeClosedChat.width,
+      height,
+    );
+  }
+
+  Future<void> _expandFromTopBar() async {
+    if (!mounted) return;
+    final serverModel = gFFI.serverModel;
+    final activeClient = _resolveActiveClient(serverModel);
+    if (activeClient != null) {
+      final supportsPerms = _supportsPermissions(activeClient);
+      final permItems = supportsPerms
+          ? _buildPermissionItems(activeClient)
+          : const <_PermissionItem>[];
+      final showPermsPanel =
+          _permsExpanded && supportsPerms && !activeClient.disconnected;
+      final canElevate = bind.cmCanElevate();
+      final targetSize = gFFI.chatModel.isShowCMSidePage
+          ? kConnectionManagerWindowSizeOpenChat
+          : _computeExpandedCardSize(
+              activeClient: activeClient,
+              serverModel: serverModel,
+              permItems: permItems,
+              showPermsPanel: showPermsPanel,
+              showSessionStrip: serverModel.clients.length > 1,
+              canElevate: canElevate,
+            );
+      currentCmTargetWindowSize = targetSize;
+      if (targetSize.width < kConnectionManagerWindowSizeOpenChat.width) {
+        lastClosedChatCmWindowSize = targetSize;
+      }
+      _lastRequestedWindowSize = null;
+    }
+    setState(() {
+      _cardExpanded = true;
+    });
+    serverModel.setCmTopBarCardVisible(true);
+    await showCmWindow(forceRestore: true);
+    _pushLinuxTopBarState();
+  }
+
+  Future<void> _collapseToTopBar() async {
+    if (!mounted) return;
+    gFFI.chatModel.closeCMSidePageSilently();
+    setState(() {
+      _cardExpanded = false;
+      _permsExpanded = false;
+    });
+    gFFI.serverModel.setCmTopBarCardVisible(false);
+    await hideCmWindow();
+    _pushLinuxTopBarState();
+  }
+
+  Future<void> _openChatFromTopBar(Client client) async {
+    if (!mounted) return;
+    currentCmTargetWindowSize = kConnectionManagerWindowSizeOpenChat;
+    _lastRequestedWindowSize = null;
+    setState(() {
+      _cardExpanded = true;
+    });
+    gFFI.serverModel.setCmTopBarCardVisible(true);
+    if (client.type_() == ClientType.file) {
+      if (!gFFI.chatModel.isShowCMSidePage) {
+        await gFFI.chatModel.toggleCMFilePage();
+      }
+    } else {
+      await gFFI.chatModel.showChatPage(MessageKey(client.peerId, client.id));
+    }
+    await showCmWindow(forceRestore: true);
+    _pushLinuxTopBarState();
+  }
+
+  Future<dynamic> _handleLinuxHostChannelCall(MethodCall call) async {
+    if (!mounted) return null;
+    if (call.method == 'onCmStatusBarAvailabilityChanged') {
+      final available = call.arguments == true;
+      final serverModel = gFFI.serverModel;
+      serverModel.setCmDockedInTopBar(available);
+      setCmWindowTopRightAnchor(available);
+      if (available) {
+        if (!serverModel.shouldShowCmWindow) {
+          await hideCmWindow();
+        }
+        _pushLinuxTopBarState();
+      } else {
+        if (serverModel.clients.isNotEmpty && serverModel.shouldShowCmWindow) {
+          await showCmWindow(forceRestore: false);
+        }
+      }
+      return null;
+    }
+    if (call.method == 'onCmStatusBarAction') {
+      final args = call.arguments;
+      final action = args is Map ? args['action']?.toString() ?? '' : '';
+      if (action.isEmpty) return null;
+      _handleTopBarAction(action);
+      return null;
+    }
+    return null;
+  }
+
+  void _handleTopBarAction(String action) {
+    final serverModel = gFFI.serverModel;
+    final clients = serverModel.clients;
+    final activeClient = _resolveActiveClient(serverModel);
+    if (clients.isEmpty || activeClient == null) return;
+
+    final hasPendingAttention = clients.any(
+      (c) => (!c.authorized && !c.disconnected) || c.incomingVoiceCall,
+    );
+
+    if (action == 'toggle_card') {
+      checkClickTime(activeClient.id, () {
+        if (!mounted) return;
+        if (serverModel.shouldShowCmWindow && !hasPendingAttention) {
+          _collapseToTopBar();
+        } else {
+          _expandFromTopBar();
+        }
+      });
+      return;
+    }
+
+    if (action == 'open_chat') {
+      checkClickTime(activeClient.id, () {
+        if (!mounted) return;
+        _openChatFromTopBar(activeClient);
+      });
+      return;
+    }
+
+    if (action.startsWith('select_session:')) {
+      final targetId = int.tryParse(action.substring('select_session:'.length));
+      if (targetId == null) return;
+      final idx = clients.indexWhere((c) => c.id == targetId);
+      if (idx < 0) return;
+      checkClickTime(targetId, () {
+        if (!mounted) return;
+        _selectSession(serverModel, idx, clients[idx]);
+        _pushLinuxTopBarState();
+      });
+      return;
+    }
+
+    if (action.startsWith('toggle_perm:')) {
+      if (!_canModifyPermission) return;
+      final rest = action.substring('toggle_perm:'.length);
+      final sep = rest.indexOf(':');
+      if (sep <= 0) return;
+      final targetId = int.tryParse(rest.substring(0, sep));
+      final permKey = rest.substring(sep + 1);
+      if (targetId == null || permKey.isEmpty) return;
+      final client = clients.firstWhereOrNull((c) => c.id == targetId);
+      if (client == null || client.disconnected) return;
+      final permItem = _buildPermissionItems(client)
+          .firstWhereOrNull((item) => item.key == permKey);
+      if (permItem == null) return;
+      checkClickTime(client.id, () {
+        if (!mounted) return;
+        final next = !permItem.enabled;
+        bind.cmSwitchPermission(
+          connId: client.id,
+          name: permItem.key,
+          enabled: next,
+        );
+        setState(() {
+          permItem.setEnabled(next);
+        });
+        _pushLinuxTopBarState();
+      });
+      return;
+    }
+
+    if (action.startsWith('disconnect:')) {
+      final targetId = int.tryParse(action.substring('disconnect:'.length));
+      if (targetId == null) return;
+      checkClickTime(targetId, () {
+        bind.cmCloseConnection(connId: targetId);
+      });
+      return;
+    }
+
+    if (action.startsWith('remove_disconnected:')) {
+      final targetId =
+          int.tryParse(action.substring('remove_disconnected:'.length));
+      if (targetId == null) return;
+      checkClickTime(targetId, () async {
+        await bind.cmRemoveDisconnectedConnection(connId: targetId);
+        if (await bind.cmGetClientsLength() == 0) {
+          windowManager.close();
+        }
+      });
+      return;
+    }
+
+    if (action == 'disconnect_all') {
+      checkClickTime(activeClient.id, () async {
+        _cmClosedByOperator = true;
+        await serverModel.closeAll(byOperator: true);
+        windowManager.close();
+      });
+    }
+  }
+
+  Map<String, dynamic> _buildLinuxTopBarPayload() {
+    final serverModel = gFFI.serverModel;
+    final clients = serverModel.clients;
+    _syncElapsedTimers(clients);
+    final activeClient = _resolveActiveClient(serverModel);
+    if (clients.isEmpty || activeClient == null) {
+      return {
+        'visible': false,
+        'label': '',
+        'icon': 'disconnected',
+        'menu': const <Map<String, dynamic>>[],
+      };
+    }
+
+    final hasPendingAuth =
+        clients.any((c) => !c.authorized && !c.disconnected);
+    final hasIncomingVoice = clients.any((c) => c.incomingVoiceCall);
+    final hasPendingAttention = hasPendingAuth || hasIncomingVoice;
+    final visible = !serverModel.hideCm || hasPendingAttention;
+
+    var totalUnread = 0;
+    for (final c in clients) {
+      totalUnread += c.unreadChatMessageCount.value;
+    }
+
+    final String iconKind;
+    if (hasPendingAuth) {
+      iconKind = 'pending';
+    } else if (hasIncomingVoice || activeClient.inVoiceCall) {
+      iconKind = 'voice';
+    } else if (activeClient.disconnected) {
+      iconKind = 'disconnected';
+    } else if (totalUnread > 0) {
+      iconKind = 'connected_unread';
+    } else {
+      iconKind = 'connected';
+    }
+
+    final displayName =
+        activeClient.name.isNotEmpty ? activeClient.name : activeClient.peerId;
+    final shortName = _truncateTopBarName(displayName);
+    final extraSuffix = clients.length > 1 ? ' +${clients.length - 1}' : '';
+    final String statusText;
+    if (hasPendingAuth) {
+      statusText = translate('Waiting').replaceAll(RegExp(r'\.{2,}$'), '');
+    } else if (hasIncomingVoice) {
+      statusText = translate('Voice call');
+    } else if (activeClient.disconnected) {
+      statusText = translate('Disconnected');
+    } else {
+      statusText = _formatElapsed(activeClient);
+    }
+    final label = '$shortName$extraSuffix  $statusText';
+
+    final menu = <Map<String, dynamic>>[];
+    final typeBadge = _clientTypeBadgeText(activeClient);
+    final headerText = typeBadge != null
+        ? '$displayName · ${activeClient.peerId} ($typeBadge)'
+        : '$displayName · ${activeClient.peerId}';
+    menu.add({
+      'id': 1,
+      'action': '',
+      'label': headerText,
+      'type': 'standard',
+      'enabled': false,
+      'toggleType': '',
+      'toggleState': -1,
+    });
+
+    if (clients.length > 1) {
+      menu.add({
+        'id': 2,
+        'action': '',
+        'label': '',
+        'type': 'separator',
+        'enabled': true,
+        'toggleType': '',
+        'toggleState': -1,
+      });
+      for (var i = 0; i < clients.length; i++) {
+        final c = clients[i];
+        final cName = c.name.isNotEmpty ? c.name : c.peerId;
+        menu.add({
+          'id': 100 + i,
+          'action': 'select_session:${c.id}',
+          'label': '$cName (${c.peerId})',
+          'type': 'standard',
+          'enabled': true,
+          'toggleType': 'radio',
+          'toggleState': c.id == activeClient.id ? 1 : 0,
+        });
+      }
+    }
+
+    menu.add({
+      'id': 9,
+      'action': '',
+      'label': '',
+      'type': 'separator',
+      'enabled': true,
+      'toggleType': '',
+      'toggleState': -1,
+    });
+
+    final cardShown = serverModel.shouldShowCmWindow;
+    menu.add({
+      'id': 10,
+      'action': 'toggle_card',
+      'label': cardShown && !hasPendingAttention
+          ? translate('Minimize')
+          : translate('Open panel'),
+      'type': 'standard',
+      'enabled': true,
+      'toggleType': '',
+      'toggleState': -1,
+    });
+
+    final clientType = activeClient.type_();
+    final showChatOrFileBtn = activeClient.authorized &&
+        !activeClient.disconnected &&
+        (clientType == ClientType.remote ||
+            clientType == ClientType.file ||
+            clientType == ClientType.camera);
+    if (showChatOrFileBtn) {
+      final baseChatLabel = clientType == ClientType.file
+          ? translate('Transfer file')
+          : translate('Chat');
+      final unread = activeClient.unreadChatMessageCount.value;
+      menu.add({
+        'id': 11,
+        'action': 'open_chat',
+        'label': unread > 0 ? '$baseChatLabel ($unread)' : baseChatLabel,
+        'type': 'standard',
+        'enabled': true,
+        'toggleType': '',
+        'toggleState': -1,
+      });
+    }
+
+    final supportsPerms = _supportsPermissions(activeClient);
+    if (supportsPerms && !activeClient.disconnected) {
+      final permItems = _buildPermissionItems(activeClient);
+      if (permItems.isNotEmpty) {
+        final enabledCount = permItems.where((p) => p.enabled).length;
+        menu.add({
+          'id': 12,
+          'action': '',
+          'label': '',
+          'type': 'separator',
+          'enabled': true,
+          'toggleType': '',
+          'toggleState': -1,
+        });
+        menu.add({
+          'id': 20,
+          'action': '',
+          'label':
+              '${translate('Permissions')} ($enabledCount/${permItems.length})',
+          'type': 'submenu',
+          'enabled': true,
+          'toggleType': '',
+          'toggleState': -1,
+          'children': [
+            for (var i = 0; i < permItems.length; i++)
+              {
+                'id': 200 + i,
+                'action': 'toggle_perm:${activeClient.id}:${permItems[i].key}',
+                'label': permItems[i].label,
+                'type': 'standard',
+                'enabled': _canModifyPermission,
+                'toggleType': 'checkmark',
+                'toggleState': permItems[i].enabled ? 1 : 0,
+              },
+          ],
+        });
+      }
+    }
+
+    menu.add({
+      'id': 29,
+      'action': '',
+      'label': '',
+      'type': 'separator',
+      'enabled': true,
+      'toggleType': '',
+      'toggleState': -1,
+    });
+
+    if (activeClient.disconnected) {
+      menu.add({
+        'id': 30,
+        'action': 'remove_disconnected:${activeClient.id}',
+        'label': translate('Close'),
+        'type': 'standard',
+        'enabled': true,
+        'toggleType': '',
+        'toggleState': -1,
+      });
+    } else {
+      menu.add({
+        'id': 30,
+        'action': 'disconnect:${activeClient.id}',
+        'label': translate('Disconnect'),
+        'type': 'standard',
+        'enabled': true,
+        'toggleType': '',
+        'toggleState': -1,
+      });
+    }
+
+    if (clients.length > 1) {
+      final allLabel = translate('Disconnect all devices?')
+          .replaceAll(RegExp(r'[？?]\s*$'), '');
+      menu.add({
+        'id': 31,
+        'action': 'disconnect_all',
+        'label': allLabel,
+        'type': 'standard',
+        'enabled': true,
+        'toggleType': '',
+        'toggleState': -1,
+      });
+    }
+
+    return {
+      'visible': visible,
+      'label': label,
+      'icon': iconKind,
+      'menu': menu,
+    };
+  }
+
+  void _pushLinuxTopBarState() {
+    if (!isLinux || !mounted) return;
+    if (_topBarPushInFlight) {
+      _topBarPushPending = true;
+      return;
+    }
+    _topBarPushInFlight = true;
+    final payload = _buildLinuxTopBarPayload();
+    _kLinuxHostChannel
+        .invokeMethod('updateCmStatusBar', payload)
+        .catchError((e) {
+      debugPrint('updateCmStatusBar failed: $e');
+      return null;
+    }).whenComplete(() {
+      _topBarPushInFlight = false;
+      if (_topBarPushPending && mounted) {
+        _topBarPushPending = false;
+        _pushLinuxTopBarState();
+      }
+    });
+  }
+
   void _scheduleWindowResizeIfNeeded(Size targetSize) {
     if (_lastRequestedWindowSize == targetSize) return;
     _lastRequestedWindowSize = targetSize;
@@ -622,7 +1149,8 @@ class ConnectionManagerState extends State<ConnectionManager>
         (c) => (!c.authorized && !c.disconnected) || c.incomingVoiceCall,
       );
       final isChatOpen = chatModel.isShowCMSidePage;
-      final showAsCollapsedBadge = !_cardExpanded &&
+      final showAsCollapsedBadge = !serverModel.cmDockedInTopBar &&
+          !_cardExpanded &&
           !isChatOpen &&
           !hasPendingAttention &&
           activeClient.authorized &&
@@ -644,28 +1172,25 @@ class ConnectionManagerState extends State<ConnectionManager>
       } else if (isChatOpen) {
         targetWindowSize = kConnectionManagerWindowSizeOpenChat;
       } else {
-        // Account for outer border plus Win32 hidden-titlebar non-client inset.
-        double height = isWindows ? 8.0 : 3.0;
-        if (showSessionStrip) {
-          height += 30.0;
-        }
-        height += 46.0; // Top identity row.
-        if (showPermsPanel) {
-          height += _computePermsPanelHeight(permItems.length);
-        }
-        height += _computeContextualStripHeight(
-          activeClient,
-          serverModel,
-          canElevate,
-        );
-        height += _computeBottomBarHeight(activeClient);
-        targetWindowSize = Size(
-          kConnectionManagerWindowSizeClosedChat.width,
-          height,
+        targetWindowSize = _computeExpandedCardSize(
+          activeClient: activeClient,
+          serverModel: serverModel,
+          permItems: permItems,
+          showPermsPanel: showPermsPanel,
+          showSessionStrip: showSessionStrip,
+          canElevate: canElevate,
         );
       }
 
-      _scheduleWindowResizeIfNeeded(targetWindowSize);
+      if (!serverModel.cmDockedInTopBar || serverModel.shouldShowCmWindow) {
+        _scheduleWindowResizeIfNeeded(targetWindowSize);
+      } else {
+        currentCmTargetWindowSize = targetWindowSize;
+        if (targetWindowSize.width <
+            kConnectionManagerWindowSizeOpenChat.width) {
+          lastClosedChatCmWindowSize = targetWindowSize;
+        }
+      }
 
       return Listener(
         onPointerDown: pointerHandler,
@@ -1337,14 +1862,23 @@ class ConnectionManagerState extends State<ConnectionManager>
                     _CmIconButton(
                       size: 26,
                       borderRadius: 6,
-                      icon: Icons.keyboard_arrow_down_rounded,
+                      icon: gFFI.serverModel.cmDockedInTopBar
+                          ? Icons.keyboard_arrow_up_rounded
+                          : Icons.keyboard_arrow_down_rounded,
                       iconSize: 16,
                       iconColor: palette.textSecondary,
                       hoverIconColor: palette.textPrimary,
                       bgColor: Colors.transparent,
                       hoverBgColor: palette.hoverBg,
+                      tooltip: gFFI.serverModel.cmDockedInTopBar
+                          ? translate('Minimize')
+                          : null,
                       onTap: () {
                         checkClickTime(client.id, () {
+                          if (gFFI.serverModel.cmDockedInTopBar) {
+                            _collapseToTopBar();
+                            return;
+                          }
                           if (isChatOpen && gFFI.chatModel.isShowCMSidePage) {
                             gFFI.chatModel.toggleCMSidePage();
                           }
@@ -1357,24 +1891,26 @@ class ConnectionManagerState extends State<ConnectionManager>
                         });
                       },
                     ),
-                    const SizedBox(width: 2),
+                    if (!gFFI.serverModel.cmDockedInTopBar)
+                      const SizedBox(width: 2),
                   ],
-                  _CmIconButton(
-                    size: 26,
-                    borderRadius: 6,
-                    icon: Icons.remove_rounded,
-                    iconSize: 15,
-                    iconColor: palette.textSecondary,
-                    hoverIconColor: palette.textPrimary,
-                    bgColor: Colors.transparent,
-                    hoverBgColor: palette.hoverBg,
-                    tooltip: translate('Minimize'),
-                    onTap: () {
-                      checkClickTime(client.id, () {
-                        windowManager.minimize();
-                      });
-                    },
-                  ),
+                  if (!gFFI.serverModel.cmDockedInTopBar || !canCollapse)
+                    _CmIconButton(
+                      size: 26,
+                      borderRadius: 6,
+                      icon: Icons.remove_rounded,
+                      iconSize: 15,
+                      iconColor: palette.textSecondary,
+                      hoverIconColor: palette.textPrimary,
+                      bgColor: Colors.transparent,
+                      hoverBgColor: palette.hoverBg,
+                      tooltip: translate('Minimize'),
+                      onTap: () {
+                        checkClickTime(client.id, () {
+                          windowManager.minimize();
+                        });
+                      },
+                    ),
                 ],
               ),
             ),
@@ -1575,6 +2111,9 @@ class ConnectionManagerState extends State<ConnectionManager>
                       setState(() {
                         item.setEnabled(next);
                       });
+                      if (isLinux) {
+                        _pushLinuxTopBarState();
+                      }
                     }
                   });
                 }
@@ -2065,6 +2604,9 @@ class ConnectionManagerState extends State<ConnectionManager>
                         onTap: () {
                           checkClickTime(client.id, () {
                             serverModel.sendLoginResponse(client, true);
+                            if (serverModel.cmDockedInTopBar) {
+                              serverModel.setCmTopBarCardVisible(false);
+                            }
                             if (mounted) {
                               setState(() {
                                 _cardExpanded = false;
@@ -2104,6 +2646,9 @@ class ConnectionManagerState extends State<ConnectionManager>
                               serverModel.sendLoginResponse(client, true);
                               serverModel.setShowElevation(false);
                               bind.cmElevatePortable(connId: client.id);
+                              if (serverModel.cmDockedInTopBar) {
+                                serverModel.setCmTopBarCardVisible(false);
+                              }
                               if (mounted) {
                                 setState(() {
                                   _cardExpanded = false;

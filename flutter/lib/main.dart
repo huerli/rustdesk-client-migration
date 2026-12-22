@@ -295,7 +295,12 @@ void runConnectionManagerScreen() async {
   );
   final hide = (await bind.cmGetConfig(name: "hide_cm")) == 'true';
   gFFI.serverModel.hideCm = hide;
-  if (hide) {
+  if (isLinux) {
+    final docked = await initLinuxCmStatusBar();
+    gFFI.serverModel.setCmDockedInTopBar(docked);
+    setCmWindowTopRightAnchor(docked);
+  }
+  if (!gFFI.serverModel.shouldShowCmWindow) {
     await hideCmWindow(isStartup: true);
   } else {
     await showCmWindow(isStartup: true);
@@ -303,6 +308,17 @@ void runConnectionManagerScreen() async {
   setResizable(false);
   // Start the uni links handler and redirect links to Native, not for Flutter.
   listenUniLinks(handleByFlutter: false);
+}
+
+Future<bool> initLinuxCmStatusBar() async {
+  if (!isLinux) return false;
+  try {
+    const channel = MethodChannel('org.rustdesk.rustdesk/host');
+    return await channel.invokeMethod<bool>('initCmStatusBar') == true;
+  } catch (e) {
+    debugPrint('initCmStatusBar failed: $e');
+    return false;
+  }
 }
 
 bool _isCmReadyToShow = false;
@@ -321,14 +337,16 @@ showCmWindow({bool isStartup = false, bool forceRestore = false}) async {
     _isCmReadyToShow = true;
   } else if (_isCmReadyToShow) {
     final hiddenByOpacity = await windowManager.getOpacity() != 1;
+    final hiddenByVisibility =
+        isLinux && gFFI.serverModel.cmDockedInTopBar && !(await windowManager.isVisible());
     final minimized = forceRestore ? await windowManager.isMinimized() : false;
-    if (hiddenByOpacity || minimized) {
+    if (hiddenByOpacity || hiddenByVisibility || minimized) {
       if (minimized || await windowManager.isMinimized()) {
         await windowManager.restore();
       }
       await windowManager.show();
-      await windowManager.setOpacity(1);
       await applyCmWindowBounds(currentCmTargetWindowSize);
+      await windowManager.setOpacity(1);
       if (forceRestore) {
         await windowManager.focus();
       }
@@ -338,6 +356,7 @@ showCmWindow({bool isStartup = false, bool forceRestore = false}) async {
 }
 
 hideCmWindow({bool isStartup = false}) async {
+  final dockHidden = isLinux && gFFI.serverModel.cmDockedInTopBar;
   if (isStartup) {
     WindowOptions windowOptions = getHiddenTitleBarWindowOptions(
         size: currentCmTargetWindowSize, alwaysOnTop: true);
@@ -345,14 +364,19 @@ hideCmWindow({bool isStartup = false}) async {
     await windowManager.waitUntilReadyToShow(windowOptions, null);
     await windowManager.setMinimumSize(const Size(180, 36));
     bind.mainHideDock();
-    await windowManager.minimize();
+    if (!dockHidden) {
+      await windowManager.minimize();
+    }
     await windowManager.hide();
     _isCmReadyToShow = true;
   } else if (_isCmReadyToShow) {
-    if (await windowManager.getOpacity() != 0) {
+    if (await windowManager.getOpacity() != 0 ||
+        (dockHidden && await windowManager.isVisible())) {
       await windowManager.setOpacity(0);
       bind.mainHideDock();
-      await windowManager.minimize();
+      if (!dockHidden) {
+        await windowManager.minimize();
+      }
       await windowManager.hide();
     }
   }

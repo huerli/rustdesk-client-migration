@@ -11,12 +11,17 @@ Size currentCmTargetWindowSize = kCmBadgeWindowSize;
 Size lastClosedChatCmWindowSize = kCmBadgeWindowSize;
 
 bool _userMovedCmWindow = false;
+bool _cmWindowTopRightAnchor = false;
 Size? _pendingCmBoundsSize;
 double _pendingCmBoundsMargin = kCmBottomRightMargin;
 bool _applyingCmBounds = false;
 
 void markCmWindowMovedByUser() {
   _userMovedCmWindow = true;
+}
+
+void setCmWindowTopRightAnchor(bool value) {
+  _cmWindowTopRightAnchor = value;
 }
 
 Future<void> _setCmBounds(Rect bounds) async {
@@ -67,7 +72,8 @@ Future<void> _resizeCmWindowAnchored(Size size) async {
 
   final current = await windowManager.getBounds();
   var left = current.right - size.width;
-  var top = current.bottom - size.height;
+  var top =
+      _cmWindowTopRightAnchor ? current.top : current.bottom - size.height;
   if (current.left >= 0 && left < 0) left = 0;
   if (current.top >= 0 && top < 0) top = 0;
   await _setCmBounds(
@@ -134,6 +140,16 @@ Future<void> applyCmWindowBounds(
         await _resizeCmWindowAnchored(targetSize);
       } else if (isWindows) {
         await setWindowsCmWindowBounds(targetSize, margin: targetMargin);
+      } else if (_cmWindowTopRightAnchor) {
+        final pos = await calcWindowPosition(targetSize, Alignment.topRight);
+        await _setCmBounds(
+          Rect.fromLTWH(
+            pos.dx - targetMargin,
+            pos.dy + targetMargin,
+            targetSize.width,
+            targetSize.height,
+          ),
+        );
       } else {
         // Compute bottom-right directly instead of calling getPosition() right
         // after an async setSizeAlignment() X11 move, which can read the stale

@@ -34,6 +34,8 @@ class ServerModel with ChangeNotifier {
   bool _clipboardOk = false;
   bool _showElevation = false;
   bool hideCm = false;
+  bool _cmDockedInTopBar = false;
+  bool _cmTopBarCardVisible = false;
   int _connectStatus = 0; // Rendezvous Server status
   String _verificationMethod = "";
   String _temporaryPasswordLength = "";
@@ -68,8 +70,30 @@ class ServerModel with ChangeNotifier {
 
   bool get showElevation => _showElevation;
 
+  bool get cmDockedInTopBar => _cmDockedInTopBar;
+
+  bool get cmTopBarCardVisible => _cmTopBarCardVisible;
+
+  void setCmDockedInTopBar(bool value) {
+    if (_cmDockedInTopBar == value) return;
+    _cmDockedInTopBar = value;
+    if (!value) {
+      _cmTopBarCardVisible = false;
+    }
+    notifyListeners();
+  }
+
+  void setCmTopBarCardVisible(bool value) {
+    if (_cmTopBarCardVisible == value) return;
+    _cmTopBarCardVisible = value;
+    notifyListeners();
+  }
+
   bool get shouldShowCmWindow =>
-      !hideCm ||
+      (!hideCm && !_cmDockedInTopBar) ||
+      (_cmDockedInTopBar &&
+          (_cmTopBarCardVisible ||
+              (parent.target?.chatModel.isShowCMSidePage ?? false))) ||
       _clients.any(
           (c) => (!c.authorized && !c.disconnected) || c.incomingVoiceCall);
 
