@@ -1173,7 +1173,7 @@ abstract class BasePeerCard extends StatelessWidget {
     menuItems.add(MenuEntryDivider<String>());
     menuItems.add(_requestApprovalAction(context));
     // menuItems.add(await _openNewConnInOptAction(peer.id));
-    if (!isWeb) {
+    if (!isWeb && bind.mainGetCommonSync(key: 'relay-available') != 'false') {
       menuItems.add(await _forceAlwaysRelayAction(peer.id));
     }
     return menuItems;

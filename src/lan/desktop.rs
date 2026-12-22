@@ -72,8 +72,23 @@ struct Link {
 }
 
 impl Link {
-    fn open(net: Ipv4Net) -> std::io::Result<Self> {
+    fn open(iface_index: u32, net: Ipv4Net) -> std::io::Result<Self> {
         let socket = UdpSocket::bind((net.addr, 0))?;
+        #[cfg(windows)]
+        if iface_index > 0 {
+            use std::os::windows::io::AsRawSocket;
+            use windows::Win32::Networking::WinSock::{
+                setsockopt, IPPROTO_IP, IP_MULTICAST_IF, IP_UNICAST_IF, SOCKET,
+            };
+            let value = iface_index.to_be_bytes();
+            unsafe {
+                let raw = SOCKET(socket.as_raw_socket() as usize);
+                let _ = setsockopt(raw, IPPROTO_IP.0, IP_UNICAST_IF, Some(&value));
+                let _ = setsockopt(raw, IPPROTO_IP.0, IP_MULTICAST_IF, Some(&value));
+            }
+        }
+        #[cfg(not(windows))]
+        let _ = iface_index;
         socket.set_broadcast(true)?;
         socket.set_ttl(1)?;
         socket.set_nonblocking(true)?;
@@ -105,6 +120,7 @@ fn search(manual: bool) -> ResultType<()> {
     let own_id = Config::get_id_or(String::new());
     let mut links = Vec::new();
     let mut bound = HashSet::new();
+    let mut bound_subnets = HashSet::new();
     for iface in &interfaces {
         if !iface.is_up()
             || !iface.is_broadcast()
@@ -113,16 +129,14 @@ fn search(manual: bool) -> ResultType<()> {
         {
             continue;
         }
-        for &net in &iface.ipv4 {
+        for net in super::ordered_interface_ipv4_nets(iface) {
             if !(1..=30).contains(&net.prefix_len)
-                || net.addr.is_loopback()
-                || net.addr.is_unspecified()
-                || matches!(net.addr.octets(), [198, 18..=19, _, _])
+                || !bound_subnets.insert((iface.index, net.network(), net.prefix_len))
                 || !bound.insert(net.addr)
             {
                 continue;
             }
-            match Link::open(net) {
+            match Link::open(iface.index, net) {
                 Ok(link) => links.push(link),
                 Err(err) => log::trace!("Cannot bind LAN discovery to {}: {err}", net.addr),
             }
@@ -135,23 +149,25 @@ fn search(manual: bool) -> ResultType<()> {
         ..Default::default()
     });
     let packet = msg.write_to_bytes()?;
-    let mut direct = VecDeque::new();
+    let mut direct = VecDeque::<(usize, Ipv4Addr)>::new();
     let mut queued = HashSet::new();
+    let mut total_enqueued = 0usize;
     let known = LanPeers::load();
-    for link in &links {
+    for (link_idx, link) in links.iter().enumerate() {
         link.send(&packet, Ipv4Addr::BROADCAST);
         link.send(&packet, link.net.broadcast());
         if !link.net.addr.is_private() {
             continue;
         }
         let mut enqueue = |ip: Ipv4Addr| {
-            if direct.len() < MAX_DIRECT
+            if total_enqueued < MAX_DIRECT
                 && ip.is_private()
                 && link.contains(ip)
                 && !own_ips.contains(&ip)
                 && queued.insert(ip)
             {
-                direct.push_back((link, ip));
+                direct.push_back((link_idx, ip));
+                total_enqueued += 1;
             }
         };
         for peer in &known.peers {
@@ -159,8 +175,6 @@ fn search(manual: bool) -> ResultType<()> {
                 enqueue(ip);
             }
         }
-        // Only an explicit refresh may look for new hosts without broadcast.
-        // Use the native RustDesk ping on small, directly attached private LANs.
         if manual && link.net.prefix_len >= 24 {
             for ip in u32::from(link.net.network()) + 1..u32::from(link.net.broadcast()) {
                 enqueue(ip.into());
@@ -169,21 +183,61 @@ fn search(manual: bool) -> ResultType<()> {
     }
 
     let mut found = BTreeMap::<String, DiscoveryPeer>::new();
+    let mut preferred_hints = BTreeMap::<String, Ipv4Addr>::new();
     let mut answered = HashSet::new();
+    let mut rebroadcasted = false;
+    let mut auto_swept = manual;
     let mut buf = [0; 2048];
     let start = Instant::now();
-    let window = Duration::from_millis(1600 + direct.len() as u64);
+    let mut window = Duration::from_millis(1600 + total_enqueued as u64);
     while !links.is_empty() && start.elapsed() < window {
+        let elapsed = start.elapsed();
+        if !rebroadcasted && elapsed >= Duration::from_millis(350) {
+            rebroadcasted = true;
+            for link in &links {
+                link.send(&packet, Ipv4Addr::BROADCAST);
+                link.send(&packet, link.net.broadcast());
+            }
+        }
+        if !auto_swept && elapsed >= Duration::from_millis(450) {
+            auto_swept = true;
+            let missing_known = known
+                .peers
+                .iter()
+                .any(|p| p.id != own_id && !found.contains_key(&p.id));
+            if missing_known {
+                for (link_idx, link) in links.iter().enumerate() {
+                    if link.net.addr.is_private() && link.net.prefix_len >= 24 {
+                        for raw in
+                            u32::from(link.net.network()) + 1..u32::from(link.net.broadcast())
+                        {
+                            let ip: Ipv4Addr = raw.into();
+                            if total_enqueued < MAX_DIRECT
+                                && ip.is_private()
+                                && link.contains(ip)
+                                && !own_ips.contains(&ip)
+                                && !answered.contains(&ip)
+                                && queued.insert(ip)
+                            {
+                                direct.push_back((link_idx, ip));
+                                total_enqueued += 1;
+                            }
+                        }
+                    }
+                }
+                window = Duration::from_millis(1600 + total_enqueued as u64);
+            }
+        }
         // Send in small batches and drain replies fairly even on busy interfaces.
         for _ in 0..16 {
-            let Some((link, ip)) = direct.pop_front() else {
+            let Some((link_idx, ip)) = direct.pop_front() else {
                 break;
             };
             if !answered.contains(&ip) {
-                link.send(&packet, ip);
+                links[link_idx].send(&packet, ip);
             }
         }
-        for link in &links {
+        for (link_idx, link) in links.iter().enumerate() {
             for _ in 0..32 {
                 let (len, addr) = match link.socket.recv_from(&mut buf) {
                     Ok(pair) => pair,
@@ -225,6 +279,20 @@ fn search(manual: bool) -> ResultType<()> {
                     continue;
                 }
                 answered.insert(ip);
+                if let Ok(hint_ip) = peer.misc.trim().parse::<Ipv4Addr>() {
+                    if super::is_usable_lan_ipv4(hint_ip) && link.contains(hint_ip) {
+                        preferred_hints.insert(peer.id.clone(), hint_ip);
+                        if hint_ip != ip
+                            && total_enqueued < MAX_DIRECT
+                            && !own_ips.contains(&hint_ip)
+                            && !answered.contains(&hint_ip)
+                            && queued.insert(hint_ip)
+                        {
+                            direct.push_front((link_idx, hint_ip));
+                            total_enqueued += 1;
+                        }
+                    }
+                }
                 let device = found
                     .entry(peer.id.clone())
                     .or_insert_with(|| DiscoveryPeer {
@@ -239,6 +307,32 @@ fn search(manual: bool) -> ResultType<()> {
             }
         }
         std::thread::sleep(Duration::from_millis(15));
+    }
+
+    for (id, device) in &mut found {
+        if device.ip_mac.len() <= 1 {
+            continue;
+        }
+        let Some(&pref_ip) = preferred_hints.get(id) else {
+            continue;
+        };
+        let pref_str = pref_ip.to_string();
+        let Some(pref_mac) = device.ip_mac.get(&pref_str).cloned() else {
+            continue;
+        };
+        device.ip_mac.retain(|ip_str, mac| {
+            if ip_str == &pref_str {
+                return true;
+            }
+            let Ok(other_ip) = ip_str.parse::<Ipv4Addr>() else {
+                return true;
+            };
+            let same_mac = !pref_mac.is_empty() && mac.eq_ignore_ascii_case(&pref_mac);
+            let same_link = links
+                .iter()
+                .any(|l| l.contains(pref_ip) && l.contains(other_ip));
+            !(same_mac && same_link)
+        });
     }
 
     // Reload at completion so removing an offline record during discovery sticks.

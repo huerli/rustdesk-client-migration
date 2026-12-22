@@ -906,5 +906,6 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Hardware codec and rendering", ""),
         ("Display and session defaults", ""),
         ("Connect via LAN IP", ""),
+        ("Optional, leave blank for ID-only P2P", ""),
     ].iter().cloned().collect();
 }

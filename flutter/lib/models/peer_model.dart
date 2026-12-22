@@ -294,8 +294,11 @@ class Peers extends ChangeNotifier {
         final decoded = Peer.fromJson(peer as Map<String, dynamic>);
         if (loadEvent == 'load_lan_peers') {
           decoded.online = peer['online'] == 'true';
-          final addresses = (peer['ip_addresses'] as String? ?? '').split(',')
-            ..sort();
+          final addresses = (peer['ip_addresses'] as String? ?? '')
+              .split(',')
+              .map((e) => e.trim())
+              .where((e) => e.isNotEmpty)
+              .toList();
           decoded.ipAddresses = addresses.join(',');
         }
         return decoded;

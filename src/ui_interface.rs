@@ -874,20 +874,23 @@ pub fn get_lan_peers() -> Vec<HashMap<&'static str, String>> {
         .peers
         .iter()
         .map(|peer| {
+            let mut ips: Vec<&str> = peer.ip_mac.keys().map(String::as_str).collect();
+            ips.sort_by(|a, b| match (
+                a.parse::<std::net::Ipv4Addr>(),
+                b.parse::<std::net::Ipv4Addr>(),
+            ) {
+                (Ok(va), Ok(vb)) => va.cmp(&vb),
+                (Ok(_), Err(_)) => std::cmp::Ordering::Less,
+                (Err(_), Ok(_)) => std::cmp::Ordering::Greater,
+                (Err(_), Err(_)) => a.cmp(b),
+            });
             HashMap::<&str, String>::from_iter([
                 ("id", peer.id.clone()),
                 ("username", peer.username.clone()),
                 ("hostname", peer.hostname.clone()),
                 ("platform", peer.platform.clone()),
                 ("online", peer.online.to_string()),
-                (
-                    "ip_addresses",
-                    peer.ip_mac
-                        .keys()
-                        .map(String::as_str)
-                        .collect::<Vec<_>>()
-                        .join(","),
-                ),
+                ("ip_addresses", ips.join(",")),
             ])
         })
         .collect()

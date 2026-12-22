@@ -53,6 +53,9 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   bool _lanDiscoveryEnabled = true;
   bool _narrowLocalExpanded = false;
   bool _isNarrowLayout = false;
+  bool _wasInHomePage = true;
+  static const String _networkStateEventKey = 'network_state_changed';
+  static const String _networkStateHandlerName = 'desktop_home_page';
 
   final RxBool _block = false.obs;
 
@@ -122,7 +125,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     return '';
   }
 
-  Future<void> _refreshLocalLanIp() async {
+  Future<void> _refreshLocalLanIp({bool discoverOnChange = false}) async {
     try {
       final raw = await bind.mainGetCommon(key: 'local-lan-ips');
       final first = _firstLanIp(raw);
@@ -130,6 +133,9 @@ class _DesktopHomePageState extends State<DesktopHomePage>
         setState(() {
           _localLanIp = first;
         });
+        if (discoverOnChange && !bind.isIncomingOnly()) {
+          bind.mainDiscover();
+        }
       }
     } catch (_) {}
   }
@@ -1359,11 +1365,21 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     if (!bind.isIncomingOnly()) {
       bind.mainLoadLanPeers();
     }
+    platformFFI.registerEventHandler(
+        _networkStateEventKey, _networkStateHandlerName, (_) async {
+      await _refreshLocalLanIp(discoverOnChange: true);
+      if (!bind.isIncomingOnly()) {
+        bind.mainDiscover();
+      }
+    });
     _updateTimer = periodic_immediate(const Duration(seconds: 1), () async {
       await gFFI.serverModel.fetchID();
       final tick = _updateTimer?.tick ?? 0;
-      if (tick == 1 || tick % 20 == 0) {
-        await _refreshLocalLanIp();
+      final inHome = isInHomePage();
+      final enteredHome = inHome && !_wasInHomePage;
+      _wasInHomePage = inHome;
+      if (tick == 1 || tick % 3 == 0 || enteredHome) {
+        await _refreshLocalLanIp(discoverOnChange: true);
       }
       final nextHideCm = bind.mainGetOptionSync(key: 'allow-hide-cm') == 'Y';
       final nextLanDiscovery = mainGetBoolOptionSync(kOptionEnableLanDiscovery);
@@ -1375,8 +1391,8 @@ class _DesktopHomePageState extends State<DesktopHomePage>
         });
       }
       if (!bind.isIncomingOnly() &&
-          (tick == 1 || tick % 20 == 0) &&
-          isInHomePage()) {
+          inHome &&
+          (tick == 1 || tick % 10 == 0 || enteredHome)) {
         bind.mainDiscover();
       }
       final error = await bind.mainGetError();
@@ -1564,6 +1580,8 @@ class _DesktopHomePageState extends State<DesktopHomePage>
 
   @override
   void dispose() {
+    platformFFI.unregisterEventHandler(
+        _networkStateEventKey, _networkStateHandlerName);
     _uniLinksSubscription?.cancel();
     _leftPaneScrollController.dispose();
     rustDeskWinManager.unregisterActiveWindowListener(onActiveWindowChanged);
@@ -1578,6 +1596,10 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     super.didChangeAppLifecycleState(state);
     if (state == AppLifecycleState.resumed) {
       shouldBeBlocked(_block, canBeBlocked);
+      _refreshLocalLanIp(discoverOnChange: true);
+      if (!bind.isIncomingOnly() && isInHomePage()) {
+        bind.mainDiscover();
+      }
     }
   }
 }

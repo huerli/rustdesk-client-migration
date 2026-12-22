@@ -1120,8 +1120,22 @@ impl Client {
                             peer_nat_type = ph.nat_type();
                             is_local = ph.is_local();
                             signed_id_pk = ph.pk.into();
-                            relay_server = ph.relay_server;
+                            let relay_disabled = interface
+                                .get_lch()
+                                .read()
+                                .unwrap()
+                                .other_server
+                                .is_none()
+                                && crate::common::is_relay_disabled_by_empty_config();
+                            relay_server = if relay_disabled {
+                                String::new()
+                            } else {
+                                ph.relay_server
+                            };
                             peer_addr = AddrMangle::decode(&ph.socket_addr);
+                            if is_local {
+                                crate::lan::sync_known_peer_ip(&peer, peer_addr.ip());
+                            }
                             feedback = ph.feedback;
                             webrtc_sdp_answer = ph.webrtc_sdp_answer;
                             peer_punch_ports =
@@ -1225,75 +1239,98 @@ impl Client {
                         // Keep relay_server for a WebRTC secure-failure fallback: request_relay
                         // coordinates a FRESH uuid via the rendezvous server, so it works even if
                         // the raced create_relay already consumed the original uuid pairing.
+                        let allow_relay = !rr.relay_server.trim().is_empty()
+                            && !(interface
+                                .get_lch()
+                                .read()
+                                .unwrap()
+                                .other_server
+                                .is_none()
+                                && crate::common::is_relay_disabled_by_empty_config());
                         let relay_server_rr = rr.relay_server.clone();
-                        let fut = Self::create_relay(
-                            &peer,
-                            rr.uuid,
-                            rr.relay_server,
-                            &key,
-                            conn_type,
-                            my_addr.is_ipv4(),
-                        );
-                        connect_futures.push(
-                            async move {
-                                let conn = fut.await?;
-                                Ok((
-                                    conn,
-                                    None,
-                                    if use_ws() { "WebSocket" } else { "Relay" },
-                                    false,
-                                ))
-                            }
-                            .boxed(),
-                        );
+                        if allow_relay {
+                            let fut = Self::create_relay(
+                                &peer,
+                                rr.uuid,
+                                rr.relay_server,
+                                &key,
+                                conn_type,
+                                my_addr.is_ipv4(),
+                            );
+                            connect_futures.push(
+                                async move {
+                                    let conn = fut.await?;
+                                    Ok((
+                                        conn,
+                                        None,
+                                        if use_ws() { "WebSocket" } else { "Relay" },
+                                        false,
+                                    ))
+                                }
+                                .boxed(),
+                            );
+                        }
                         // Keep the adopted offerer in a guard that stays armed across the race AND
                         // secure_connection, so cancellation of this future by the outer race (or a
                         // secure-handshake failure) closes the pc instead of leaking it. It is
                         // disarmed only once WebRTC is confirmed the winning, secured transport.
                         let mut webrtc_guard = None;
-                        let race_result = if let Some(webrtc) = webrtc_for_connect {
-                            webrtc_guard = Some(OffererGuard::new(webrtc.clone()));
-                            let mut raced = webrtc;
-                            let webrtc_fut = async move {
-                                raced.wait_connected(CONNECT_TIMEOUT).await?;
-                                // Resolve relayed-ness here, not from the label: WebRTC is only a
-                                // P2P path when ICE nominated a non-TURN pair, and the race has to
-                                // know which it got. Committing a TURN pair as if it were direct
-                                // cancels a genuine direct attempt still in flight — the same
-                                // inversion the preference window exists to prevent, one level up.
-                                let relayed = raced.is_relayed().await.unwrap_or(true);
-                                Ok((Stream::WebRTC(raced), None, "WebRTC", !relayed))
+                        let race_result = match (webrtc_for_connect, connect_futures.is_empty()) {
+                            (Some(webrtc), false) => {
+                                webrtc_guard = Some(OffererGuard::new(webrtc.clone()));
+                                let mut raced = webrtc;
+                                let webrtc_fut = async move {
+                                    raced.wait_connected(CONNECT_TIMEOUT).await?;
+                                    // Resolve relayed-ness here, not from the label: WebRTC is only a
+                                    // P2P path when ICE nominated a non-TURN pair, and the race has to
+                                    // know which it got. Committing a TURN pair as if it were direct
+                                    // cancels a genuine direct attempt still in flight — the same
+                                    // inversion the preference window exists to prevent, one level up.
+                                    let relayed = raced.is_relayed().await.unwrap_or(true);
+                                    Ok((Stream::WebRTC(raced), None, "WebRTC", !relayed))
+                                }
+                                .boxed();
+                                if interface.is_policy_relay() {
+                                    // Relay-only WebRTC can use only TURN, so it has no P2P advantage
+                                    // over the RustDesk relay. Take the first successful relay instead
+                                    // of delaying an already-ready result for the preference window.
+                                    // Policy, not force_relay: under ws the offer is full ICE and a
+                                    // direct path is exactly what the preference window exists for.
+                                    connect_futures.push(webrtc_fut);
+                                    select_ok(connect_futures).await.map(|r| r.0)
+                                } else {
+                                    // The peer answered WebRTC: prefer P2P. The relay result is held
+                                    // for the preference window so WebRTC can win even though a relay
+                                    // TCP connect completes much faster than ICE + DTLS setup.
+                                    race_transports_prefer_webrtc(
+                                        webrtc_fut,
+                                        connect_futures,
+                                        Self::aligned_relay_fallback_delay_ms(),
+                                        // A connected WebRTC session is upgradeable even when ICE
+                                        // initially nominated its TURN pair. Commit it immediately so
+                                        // the desktop can come up over relay, then let the still-live
+                                        // ICE agent nominate a direct pair and trigger the hot status
+                                        // migration in io_loop. Holding this result for the fallback
+                                        // window would delay the first useful connection by up to 30s.
+                                        |result| result.3 || result.2 == "WebRTC",
+                                    )
+                                    .await
+                                }
                             }
-                            .boxed();
-                            if interface.is_policy_relay() {
-                                // Relay-only WebRTC can use only TURN, so it has no P2P advantage
-                                // over the RustDesk relay. Take the first successful relay instead
-                                // of delaying an already-ready result for the preference window.
-                                // Policy, not force_relay: under ws the offer is full ICE and a
-                                // direct path is exactly what the preference window exists for.
-                                connect_futures.push(webrtc_fut);
-                                select_ok(connect_futures).await.map(|r| r.0)
-                            } else {
-                                // The peer answered WebRTC: prefer P2P. The relay result is held
-                                // for the preference window so WebRTC can win even though a relay
-                                // TCP connect completes much faster than ICE + DTLS setup.
-                                race_transports_prefer_webrtc(
-                                    webrtc_fut,
-                                    connect_futures,
-                                    Self::aligned_relay_fallback_delay_ms(),
-                                    // A connected WebRTC session is upgradeable even when ICE
-                                    // initially nominated its TURN pair. Commit it immediately so
-                                    // the desktop can come up over relay, then let the still-live
-                                    // ICE agent nominate a direct pair and trigger the hot status
-                                    // migration in io_loop. Holding this result for the fallback
-                                    // window would delay the first useful connection by up to 30s.
-                                    |result| result.3 || result.2 == "WebRTC",
-                                )
+                            (Some(webrtc), true) => {
+                                webrtc_guard = Some(OffererGuard::new(webrtc.clone()));
+                                let mut raced = webrtc;
+                                async move {
+                                    raced.wait_connected(CONNECT_TIMEOUT).await?;
+                                    let relayed = raced.is_relayed().await.unwrap_or(true);
+                                    Ok((Stream::WebRTC(raced), None, "WebRTC", !relayed))
+                                }
                                 .await
                             }
-                        } else {
-                            // Run all connection attempts concurrently, take the first success.
-                            select_ok(connect_futures).await.map(|r| r.0)
+                            (None, false) => select_ok(connect_futures).await.map(|r| r.0),
+                            (None, true) => {
+                                Err(anyhow!("Failed to make direct connection to remote desktop"))
+                            }
                         };
                         if let Some(stop) = webrtc_bridge_stop {
                             let _ = stop.send(());
@@ -1317,7 +1354,7 @@ impl Client {
                         .await
                         {
                             Ok(pk) => pk,
-                            Err(e) if typ == "WebRTC" => {
+                            Err(e) if typ == "WebRTC" && allow_relay => {
                                 // WebRTC won the race but identity/DTLS binding failed. Fall back
                                 // to a freshly-coordinated relay (request_relay negotiates a new
                                 // uuid, immune to the raced create_relay having consumed the
@@ -1546,7 +1583,7 @@ impl Client {
         let direct_failures = interface.get_lch().read().unwrap().direct_failures;
         let mut connect_timeout = 0;
         const MIN: u64 = 1000;
-        if is_local || peer_nat_type == NatType::SYMMETRIC {
+        if is_local || (peer_nat_type == NatType::SYMMETRIC && !relay_server.is_empty()) {
             connect_timeout = MIN;
         } else {
             if relay_server.is_empty() {
@@ -3167,11 +3204,14 @@ impl LoginConfigHandler {
         // Three scopes: what was decided about this PEER, what this CLIENT is set up as (proxy),
         // and what its TRANSPORT forces (ws). Only the first may be written back to the peer's
         // config — persisting the others would make a local setup a permanent peer property.
-        self.peer_relay =
-            config::option2bool("force-always-relay", &self.get_option("force-always-relay"))
-                || force_relay;
+        let relay_disabled = self.other_server.is_none()
+            && crate::common::is_relay_disabled_by_empty_config()
+            && !WebRTCStream::has_turn_server();
+        self.peer_relay = !relay_disabled
+            && (config::option2bool("force-always-relay", &self.get_option("force-always-relay"))
+                || force_relay);
         self.policy_relay = self.peer_relay || Config::is_proxy();
-        self.force_relay = self.policy_relay || use_ws();
+        self.force_relay = self.policy_relay || (!relay_disabled && use_ws());
         if let Some((real_id, server, key)) = &self.other_server {
             let other_server_key = self.get_option("other-server-key");
             if !other_server_key.is_empty() && key.is_empty() {
@@ -5243,6 +5283,8 @@ pub trait Interface: Send + Clone + 'static + Sized {
         let errno = errno::errno().0;
         log::error!("Connection closed: {err}({errno})");
         if direct == Some(true)
+            && !(lch.read().unwrap().other_server.is_none()
+                && crate::common::is_relay_disabled_by_empty_config())
             && ((cfg!(windows) && (errno == 10054 || err.contains("10054")))
                 || (!cfg!(windows) && (errno == 104 || err.contains("104")))
                 || (!err.contains("Failed") && err.contains("deadline")))

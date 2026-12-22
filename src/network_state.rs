@@ -133,6 +133,14 @@ fn reset_network_state(previous: &str, current: &str) {
     // These already run their probes on worker threads and are safe to use from the monitor.
     crate::common::test_nat_type();
     crate::common::test_rendezvous_server();
+    #[cfg(all(feature = "flutter", not(any(target_os = "android", target_os = "ios"))))]
+    {
+        let event = serde_json::json!({ "name": "network_state_changed" }).to_string();
+        let _ = crate::flutter::push_global_event(crate::flutter::APP_TYPE_MAIN, event);
+        if !hbb_common::config::is_incoming_only() {
+            crate::ui_interface::discover();
+        }
+    }
 }
 
 fn refresh_tun_bypass_state() {

@@ -1375,6 +1375,20 @@ pub fn is_public(url: &str) -> bool {
     host == "rustdesk.com" || host.ends_with(".rustdesk.com")
 }
 
+pub fn is_relay_disabled_by_empty_config() -> bool {
+    if !Config::get_option("relay-server").trim().is_empty() {
+        return false;
+    }
+    #[cfg(windows)]
+    if let Ok(lic) = crate::platform::windows::get_license_from_exe_name() {
+        if !lic.relay.trim().is_empty() {
+            return false;
+        }
+    }
+    let custom = get_custom_rendezvous_server(Config::get_option("custom-rendezvous-server"));
+    !custom.trim().is_empty() && !is_public(&custom)
+}
+
 pub fn get_tcp_punch_enabled() -> bool {
     config::option2bool(
         keys::OPTION_ENABLE_TCP_PUNCH,
@@ -1410,7 +1424,9 @@ pub fn get_local_option(key: &str) -> String {
         || key == keys::OPTION_ENABLE_WEBRTC
     {
         if v.is_empty() {
-            if !is_public(&Config::get_rendezvous_server()) {
+            if !is_public(&Config::get_rendezvous_server())
+                && !is_relay_disabled_by_empty_config()
+            {
                 return "N".to_owned();
             }
         }

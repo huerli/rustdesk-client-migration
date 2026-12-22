@@ -906,5 +906,6 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Hardware codec and rendering", "硬體編解碼與渲染"),
         ("Display and session defaults", "畫面與預設工作階段選項"),
         ("Connect via LAN IP", "透過區域網路 IP 直連"),
+        ("Optional, leave blank for ID-only P2P", "選填，留空則僅透過 ID 伺服器直連/打洞"),
     ].iter().cloned().collect();
 }

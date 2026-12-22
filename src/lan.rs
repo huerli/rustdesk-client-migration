@@ -16,11 +16,10 @@ use hbb_common::tokio::{
     sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender},
 };
 
-use std::net::{IpAddr, SocketAddr, ToSocketAddrs, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs, UdpSocket};
 #[cfg(any(target_os = "android", target_os = "ios"))]
 use std::{
     collections::{HashMap, HashSet},
-    net::Ipv4Addr,
     time::Instant,
 };
 
@@ -33,15 +32,388 @@ pub(crate) use desktop::{is_discovering, refresh};
 
 type Message = RendezvousMessage;
 
+#[cfg(target_os = "linux")]
+mod linux_pktinfo {
+    use hbb_common::libc;
+    use std::{
+        io, mem,
+        net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket},
+        os::fd::AsRawFd,
+        ptr,
+    };
+
+    #[derive(Clone, Copy)]
+    pub(super) struct PktInfo {
+        pub ifindex: u32,
+        pub dst_ip: Ipv4Addr,
+    }
+
+    pub(super) fn enable(socket: &UdpSocket) -> bool {
+        let on: libc::c_int = 1;
+        unsafe {
+            libc::setsockopt(
+                socket.as_raw_fd(),
+                libc::IPPROTO_IP,
+                libc::IP_PKTINFO,
+                (&on as *const libc::c_int).cast(),
+                mem::size_of::<libc::c_int>() as libc::socklen_t,
+            ) == 0
+        }
+    }
+
+    pub(super) fn recv(
+        socket: &UdpSocket,
+        buf: &mut [u8],
+    ) -> io::Result<(usize, SocketAddr, Option<PktInfo>)> {
+        let mut addr: libc::sockaddr_in = unsafe { mem::zeroed() };
+        let mut iov = libc::iovec {
+            iov_base: buf.as_mut_ptr().cast(),
+            iov_len: buf.len(),
+        };
+        let mut ctrl = [0u8; 128];
+        let mut msg: libc::msghdr = unsafe { mem::zeroed() };
+        msg.msg_name = (&mut addr as *mut libc::sockaddr_in).cast();
+        msg.msg_namelen = mem::size_of::<libc::sockaddr_in>() as libc::socklen_t;
+        msg.msg_iov = &mut iov;
+        msg.msg_iovlen = 1;
+        msg.msg_control = ctrl.as_mut_ptr().cast();
+        msg.msg_controllen = ctrl.len() as _;
+
+        let n = unsafe { libc::recvmsg(socket.as_raw_fd(), &mut msg, 0) };
+        if n < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if addr.sin_family as libc::c_int != libc::AF_INET {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "unexpected non-IPv4 LAN discovery packet",
+            ));
+        }
+        let peer_ip = Ipv4Addr::from(u32::from_be(addr.sin_addr.s_addr));
+        let peer_port = u16::from_be(addr.sin_port);
+        let peer = SocketAddr::V4(SocketAddrV4::new(peer_ip, peer_port));
+
+        let mut info = None;
+        unsafe {
+            let mut cmsg = libc::CMSG_FIRSTHDR(&msg);
+            while !cmsg.is_null() {
+                if (*cmsg).cmsg_level == libc::IPPROTO_IP && (*cmsg).cmsg_type == libc::IP_PKTINFO {
+                    let pkt = ptr::read_unaligned(libc::CMSG_DATA(cmsg) as *const libc::in_pktinfo);
+                    info = Some(PktInfo {
+                        ifindex: if pkt.ipi_ifindex > 0 {
+                            pkt.ipi_ifindex as u32
+                        } else {
+                            0
+                        },
+                        dst_ip: Ipv4Addr::from(u32::from_be(pkt.ipi_addr.s_addr)),
+                    });
+                    break;
+                }
+                cmsg = libc::CMSG_NXTHDR(&msg, cmsg);
+            }
+        }
+        Ok((n as usize, peer, info))
+    }
+
+    pub(super) fn send(
+        socket: &UdpSocket,
+        payload: &[u8],
+        peer: SocketAddrV4,
+        ifindex: u32,
+        src_ip: Ipv4Addr,
+    ) -> io::Result<usize> {
+        let mut dst: libc::sockaddr_in = unsafe { mem::zeroed() };
+        dst.sin_family = libc::AF_INET as libc::sa_family_t;
+        dst.sin_port = peer.port().to_be();
+        dst.sin_addr = libc::in_addr {
+            s_addr: u32::from(*peer.ip()).to_be(),
+        };
+        let mut iov = libc::iovec {
+            iov_base: payload.as_ptr() as *mut libc::c_void,
+            iov_len: payload.len(),
+        };
+        let mut ctrl = [0u8; 128];
+        let space =
+            unsafe { libc::CMSG_SPACE(mem::size_of::<libc::in_pktinfo>() as _) } as usize;
+        if space > ctrl.len() {
+            return socket.send_to(payload, SocketAddr::V4(peer));
+        }
+        let mut msg: libc::msghdr = unsafe { mem::zeroed() };
+        msg.msg_name = (&mut dst as *mut libc::sockaddr_in).cast();
+        msg.msg_namelen = mem::size_of::<libc::sockaddr_in>() as libc::socklen_t;
+        msg.msg_iov = &mut iov;
+        msg.msg_iovlen = 1;
+        msg.msg_control = ctrl.as_mut_ptr().cast();
+        msg.msg_controllen = space as _;
+
+        unsafe {
+            let cmsg = libc::CMSG_FIRSTHDR(&msg);
+            if cmsg.is_null() {
+                return socket.send_to(payload, SocketAddr::V4(peer));
+            }
+            (*cmsg).cmsg_level = libc::IPPROTO_IP;
+            (*cmsg).cmsg_type = libc::IP_PKTINFO;
+            (*cmsg).cmsg_len = libc::CMSG_LEN(mem::size_of::<libc::in_pktinfo>() as _) as _;
+            let pkt = libc::in_pktinfo {
+                ipi_ifindex: ifindex as libc::c_int,
+                ipi_spec_dst: libc::in_addr {
+                    s_addr: u32::from(src_ip).to_be(),
+                },
+                ipi_addr: libc::in_addr { s_addr: 0 },
+            };
+            ptr::write_unaligned(libc::CMSG_DATA(cmsg) as *mut libc::in_pktinfo, pkt);
+        }
+
+        let n = unsafe { libc::sendmsg(socket.as_raw_fd(), &msg, 0) };
+        if n >= 0 {
+            Ok(n as usize)
+        } else {
+            socket.send_to(payload, SocketAddr::V4(peer))
+        }
+    }
+}
+
+pub(crate) fn is_usable_lan_ipv4(addr: Ipv4Addr) -> bool {
+    !addr.is_loopback()
+        && !addr.is_unspecified()
+        && !addr.is_link_local()
+        && !matches!(addr.octets(), [198, 18..=19, _, _])
+}
+
+#[cfg(target_os = "linux")]
+fn linux_preferred_dhcp_ipv4(ifindex: u32) -> Option<Ipv4Addr> {
+    if ifindex == 0 {
+        return None;
+    }
+    let nm_path = format!("/run/NetworkManager/devices/{ifindex}");
+    if let Ok(content) = std::fs::read_to_string(&nm_path) {
+        let mut in_dhcp4 = false;
+        for raw in content.lines() {
+            let line = raw.trim();
+            if line.starts_with('[') && line.ends_with(']') {
+                in_dhcp4 = line.eq_ignore_ascii_case("[dhcp4]");
+                continue;
+            }
+            if in_dhcp4 {
+                if let Some(ip) = line
+                    .strip_prefix("dhcp4.ip_address=")
+                    .or_else(|| line.strip_prefix("ip_address="))
+                {
+                    if let Ok(parsed) = ip.trim().parse::<Ipv4Addr>() {
+                        return Some(parsed);
+                    }
+                }
+            }
+        }
+    }
+    let sd_path = format!("/run/systemd/netif/leases/{ifindex}");
+    if let Ok(content) = std::fs::read_to_string(&sd_path) {
+        for raw in content.lines() {
+            if let Some(ip) = raw.trim().strip_prefix("ADDRESS=") {
+                if let Ok(parsed) = ip.trim().parse::<Ipv4Addr>() {
+                    return Some(parsed);
+                }
+            }
+        }
+    }
+    None
+}
+
+#[cfg(not(target_os = "ios"))]
+pub(crate) fn ordered_interface_ipv4_nets(
+    iface: &default_net::Interface,
+) -> Vec<default_net::ip::Ipv4Net> {
+    let mut nets: Vec<default_net::ip::Ipv4Net> = Vec::new();
+    for &net in &iface.ipv4 {
+        if is_usable_lan_ipv4(net.addr) && !nets.iter().any(|n| n.addr == net.addr) {
+            nets.push(net);
+        }
+    }
+    if nets.len() <= 1 {
+        return nets;
+    }
+    if let Some(IpAddr::V4(gw)) = iface.gateway.as_ref().map(|g| g.ip_addr) {
+        let mut with_gw = Vec::with_capacity(nets.len());
+        let mut without_gw = Vec::new();
+        for net in nets {
+            if net.network() <= gw && gw <= net.broadcast() {
+                with_gw.push(net);
+            } else {
+                without_gw.push(net);
+            }
+        }
+        with_gw.extend(without_gw);
+        nets = with_gw;
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(pref) = linux_preferred_dhcp_ipv4(iface.index) {
+        if let Some(pos) = nets.iter().position(|n| n.addr == pref) {
+            if pos > 0 {
+                let net = nets.remove(pos);
+                nets.insert(0, net);
+            }
+        }
+    }
+    nets
+}
+
+#[cfg(not(target_os = "ios"))]
+pub(crate) fn local_lan_ips() -> Vec<String> {
+    let mut gw_private = Vec::new();
+    let mut other_private = Vec::new();
+    let mut public_ips = Vec::new();
+    for iface in default_net::get_interfaces() {
+        if !iface.is_up() || iface.is_loopback() || iface.is_tun() {
+            continue;
+        }
+        let has_gw = iface.gateway.is_some();
+        for net in ordered_interface_ipv4_nets(&iface) {
+            let ip = net.addr.to_string();
+            if gw_private.contains(&ip)
+                || other_private.contains(&ip)
+                || public_ips.contains(&ip)
+            {
+                continue;
+            }
+            if net.addr.is_private() {
+                if has_gw {
+                    gw_private.push(ip);
+                } else {
+                    other_private.push(ip);
+                }
+            } else {
+                public_ips.push(ip);
+            }
+        }
+    }
+    gw_private.extend(other_private);
+    gw_private.extend(public_ips);
+    gw_private
+}
+
+pub(crate) fn sync_known_peer_ip(peer_id: &str, ip: IpAddr) {
+    #[cfg(all(feature = "flutter", not(any(target_os = "android", target_os = "ios"))))]
+    if let IpAddr::V4(v4) = ip {
+        if !peer_id.is_empty() && v4.is_private() && is_usable_lan_ipv4(v4) {
+            let ip_str = v4.to_string();
+            let needs_refresh = config::LanPeers::load()
+                .peers
+                .iter()
+                .any(|p| p.id == peer_id && (!p.online || !p.ip_mac.contains_key(&ip_str)));
+            if needs_refresh {
+                crate::ui_interface::discover();
+            }
+        }
+    }
+    #[cfg(not(all(feature = "flutter", not(any(target_os = "android", target_os = "ios")))))]
+    let _ = (peer_id, ip);
+}
+
+#[cfg(not(target_os = "ios"))]
+fn resolve_reply_endpoint(
+    peer_addr: &SocketAddr,
+    pkt_ifindex: Option<u32>,
+    pkt_dst: Option<Ipv4Addr>,
+) -> Option<(IpAddr, String, Option<u32>)> {
+    if let SocketAddr::V4(peer_v4) = peer_addr {
+        let peer_ip = *peer_v4.ip();
+        let interfaces = default_net::get_interfaces();
+        let routed_ip = if pkt_ifindex.unwrap_or(0) == 0 {
+            get_ipaddr_by_peer(peer_addr)
+        } else {
+            None
+        };
+        let matched = interfaces
+            .iter()
+            .find(|iface| {
+                if !iface.is_up() || iface.is_loopback() {
+                    return false;
+                }
+                if let Some(idx) = pkt_ifindex.filter(|&i| i > 0) {
+                    return iface.index == idx;
+                }
+                if let Some(IpAddr::V4(rip)) = routed_ip {
+                    return iface.ipv4.iter().any(|n| n.addr == rip);
+                }
+                false
+            })
+            .or_else(|| {
+                interfaces.iter().find(|iface| {
+                    iface.is_up()
+                        && !iface.is_loopback()
+                        && iface
+                            .ipv4
+                            .iter()
+                            .any(|n| n.network() <= peer_ip && peer_ip <= n.broadcast())
+                })
+            });
+
+        if let Some(iface) = matched {
+            let nets = ordered_interface_ipv4_nets(iface);
+            let preferred = nets
+                .iter()
+                .copied()
+                .find(|n| n.network() <= peer_ip && peer_ip <= n.broadcast())
+                .or_else(|| nets.first().copied());
+            if let Some(pref) = preferred {
+                if let Some(dst_ip) = pkt_dst {
+                    let is_bcast = dst_ip.is_broadcast() || dst_ip == pref.broadcast();
+                    let same_subnet_secondary = !is_bcast
+                        && dst_ip != pref.addr
+                        && iface.ipv4.iter().any(|n| {
+                            n.addr == dst_ip
+                                && n.network() == pref.network()
+                                && n.prefix_len == pref.prefix_len
+                        });
+                    if same_subnet_secondary {
+                        return None;
+                    }
+                }
+                let mac = iface
+                    .mac_addr
+                    .as_ref()
+                    .map(|m| m.address())
+                    .unwrap_or_default();
+                return Some((IpAddr::V4(pref.addr), mac, Some(iface.index)));
+            }
+        }
+    }
+    let self_addr = get_ipaddr_by_peer(peer_addr)?;
+    let mac = get_mac(&self_addr);
+    Some((self_addr, mac, None))
+}
+
 #[cfg(not(target_os = "ios"))]
 pub(super) fn start_listening() -> ResultType<()> {
     let addr = SocketAddr::from(([0, 0, 0, 0], get_broadcast_port()));
     let socket = std::net::UdpSocket::bind(addr)?;
     socket.set_read_timeout(Some(std::time::Duration::from_millis(1000)))?;
+    #[cfg(target_os = "linux")]
+    let pktinfo_enabled = linux_pktinfo::enable(&socket);
     log::info!("lan discovery listener started");
     loop {
         let mut buf = [0; 2048];
-        if let Ok((len, addr)) = socket.recv_from(&mut buf) {
+        #[cfg(target_os = "linux")]
+        let received = if pktinfo_enabled {
+            linux_pktinfo::recv(&socket, &mut buf).map(|(len, peer, info)| {
+                (
+                    len,
+                    peer,
+                    info.map(|i| i.ifindex),
+                    info.map(|i| i.dst_ip),
+                )
+            })
+        } else {
+            socket
+                .recv_from(&mut buf)
+                .map(|(len, peer)| (len, peer, None, None))
+        };
+        #[cfg(not(target_os = "linux"))]
+        let received = socket
+            .recv_from(&mut buf)
+            .map(|(len, peer)| (len, peer, None::<u32>, None::<Ipv4Addr>));
+
+        if let Ok((len, addr, pkt_ifindex, pkt_dst)) = received {
             if let Ok(msg_in) = Message::parse_from_bytes(&buf[0..len]) {
                 match msg_in.union {
                     Some(rendezvous_message::Union::PeerDiscovery(p)) => {
@@ -55,7 +427,9 @@ pub(super) fn start_listening() -> ResultType<()> {
                             if p.id == id {
                                 continue;
                             }
-                            if let Some(self_addr) = get_ipaddr_by_peer(&addr) {
+                            if let Some((self_addr, mac, reply_ifindex)) =
+                                resolve_reply_endpoint(&addr, pkt_ifindex, pkt_dst)
+                            {
                                 let mut msg_out = Message::new();
                                 let mut hostname = crate::whoami_hostname();
                                 // The default hostname is "localhost" which is a bit confusing
@@ -64,15 +438,35 @@ pub(super) fn start_listening() -> ResultType<()> {
                                 }
                                 let peer = PeerDiscovery {
                                     cmd: "pong".to_owned(),
-                                    mac: get_mac(&self_addr),
+                                    mac,
                                     id,
                                     hostname,
                                     username: crate::platform::get_active_username(),
                                     platform: whoami::platform().to_string(),
+                                    misc: self_addr.to_string(),
                                     ..Default::default()
                                 };
                                 msg_out.set_peer_discovery(peer);
-                                socket.send_to(&msg_out.write_to_bytes()?, addr).ok();
+                                let payload = msg_out.write_to_bytes()?;
+                                #[cfg(target_os = "linux")]
+                                if let (SocketAddr::V4(peer_v4), IpAddr::V4(src_v4)) =
+                                    (addr, self_addr)
+                                {
+                                    if pktinfo_enabled {
+                                        linux_pktinfo::send(
+                                            &socket,
+                                            &payload,
+                                            peer_v4,
+                                            reply_ifindex.unwrap_or(0),
+                                            src_v4,
+                                        )
+                                        .ok();
+                                        continue;
+                                    }
+                                }
+                                #[cfg(not(target_os = "linux"))]
+                                let _ = reply_ifindex;
+                                socket.send_to(&payload, addr).ok();
                             }
                         }
                     }

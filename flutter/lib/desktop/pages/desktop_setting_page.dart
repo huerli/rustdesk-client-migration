@@ -3449,6 +3449,8 @@ class _SafetyPermissionsCardState extends State<_SafetyPermissionsCard> {
 
 //#region Tab 3: Network Cards
 
+final RxInt _networkServerConfigEpoch = 0.obs;
+
 class _NetworkServerCard extends StatefulWidget {
   final RxBool lockedRx;
   const _NetworkServerCard({required this.lockedRx});
@@ -3511,6 +3513,11 @@ class _NetworkServerCardState extends State<_NetworkServerCard> {
     final data = await Clipboard.getData(Clipboard.kTextPlain);
     if (!mounted) return;
     importConfig(_controllers, _errMsgs, data?.text);
+    Future.delayed(const Duration(milliseconds: 500), () {
+      if (mounted) {
+        _networkServerConfigEpoch.value++;
+      }
+    });
   }
 
   void _onExport() {
@@ -3543,6 +3550,7 @@ class _NetworkServerCardState extends State<_NetworkServerCard> {
     if (!mounted) return;
     setState(() => _saving = false);
     if (ok) {
+      _networkServerConfigEpoch.value++;
       showToast(translate('Successful'));
     } else if (_apiErr.value.isNotEmpty) {
       showToast(_apiErr.value);
@@ -3633,6 +3641,8 @@ class _NetworkServerCardState extends State<_NetworkServerCard> {
                         ),
                         decoration: _compactInputDecoration(
                           context,
+                          hintText: translate(
+                              'Optional, leave blank for ID-only P2P'),
                           errorText: _relayErr.value,
                         ),
                       ).workaroundFreezeLinuxMint()),
@@ -3708,6 +3718,7 @@ class _NetworkTunP2pCardState extends State<_NetworkTunP2pCard> {
   final TextEditingController _relayFallbackCtrl = TextEditingController();
   String _savedRelayFallback = '';
   Future<bool>? _isUsingPublicServerFuture;
+  int _observedServerEpoch = -1;
 
   @override
   void initState() {
@@ -3715,6 +3726,7 @@ class _NetworkTunP2pCardState extends State<_NetworkTunP2pCard> {
     _savedRelayFallback =
         bind.mainGetLocalOption(key: kOptionRelayFallbackDelay);
     _relayFallbackCtrl.text = _savedRelayFallback;
+    _observedServerEpoch = _networkServerConfigEpoch.value;
     if (!isWeb) {
       _isUsingPublicServerFuture = bind.mainIsUsingPublicServer();
     }
@@ -3736,6 +3748,8 @@ class _NetworkTunP2pCardState extends State<_NetworkTunP2pCard> {
 
     final webrtcEnabled =
         !incomingOnly && mainGetLocalBoolOptionSync(kOptionEnableWebrtc);
+    final relayAvailable =
+        isWeb || bind.mainGetCommonSync(key: 'relay-available') != 'false';
     final relayDelayFixed = isOptionFixed(kOptionRelayFallbackDelay);
     final typedRelay = _relayFallbackCtrl.text.trim();
     final relayDirty = typedRelay != _savedRelayFallback.trim();
@@ -3752,17 +3766,17 @@ class _NetworkTunP2pCardState extends State<_NetworkTunP2pCard> {
           tipKey: 'tun-bypass-tip',
         ),
       if (!isWeb && !incomingOnly) ...[
-        const _OptionSwitchCell(
+        _OptionSwitchCell(
           labelKey: 'Enable UDP hole punching',
           optionKey: kOptionEnableUdpPunch,
           isServer: false,
         ),
-        const _OptionSwitchCell(
+        _OptionSwitchCell(
           labelKey: 'Enable TCP hole punching',
           optionKey: kOptionEnableTcpPunch,
           isServer: false,
         ),
-        const _OptionSwitchCell(
+        _OptionSwitchCell(
           labelKey: 'Enable IPv6 P2P connection',
           optionKey: kOptionEnableIpv6Punch,
           isServer: false,
@@ -3822,7 +3836,7 @@ class _NetworkTunP2pCardState extends State<_NetworkTunP2pCard> {
       title: translate('TUN bypass and P2P'),
       children: [
         _SwitchMatrix(cells: cells),
-        if (webrtcEnabled)
+        if (webrtcEnabled && relayAvailable)
           _SettingRow(
             title: translate('Relay fallback delay in seconds'),
             tipKey: 'relay-fallback-delay-tip',
@@ -3893,6 +3907,11 @@ class _NetworkTunP2pCardState extends State<_NetworkTunP2pCard> {
   Widget build(BuildContext context) {
     return Obx(() {
       final locked = widget.lockedRx.value;
+      final epoch = _networkServerConfigEpoch.value;
+      if (!isWeb && epoch != _observedServerEpoch) {
+        _observedServerEpoch = epoch;
+        _isUsingPublicServerFuture = bind.mainIsUsingPublicServer();
+      }
       if (_isUsingPublicServerFuture == null) {
         return _buildContent(context, locked, true);
       }

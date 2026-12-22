@@ -68,6 +68,9 @@ const MAX_REPORTED_RELAYS: usize = 32;
 const REPORTED_RELAY_TTL: Duration = Duration::from_secs(600);
 
 fn remember_reported_relay(relay_server: &str, now: Instant) {
+    if relay_server.trim().is_empty() {
+        return;
+    }
     let relay_server = check_port(relay_server, config::RELAY_PORT);
     let mut relays = REPORTED_RELAYS.lock().unwrap();
     relays.retain(|(r, at)| {
@@ -80,6 +83,9 @@ fn remember_reported_relay(relay_server: &str, now: Instant) {
 }
 
 fn is_reported_relay(relay_server: &str, now: Instant) -> bool {
+    if relay_server.trim().is_empty() {
+        return false;
+    }
     let relay_server = check_port(relay_server, config::RELAY_PORT);
     REPORTED_RELAYS.lock().unwrap().iter().any(|(r, at)| {
         *r == relay_server && now.saturating_duration_since(*at) < REPORTED_RELAY_TTL
@@ -853,7 +859,9 @@ impl RendezvousMediator {
         let peer_addr_v6 = hbb_common::AddrMangle::decode(&fla.socket_addr_v6);
         let relay_server = self.get_relay_server(fla.relay_server.clone());
         remember_reported_relay(&relay_server, Instant::now());
-        let relay = use_ws() || Config::is_proxy();
+        let has_relay = !relay_server.trim().is_empty();
+        let local_proxy = use_ws() || Config::is_proxy();
+        let relay = has_relay && local_proxy;
         let mut socket_addr_v6 = Default::default();
         let meta = connection_meta(
             fla.control_permissions.clone().into_option(),
@@ -880,7 +888,7 @@ impl RendezvousMediator {
         } else {
             String::new()
         };
-        if peer_addr_v6.port() > 0 && !relay {
+        if peer_addr_v6.port() > 0 && !relay && !Config::is_proxy() {
             socket_addr_v6 = start_ipv6(
                 peer_addr_v6,
                 addr,
@@ -890,7 +898,9 @@ impl RendezvousMediator {
             )
             .await;
         }
-        if is_ipv4(&self.addr) && !relay && (!config::is_disable_tcp_listen() || !webrtc_sdp_answer.is_empty()) {
+        let can_listen_lan_tcp =
+            is_ipv4(&self.addr) && !local_proxy && !config::is_disable_tcp_listen();
+        if !relay && (can_listen_lan_tcp || !webrtc_sdp_answer.is_empty()) {
             if let Err(err) = self
                 .handle_intranet_(
                     fla.clone(),
@@ -902,10 +912,28 @@ impl RendezvousMediator {
                 )
                 .await
             {
-                log::debug!("Failed to handle intranet: {:?}, will try relay", err);
+                log::debug!("Failed to handle intranet: {:?}", err);
             } else {
                 return Ok(());
             }
+        }
+        if !has_relay {
+            if !socket_addr_v6.is_empty() {
+                let mut socket = connect_tcp(&*self.host, CONNECT_TIMEOUT).await?;
+                crate::secure_rendezvous_tcp_if_offered(&mut socket, &crate::get_key(true).await)
+                    .await?;
+                let mut msg_out = Message::new();
+                msg_out.set_local_addr(LocalAddr {
+                    id: Config::get_id(),
+                    socket_addr: fla.socket_addr,
+                    version: crate::VERSION.to_owned(),
+                    socket_addr_v6,
+                    ..Default::default()
+                });
+                let bytes = msg_out.write_to_bytes()?;
+                socket.send_raw(bytes).await?;
+            }
+            return Ok(());
         }
         let uuid = Uuid::new_v4().to_string();
         self.create_relay(
@@ -1208,8 +1236,12 @@ impl RendezvousMediator {
             return Ok(());
         }
         let peer_addr_v6 = hbb_common::AddrMangle::decode(&ph.socket_addr_v6);
+        let relay_server = self.get_relay_server(ph.relay_server.clone());
+        remember_reported_relay(&relay_server, Instant::now());
+        let has_relay = !relay_server.trim().is_empty();
         let local_proxy = use_ws() || Config::is_proxy();
-        let relay = local_proxy || ph.force_relay;
+        let relay = has_relay && (local_proxy || ph.force_relay);
+        let udp_allowed = !local_proxy && !crate::is_udp_disabled();
         let mut socket_addr_v6 = Default::default();
         let meta = connection_meta(
             ph.control_permissions.clone().into_option(),
@@ -1248,13 +1280,20 @@ impl RendezvousMediator {
         // let ordinary relay traffic use the pool up. The v6 punch is not relayed with them - a
         // symmetric NAT on v4 says nothing about v6 - and its place is taken after the v4 one,
         // or it could be the last and leave the punch the peer counts on with none.
-        let relay_v4 = ph.nat_type.enum_value() == Ok(NatType::SYMMETRIC)
-            || Config::get_nat_type() == NatType::SYMMETRIC as i32
-            || relay
-            || (config::is_disable_tcp_listen() && ph.udp_port <= 0);
-        let punch_udp = !relay_v4 && ph.udp_port > 0;
-        let punch_tcp = !relay_v4 && ph.udp_port <= 0 && ph.webrtc_sdp_offer.is_empty();
-        let punch_v6 = peer_addr_v6.port() > 0 && !relay;
+        let relay_v4 = has_relay
+            && (ph.nat_type.enum_value() == Ok(NatType::SYMMETRIC)
+                || Config::get_nat_type() == NatType::SYMMETRIC as i32
+                || relay
+                || (config::is_disable_tcp_listen() && ph.udp_port <= 0));
+        let punch_udp = !relay_v4 && ph.udp_port > 0 && udp_allowed;
+        let punch_tcp = !relay_v4
+            && !punch_udp
+            && ph.webrtc_sdp_offer.is_empty()
+            && !local_proxy
+            && !config::is_disable_tcp_listen()
+            && !webrtc_relay_only;
+        let punch_v6 =
+            peer_addr_v6.port() > 0 && !relay && !Config::is_proxy() && !webrtc_relay_only;
         let (slot_udp, slot_v6) = UDP_PUNCHES.take_pair(punch_udp, punch_v6);
         let slot_tcp = punch_tcp.then(|| TCP_PUNCHES.take()).flatten();
         if punch_v6 {
@@ -1267,8 +1306,6 @@ impl RendezvousMediator {
             )
             .await;
         }
-        let relay_server = self.get_relay_server(ph.relay_server);
-        remember_reported_relay(&relay_server, Instant::now());
         // for ensure, websocket go relay directly
         // A symmetric NAT relays the legacy transports but deliberately not WebRTC: the answer
         // built above rides along on the relay request, and ICE probes the candidate pairs rather
@@ -1297,7 +1334,7 @@ impl RendezvousMediator {
         let mut candidate_sockets: Option<Vec<Arc<tokio::net::UdpSocket>>> = None;
         let mut controller_punch_ports: Vec<u16> = Vec::new();
         let mut webrtc_sdp_answer = webrtc_sdp_answer;
-        if !webrtc_sdp_answer.is_empty() && ph.udp_port > 0 && punch_candidates_enabled() {
+        if !webrtc_sdp_answer.is_empty() && punch_udp && punch_candidates_enabled() {
             controller_punch_ports = endpoint_punch_ports(&ph.webrtc_sdp_offer);
             if !controller_punch_ports.is_empty() {
                 if let Ok((probe, server_addr)) = new_direct_udp_for(&self.host).await {
@@ -1336,7 +1373,7 @@ impl RendezvousMediator {
             webrtc_sdp_answer,
             ..Default::default()
         };
-        if ph.udp_port > 0 {
+        if punch_udp {
             peer_addr.set_port(ph.udp_port as u16);
             self.punch_udp_hole(
                 peer_addr,
@@ -1350,7 +1387,7 @@ impl RendezvousMediator {
             .await?;
             return Ok(());
         }
-        if !ph.webrtc_sdp_offer.is_empty() {
+        if !msg_punch.webrtc_sdp_answer.is_empty() || !ph.webrtc_sdp_offer.is_empty() {
             // Return the answer over its own short-lived TCP connection rather than the mediator
             // channel: that channel is UDP by default, and hbbs applies UDP-punch semantics
             // (source-address observation) to a PunchHoleSent that arrives on it. No TCP punch
@@ -1362,6 +1399,18 @@ impl RendezvousMediator {
             // WebRTC attempt is abandoned and the controller falls back to its other transports.
             crate::secure_tcp_required(&mut socket, &crate::get_key(true).await).await?;
             socket.send(&msg_out).await?;
+            return Ok(());
+        }
+        if !punch_tcp {
+            if !msg_punch.socket_addr_v6.is_empty() {
+                let mut socket = connect_tcp(&*self.host, CONNECT_TIMEOUT).await?;
+                crate::secure_rendezvous_tcp_if_offered(&mut socket, &crate::get_key(true).await)
+                    .await?;
+                let mut msg_out = Message::new();
+                msg_out.set_punch_hole_sent(msg_punch);
+                let bytes = msg_out.write_to_bytes()?;
+                socket.send_raw(bytes).await?;
+            }
             return Ok(());
         }
         log::debug!("Punch tcp hole to {:?}", peer_addr);
@@ -1542,7 +1591,10 @@ impl RendezvousMediator {
     }
 
     fn get_relay_server(&self, provided_by_rendezvous_server: String) -> String {
-        let mut relay_server = Config::get_option("relay-server");
+        let mut relay_server = Config::get_option("relay-server").trim().to_owned();
+        if relay_server.is_empty() && crate::common::is_relay_disabled_by_empty_config() {
+            return String::new();
+        }
         if relay_server.is_empty() {
             relay_server = provided_by_rendezvous_server;
         }
@@ -1554,9 +1606,14 @@ impl RendezvousMediator {
 
     fn check_relay_request(&self, rr: &RequestRelay, now: Instant) -> ResultType<()> {
         crate::common::check_relay_uuid(&rr.uuid)?;
+        if rr.relay_server.trim().is_empty() || crate::common::is_relay_disabled_by_empty_config() {
+            bail!("relay server is disabled on this peer");
+        }
+        let default_relay = self.get_relay_server(String::new());
         if !is_reported_relay(&rr.relay_server, now)
-            && check_port(&rr.relay_server, config::RELAY_PORT)
-                != check_port(self.get_relay_server(String::new()), config::RELAY_PORT)
+            && (default_relay.trim().is_empty()
+                || check_port(&rr.relay_server, config::RELAY_PORT)
+                    != check_port(default_relay, config::RELAY_PORT))
         {
             bail!(
                 "relay server {:?} was not offered by this peer",
