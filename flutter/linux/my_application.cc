@@ -25,7 +25,93 @@ G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
 void host_channel_call_handler(FlMethodChannel* channel, FlMethodCall* method_call, gpointer user_data);
 
 GtkWidget *find_gl_area(GtkWidget *widget);
+GtkWidget *find_event_box(GtkWidget *widget);
 void try_set_transparent(GtkWindow* window, GdkScreen* screen, FlView* view);
+
+struct HostDragState {
+  GtkWidget* event_box;
+  bool is_dragging;
+  bool has_button_press;
+  gdouble press_x;
+  gdouble press_y;
+  guint press_button;
+  guint32 press_time;
+};
+
+static void host_drag_state_destroy(gpointer data) {
+  HostDragState* state = static_cast<HostDragState*>(data);
+  if (state == nullptr) return;
+  if (state->event_box != nullptr) {
+    g_object_remove_weak_pointer(G_OBJECT(state->event_box),
+                                 reinterpret_cast<gpointer*>(&state->event_box));
+  }
+  g_free(state);
+}
+
+static gboolean on_host_drag_event_box_after(GtkWidget* widget,
+                                             GdkEvent* event,
+                                             gpointer user_data) {
+  HostDragState* state = static_cast<HostDragState*>(user_data);
+  if (state == nullptr || event == nullptr) return FALSE;
+  if (event->type == GDK_BUTTON_PRESS && event->button.button == 1) {
+    state->press_x = event->button.x;
+    state->press_y = event->button.y;
+    state->press_button = event->button.button;
+    state->press_time = event->button.time;
+    state->has_button_press = true;
+  } else if (event->type == GDK_BUTTON_RELEASE && event->button.button == 1) {
+    state->is_dragging = false;
+  }
+  return FALSE;
+}
+
+static gboolean on_host_drag_window_after(GtkWidget* widget,
+                                          GdkEvent* event,
+                                          gpointer user_data) {
+  HostDragState* state = static_cast<HostDragState*>(user_data);
+  if (state == nullptr || event == nullptr) return FALSE;
+  if (event->type == GDK_ENTER_NOTIFY && state->is_dragging) {
+    state->is_dragging = false;
+    if (state->event_box != nullptr) {
+      GdkEventButton* release =
+          reinterpret_cast<GdkEventButton*>(gdk_event_new(GDK_BUTTON_RELEASE));
+      release->window = gtk_widget_get_window(state->event_box);
+      if (release->window != nullptr) {
+        g_object_ref(release->window);
+      }
+      release->send_event = TRUE;
+      release->time = event->crossing.time;
+      release->x = state->press_x;
+      release->y = state->press_y;
+      release->button = state->press_button != 0 ? state->press_button : 1;
+      release->type = GDK_BUTTON_RELEASE;
+      gboolean handled = FALSE;
+      g_signal_emit_by_name(state->event_box, "button-release-event", release,
+                            &handled);
+      gdk_event_free(reinterpret_cast<GdkEvent*>(release));
+    }
+  }
+  return FALSE;
+}
+
+static void host_drag_init_for_window(GtkWindow* window, FlView* view) {
+  if (g_object_get_data(G_OBJECT(window), "host-drag-state") != nullptr) return;
+  HostDragState* state = g_new0(HostDragState, 1);
+  state->event_box = find_event_box(GTK_WIDGET(view));
+  if (state->event_box != nullptr) {
+    g_object_add_weak_pointer(G_OBJECT(state->event_box),
+                              reinterpret_cast<gpointer*>(&state->event_box));
+    g_signal_connect(state->event_box, "event-after",
+                     G_CALLBACK(on_host_drag_event_box_after), state);
+  } else {
+    g_signal_connect(window, "event-after",
+                     G_CALLBACK(on_host_drag_event_box_after), state);
+  }
+  g_signal_connect(window, "event-after",
+                   G_CALLBACK(on_host_drag_window_after), state);
+  g_object_set_data_full(G_OBJECT(window), "host-drag-state", state,
+                         host_drag_state_destroy);
+}
 
 // Added in Flutter 3.27. Declared weak so that this builds with Flutter 3.24,
 // where it is NULL.
@@ -201,6 +287,9 @@ static void my_application_activate(GApplication* application) {
   side_buttons_init_for_window(window, side_channel);
   g_object_unref(side_channel);
 
+  // Track primary button press timestamps and synthesize button release after WM move drags.
+  host_drag_init_for_window(window, view);
+
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
 
@@ -298,7 +387,79 @@ void host_channel_call_handler(FlMethodChannel* channel, FlMethodCall* method_ca
     }
 
     fl_value_unref(result_value);
+  } else if (strcmp(fl_method_call_get_name(method_call), "startDragging") == 0) {
+    bool ok = false;
+    MyApplication* self = MY_APPLICATION(user_data);
+    GList* windows =
+        self != nullptr ? gtk_application_get_windows(GTK_APPLICATION(self)) : nullptr;
+    GtkWindow* window =
+        (windows != nullptr && GTK_IS_WINDOW(windows->data)) ? GTK_WINDOW(windows->data) : nullptr;
+    if (window != nullptr) {
+      GdkWindow* gdk_window = gtk_widget_get_window(GTK_WIDGET(window));
+      GdkScreen* screen = gtk_window_get_screen(window);
+      GdkDisplay* display = screen != nullptr ? gdk_screen_get_display(screen) : nullptr;
+      GdkSeat* seat = display != nullptr ? gdk_display_get_default_seat(display) : nullptr;
+      GdkDevice* device = seat != nullptr ? gdk_seat_get_pointer(seat) : nullptr;
+      if (gdk_window != nullptr && device != nullptr) {
+        gint root_x = 0, root_y = 0;
+        gdk_device_get_position(device, nullptr, &root_x, &root_y);
+        // window_manager truncates g_get_monotonic_time() (microseconds) to guint32,
+        // which can lag behind the X11 server millisecond clock and cause Mutter to
+        // ignore _NET_WM_MOVERESIZE. Prefer the recorded button-press timestamp,
+        // falling back to GTK event time or X11 server time.
+        HostDragState* drag_state = static_cast<HostDragState*>(
+            g_object_get_data(G_OBJECT(window), "host-drag-state"));
+        guint32 timestamp = GDK_CURRENT_TIME;
+        if (drag_state != nullptr && drag_state->has_button_press &&
+            drag_state->press_time != GDK_CURRENT_TIME) {
+          timestamp = drag_state->press_time;
+        } else {
+          timestamp = gtk_get_current_event_time();
+        }
+#ifdef GDK_WINDOWING_X11
+        if (timestamp == GDK_CURRENT_TIME && GDK_IS_X11_WINDOW(gdk_window)) {
+          timestamp = gdk_x11_get_server_time(gdk_window);
+        }
+#endif
+        if (drag_state != nullptr) {
+          drag_state->is_dragging = true;
+        }
+        gtk_window_begin_move_drag(window, 1, root_x, root_y, timestamp);
+        ok = true;
+      }
+    }
+    g_autoptr(FlValue) result_value = fl_value_new_bool(ok);
+    GError* error = nullptr;
+    if (!fl_method_call_respond_success(method_call, result_value, &error)) {
+      g_warning("Failed to send Flutter Platform Channel response: %s", error->message);
+      g_error_free(error);
+    }
+  } else {
+    g_autoptr(FlMethodResponse) response = FL_METHOD_RESPONSE(fl_method_not_implemented_response_new());
+    fl_method_call_respond(method_call, response, nullptr);
   }
+}
+
+GtkWidget *find_event_box(GtkWidget *widget)
+{
+  if (GTK_IS_EVENT_BOX(widget)) {
+    return widget;
+  }
+
+  if (GTK_IS_CONTAINER(widget)) {
+    GList *children = gtk_container_get_children(GTK_CONTAINER(widget));
+    for (GList *iter = children; iter != NULL; iter = g_list_next(iter)) {
+      GtkWidget *child = GTK_WIDGET(iter->data);
+      GtkWidget *event_box = find_event_box(child);
+      if (event_box != NULL) {
+        g_list_free(children);
+        return event_box;
+      }
+    }
+    g_list_free(children);
+  }
+
+  return NULL;
 }
 
 GtkWidget *find_gl_area(GtkWidget *widget)
