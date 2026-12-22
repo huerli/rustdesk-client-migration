@@ -240,7 +240,8 @@ async fn start_hbbs_sync_async() {
                         }
                     }
                 }
-                if conns.is_empty() && !idle_heartbeat_due(&url, last_sent.as_ref()) {
+                if !REFRESH_BINDING.swap(false, std::sync::atomic::Ordering::AcqRel)
+                    && conns.is_empty() && !idle_heartbeat_due(&url, last_sent.as_ref()) {
                     continue;
                 }
                 last_sent = Some((url.clone(), Instant::now()));
@@ -253,12 +254,30 @@ async fn start_hbbs_sync_async() {
                 }
                 let modified_at = LocalConfig::get_option("strategy_timestamp").parse::<i64>().unwrap_or(0);
                 v["modified_at"] = json!(modified_at);
-                let response = crate::post_request(url, v.to_string(), "").await;
+                let identity = super::devices::identity();
+                let token = LocalConfig::get_option_from_file("access_token");
+                let response = if token.is_empty() {
+                    crate::post_request(url.clone(), v.to_string(), "").await
+                } else {
+                    let header = format!("Authorization: Bearer {token}");
+                    match crate::common::post_request_with_status(url.clone(), v.to_string(), &header).await {
+                        Ok((200, text)) => Ok(text),
+                        // An expired controller login must not suppress host revocations.
+                        _ => crate::post_request(url.clone(), v.to_string(), "").await,
+                    }
+                };
+                if url != heartbeat_url() || id != Config::get_id() { continue; }
                 if let Err(err) = &response {
                     hbb_common::throttled_log!(API_LOG_INTERVAL, warn, "Heartbeat failed: {err:?}");
                 }
                 if let Ok(s) = response {
                     if let Ok(mut rsp) = serde_json::from_str::<HashMap::<&str, Value>>(&s) {
+                        if let Some(binding) = rsp.remove("binding") {
+                            super::devices::apply_binding(identity, &binding);
+                        }
+                        if let Some(rev) = rsp.remove("device_list_rev").and_then(|v| v.as_u64()) {
+                            super::devices::sync_revision(&token, rev);
+                        }
                         if rsp.remove("sysinfo").is_some() {
                             info_uploaded.uploaded = false;
                             config::Status::set("sysinfo_hash", "".to_owned());
@@ -296,6 +315,12 @@ async fn start_hbbs_sync_async() {
             }
         }
     }
+}
+
+static REFRESH_BINDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn refresh_binding() {
+    REFRESH_BINDING.store(true, std::sync::atomic::Ordering::Release);
 }
 
 fn heartbeat_url() -> String {

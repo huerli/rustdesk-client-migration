@@ -3,6 +3,9 @@
 // the window that created the texture has already gone away.
 #include <texture_rgba_renderer/texture_rgba_renderer_plugin.h>
 
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
 #include <cstring>
 #include <mutex>
 #include <unordered_map>
@@ -17,6 +20,7 @@ struct Frame {
 struct FrameTexture {
   FlPixelBufferTexture parent;
   FlTextureRegistrar* registrar;
+  GdkGLContext* share_context;
   GMutex mutex;
   Frame displayed, pending;
   gboolean ready, closed;
@@ -32,6 +36,13 @@ static gboolean copy_pixels(FlPixelBufferTexture* base, const uint8_t** pixels,
                             uint32_t* width, uint32_t* height, GError** error) {
   auto* texture = reinterpret_cast<FrameTexture*>(base);
   g_mutex_lock(&texture->mutex);
+  // Flutter creates the GL texture on the raster thread. Remember its share
+  // group, not the raster context itself, which may still be current there.
+  if (!texture->share_context) {
+    auto* current = gdk_gl_context_get_current();
+    auto* shared = current ? gdk_gl_context_get_shared_context(current) : nullptr;
+    if (shared) texture->share_context = GDK_GL_CONTEXT(g_object_ref(shared));
+  }
   // Flutter reads the returned pointer after this callback. Only recycle that
   // buffer when the render thread comes back for the next frame.
   if (texture->ready) {
@@ -54,6 +65,7 @@ static void frame_texture_finalize(GObject* object) {
   auto* texture = reinterpret_cast<FrameTexture*>(object);
   g_free(texture->displayed.data);
   g_free(texture->pending.data);
+  g_clear_object(&texture->share_context);
   g_mutex_clear(&texture->mutex);
   G_OBJECT_CLASS(frame_texture_parent_class)->finalize(object);
 }
@@ -93,18 +105,44 @@ static int64_t create_texture(FlTextureRegistrar* registrar, int64_t key) {
 // unregistering. The final render reference controls the lifetime of both frames.
 static void close_texture(FlTextureRegistrar* registrar, int64_t key) {
   FrameTexture* texture;
+  bool last;
   {
     std::lock_guard<std::mutex> lock(registry_mutex);
     auto it = textures.find(key);
     if (it == textures.end() || it->second->registrar != registrar) return;
     texture = it->second;
     textures.erase(it);
+    last = textures.empty();
   }
   g_mutex_lock(&texture->mutex);
   texture->closed = TRUE;
+  auto* shared = texture->share_context;
   g_mutex_unlock(&texture->mutex);
+  // FlPixelBufferTexture deletes its GL name in dispose(). GTK can have the
+  // home window's unrelated context current here when closing a remote tab.
+  auto* previous = gdk_gl_context_get_current();
+  const bool switch_context = shared && shared != previous;
+  if (switch_context) {
+    if (previous) g_object_ref(previous);
+    gdk_gl_context_make_current(shared);
+  }
   fl_texture_registrar_unregister_texture(registrar, FL_TEXTURE(texture));
   g_object_unref(texture);
+  if (switch_context) {
+    if (previous) {
+      gdk_gl_context_make_current(previous);
+      g_object_unref(previous);
+    } else {
+      gdk_gl_context_clear_current();
+    }
+  }
+#if defined(__GLIBC__)
+  // Return free pages from the decoder and renderer arenas once all views
+  // are closed. Never trim on a frame or while another texture is active.
+  if (last) malloc_trim(0);
+#else
+  (void)last;
+#endif
 }
 
 static bool submit(int64_t key, const uint8_t* pixels, size_t length, int width, int height) {

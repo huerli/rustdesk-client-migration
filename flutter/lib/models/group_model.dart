@@ -8,6 +8,7 @@ import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:get/get.dart';
 import 'dart:convert';
 import '../utils/http_service.dart' as http;
+import 'account_devices.dart';
 
 class GroupModel {
   final RxBool groupLoading = false.obs;
@@ -22,6 +23,9 @@ class GroupModel {
   var initialized = false;
   var _cacheLoadOnceFlag = false;
   var _statusCode = 200;
+  int? deviceRevision;
+  String _session = '';
+  bool _refreshAgain = false;
 
   final Map<String, VoidCallback> _peerIdUpdateListeners = {};
 
@@ -38,6 +42,41 @@ class GroupModel {
 
   Future<void> pull({force = true, quiet = false}) async {
     if (bind.isDisableGroupPanel()) return;
+    if (isDesktop) {
+      if (bind.isDisableAccount() || !gFFI.userModel.isLogin) return;
+      final token = accountToken;
+      if (token.isEmpty) return;
+      if (_session != token) {
+        peers.clear();
+        deviceRevision = null;
+        _session = token;
+      }
+      if (groupLoading.value) {
+        _refreshAgain = true;
+        return;
+      }
+      groupLoading.value = true;
+      try {
+        final response = await deviceRequest('devices', token: token);
+        if (_session != token || accountToken != token) return;
+        final devices = (response['data'] as List).cast<DeviceJson>()
+            .where((d) => d['relation'] == 'owner' || d['relation'] == 'shared')
+            .map(AccountPeer.new).where((p) => p.id.isNotEmpty).toList();
+        peers.assignAll(devices);
+        deviceRevision = response['device_list_rev'];
+        groupLoadError.value = '';
+        _callbackPeerUpdate();
+      } catch (e) {
+        if (_session == token) groupLoadError.value = '无法加载设备 · $e';
+      } finally {
+        groupLoading.value = false;
+        if (_refreshAgain) {
+          _refreshAgain = false;
+          await pull();
+        }
+      }
+      return;
+    }
     if (!gFFI.userModel.isLogin || groupLoading.value) return;
     if (gFFI.userModel.networkError.isNotEmpty) return;
     if (!force && initialized) return;
@@ -309,6 +348,7 @@ class GroupModel {
   }
 
   Future<void> loadCache() async {
+    if (isDesktop) return;
     try {
       if (_cacheLoadOnceFlag || groupLoading.value || initialized) return;
       _cacheLoadOnceFlag = true;
@@ -343,6 +383,9 @@ class GroupModel {
   }
 
   reset() async {
+    _session = '';
+    _refreshAgain = false;
+    deviceRevision = null;
     initialized = false;
     groupLoadError.value = '';
     deviceGroups.clear();

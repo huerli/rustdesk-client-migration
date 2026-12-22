@@ -16,7 +16,9 @@ import 'package:flutter_hbb/desktop/pages/desktop_keyboard_shortcuts_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_tab_page.dart';
 import 'package:flutter_hbb/desktop/widgets/remote_toolbar.dart';
 import 'package:flutter_hbb/desktop/widgets/update_progress.dart';
+import 'package:flutter_hbb/desktop/widgets/account_ownership.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
+import 'package:flutter_hbb/models/account_devices.dart';
 import 'package:flutter_hbb/models/printer_model.dart';
 import 'package:flutter_hbb/models/server_model.dart';
 import 'package:flutter_hbb/models/shortcut_model.dart';
@@ -93,6 +95,7 @@ class DesktopSettingPage extends StatefulWidget {
         bind.mainGetBuildinOption(key: kOptionHideNetworkSetting) != 'Y')
       SettingsTabKey.network,
     if (!bind.isIncomingOnly()) SettingsTabKey.display,
+    if (isDesktop && !bind.isDisableAccount()) SettingsTabKey.account,
     if (isWindows &&
         !bind.isDisableSettings() &&
         bind.mainGetBuildinOption(key: kOptionHideRemotePrinterSetting) != 'Y')
@@ -185,6 +188,10 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
     if (controller.hasClients && controller.page != null) {
       final int page = controller.page!.round();
       if (page >= 0 && page < DesktopSettingPage.tabKeys.length) {
+        if (DesktopSettingPage.tabKeys[page] == SettingsTabKey.account &&
+            selectedTab.value != SettingsTabKey.account) {
+          localOwnership.refresh();
+        }
         selectedTab.value = DesktopSettingPage.tabKeys[page];
       }
     }
@@ -201,6 +208,7 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
       initialIndex = 0;
     }
     selectedTab = DesktopSettingPage.tabKeys[initialIndex].obs;
+    if (selectedTab.value == SettingsTabKey.account) localOwnership.refresh();
     controller = PageController(initialPage: initialIndex);
     controller.addListener(_onPageChanged);
 
@@ -705,7 +713,15 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
           ));
           break;
         case SettingsTabKey.account:
-          children.add(const SizedBox.shrink());
+          children.add(_SettingsTabScrollView(
+            title: translate('Account'),
+            children: const [
+              _GroupCard(icon: Icons.person_outline, title: '控制端账户',
+                  children: [ControllerAccount()]),
+              _GroupCard(icon: Icons.devices_outlined, title: '本机被控归属',
+                  children: [LocalAccount()]),
+            ],
+          ));
           break;
         case SettingsTabKey.printer:
           children.add(_SettingsTabScrollView(

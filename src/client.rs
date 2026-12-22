@@ -4963,6 +4963,32 @@ pub async fn handle_hash(
             return false;
         }
     }
+    // Explicit credentials, switch-back and request-approval always take precedence.
+    let use_account = {
+        let login = lc.read().unwrap();
+        password_preset.is_empty()
+            && login.password.is_empty()
+            && login.other_server.is_none()
+            && !login.is_terminal_admin
+            && !login.skips_saved_password()
+            && !crate::common::is_direct_ip_access(&login.id)
+            && !LocalConfig::get_option("access_token").is_empty()
+    };
+    if use_account {
+        let mut msg = lc.read().unwrap().create_login_msg(String::new(), String::new(), Vec::new());
+        if let Some(message::Union::LoginRequest(lr)) = msg.union.as_mut() {
+            if crate::hbbs_http::devices::attach(lr, &hash.challenge).await.is_some() {
+                if let Err(err) = async {
+                    let msg = trust.login(msg).await?;
+                    peer.send(&msg).await
+                }.await {
+                    interface.on_error(&err.to_string());
+                    return false;
+                }
+                return true;
+            }
+        }
+    }
     // last password
     let mut password = lc.read().unwrap().password.clone();
     // preset password

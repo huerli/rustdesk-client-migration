@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common/hbbs/hbbs.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/models/user_model.dart';
+import 'package:flutter_hbb/models/account_devices.dart';
+import 'package:flutter_hbb/desktop/widgets/account_ownership.dart';
 import 'package:get/get.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -721,15 +723,19 @@ Future<bool?> _openLoginDialogOnce() async {
 }
 
 Future<bool?> _openLoginDialog() async {
+  final ownership = isDesktop ? await localOwnership.refresh() : null;
+  final offerBinding = ownership?['bound_owner_id'] == '';
+  var bindAfterLogin = offerBinding;
   final hideAccountPasswordLogin =
       bind.mainGetBuildinOption(key: kOptionHideAccountPasswordLogin) == 'Y';
   var username =
       TextEditingController(text: UserModel.getLocalUserInfo()?['name'] ?? '');
   var password = TextEditingController();
   final userFocusNode = FocusNode();
+  Timer? focusTimer;
   if (!hideAccountPasswordLogin) {
     userFocusNode.requestFocus();
-    Timer(Duration(milliseconds: 100), () => userFocusNode..requestFocus());
+    focusTimer = Timer(const Duration(milliseconds: 100), userFocusNode.requestFocus);
   }
 
   String? usernameMsg;
@@ -758,18 +764,17 @@ Future<bool?> _openLoginDialog() async {
 
   Future.delayed(Duration.zero, fetchLoginOptions);
 
+  var listening = false;
   final res = await gFFI.dialogManager.show<bool>((setState, close, context) {
-    username.addListener(() {
-      if (usernameMsg != null) {
-        setState(() => usernameMsg = null);
-      }
-    });
-
-    password.addListener(() {
-      if (passwordMsg != null) {
-        setState(() => passwordMsg = null);
-      }
-    });
+    if (!listening) {
+      listening = true;
+      username.addListener(() {
+        if (usernameMsg != null) setState(() => usernameMsg = null);
+      });
+      password.addListener(() {
+        if (passwordMsg != null) setState(() => passwordMsg = null);
+      });
+    }
 
     onDialogCancel() {
       isInProgress = false;
@@ -817,7 +822,7 @@ Future<bool?> _openLoginDialog() async {
               final res = await verificationCodeDialog(
                   resp.user, resp.secret, isEmailVerification);
               if (res == true) {
-                if (!isWeb && close != null) close(false);
+                if (!isWeb && close != null) close(true);
                 return;
               }
             }
@@ -1001,14 +1006,36 @@ Future<bool?> _openLoginDialog() async {
               onLogin: onLogin,
               userFocusNode: userFocusNode,
             ),
+          if (offerBinding)
+            CheckboxListTile(
+              value: bindAfterLogin,
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              controlAffinity: ListTileControlAffinity.leading,
+              onChanged: isInProgress ? null : (value) =>
+                  setState(() => bindAfterLogin = value == true),
+              title: const Text('登录后同时将本机绑定到该账户'),
+            ),
           thirdAuthWidget(),
         ],
       ),
       onCancel: onDialogCancel,
       onSubmit: hideAccountPasswordLogin ? null : onLogin,
     );
-  }).whenComplete(oidcAuth.close);
+  }).whenComplete(() async {
+    focusTimer?.cancel();
+    await oidcAuth.close();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      username.dispose();
+      password.dispose();
+      userFocusNode.dispose();
+    });
+  });
 
+  if (res == true && bindAfterLogin && gFFI.userModel.isLogin &&
+      Get.context != null) {
+    await changeOwnership(Get.context!);
+  }
   if (res != null) {
     await UserModel.updateOtherModels();
   }

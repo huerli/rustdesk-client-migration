@@ -585,70 +585,47 @@ pub fn core_main() -> Option<CoreMainAction> {
                         "id": id,
                         "uuid": uuid,
                     });
-                    let header = "Authorization: Bearer ".to_owned() + &token;
-                    if user_name.is_none()
-                        && strategy_name.is_none()
-                        && address_book_name.is_none()
-                        && device_group_name.is_none()
-                        && note.is_none()
-                        && device_username.is_none()
-                        && device_name.is_none()
-                    {
-                        println!(
-                            r#"At least one of the following options is required:
-  --user_name
-  --strategy_name
-  --address_book_name
-  --device_group_name
-  --note
-  --device_username
-  --device_name"#
-                        );
-                    } else {
-                        if let Some(name) = user_name {
-                            body["user_name"] = serde_json::json!(name);
+                    if let Some(name) = user_name {
+                        body["user_name"] = serde_json::json!(name);
+                    }
+                    if let Some(name) = strategy_name {
+                        body["strategy_name"] = serde_json::json!(name);
+                    }
+                    if let Some(name) = address_book_name {
+                        body["address_book_name"] = serde_json::json!(name);
+                        if let Some(name) = address_book_tag {
+                            body["address_book_tag"] = serde_json::json!(name);
                         }
-                        if let Some(name) = strategy_name {
-                            body["strategy_name"] = serde_json::json!(name);
+                        if let Some(name) = address_book_alias {
+                            body["address_book_alias"] = serde_json::json!(name);
                         }
-                        if let Some(name) = address_book_name {
-                            body["address_book_name"] = serde_json::json!(name);
-                            if let Some(name) = address_book_tag {
-                                body["address_book_tag"] = serde_json::json!(name);
-                            }
-                            if let Some(name) = address_book_alias {
-                                body["address_book_alias"] = serde_json::json!(name);
-                            }
-                            if let Some(name) = address_book_password {
-                                body["address_book_password"] = serde_json::json!(name);
-                            }
-                            if let Some(name) = address_book_note {
-                                body["address_book_note"] = serde_json::json!(name);
-                            }
+                        if let Some(name) = address_book_password {
+                            body["address_book_password"] = serde_json::json!(name);
                         }
-                        if let Some(name) = device_group_name {
-                            body["device_group_name"] = serde_json::json!(name);
+                        if let Some(name) = address_book_note {
+                            body["address_book_note"] = serde_json::json!(name);
                         }
-                        if let Some(name) = note {
-                            body["note"] = serde_json::json!(name);
-                        }
-                        if let Some(name) = device_username {
-                            body["device_username"] = serde_json::json!(name);
-                        }
-                        if let Some(name) = device_name {
-                            body["device_name"] = serde_json::json!(name);
-                        }
-                        let url = crate::ui_interface::get_api_server() + "/api/devices/cli";
-                        match crate::post_request_sync(url, body.to_string(), &header) {
-                            Err(err) => println!("{}", err),
-                            Ok(text) => {
-                                if text.is_empty() {
-                                    println!("Done!");
-                                } else {
-                                    println!("{}", text);
-                                }
-                            }
-                        }
+                    }
+                    if let Some(name) = device_group_name {
+                        body["device_group_name"] = serde_json::json!(name);
+                    }
+                    if let Some(name) = note {
+                        body["note"] = serde_json::json!(name);
+                    }
+                    if let Some(name) = device_username {
+                        body["device_username"] = serde_json::json!(name);
+                    }
+                    if let Some(name) = device_name {
+                        body["device_name"] = serde_json::json!(name);
+                    }
+                    let options = crate::ipc::get_options();
+                    let api = crate::common::get_api_server(
+                        options.get("api-server").cloned().unwrap_or_default(),
+                        options.get("custom-rendezvous-server").cloned().unwrap_or_default(),
+                    );
+                    match crate::hbbs_http::devices::bind(api, body, "cli", token) {
+                        Ok(response) => println!("{response}"),
+                        Err(err) => eprintln!("Assignment failed: {err}"),
                     }
                 } else {
                     println!("--token is required!");

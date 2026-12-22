@@ -6,7 +6,7 @@ import '../models/platform_model.dart';
 import 'package:flutter_hbb/common.dart';
 export 'package:http/http.dart' show Response;
 
-enum HttpMethod { get, post, put, delete }
+enum HttpMethod { get, post, put, delete, patch }
 
 class HttpService {
   Future<http.Response> sendRequest(
@@ -74,6 +74,11 @@ class HttpService {
         case HttpMethod.put:
           response = await client
               .put(url, headers: headers, body: body)
+              .timeout(_requestTimeout);
+          break;
+        case HttpMethod.patch:
+          response = await client
+              .patch(url, headers: headers, body: body)
               .timeout(_requestTimeout);
           break;
         case HttpMethod.delete:

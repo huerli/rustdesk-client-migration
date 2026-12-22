@@ -1013,6 +1013,11 @@ pub fn main_get_http_status(url: String) -> Option<String> {
 }
 
 pub fn main_get_option(key: String) -> String {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    if key == "account-state" {
+        return crate::ipc::get_config(&key)
+            .ok().flatten().unwrap_or_else(crate::hbbs_http::devices::state);
+    }
     get_option(key)
 }
 
@@ -1239,6 +1244,9 @@ pub fn main_http_request(url: String, method: String, body: Option<String>, head
 }
 
 pub fn main_get_local_option(key: String) -> SyncReturn<String> {
+    if key == "account-action-result" {
+        return SyncReturn(crate::hbbs_http::devices::action_result());
+    }
     SyncReturn(get_local_option(key))
 }
 
@@ -1280,6 +1288,11 @@ pub fn main_set_env(key: String, value: Option<String>) -> SyncReturn<()> {
 }
 
 pub fn main_set_local_option(key: String, value: String) {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    if key == "account-action" {
+        crate::hbbs_http::devices::run_action(&value);
+        return;
+    }
     let is_texture_render_key = key.eq(keys::OPTION_TEXTURE_RENDER);
     let is_d3d_render_key = key.eq(keys::OPTION_ALLOW_D3D_RENDER);
     set_local_option(key, value.clone());

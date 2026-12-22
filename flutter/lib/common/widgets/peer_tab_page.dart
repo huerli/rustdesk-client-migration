@@ -8,6 +8,7 @@ import 'package:flutter_hbb/common/widgets/peers_view.dart';
 import 'package:flutter_hbb/common/widgets/peer_card.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/widgets/popup_menu.dart';
+import 'package:flutter_hbb/desktop/widgets/account_devices.dart';
 import 'package:flutter_hbb/models/ab_model.dart';
 import 'package:flutter_hbb/models/peer_model.dart';
 
@@ -23,6 +24,7 @@ import '../../models/platform_model.dart';
 
 enum _DesktopWorkspaceTab {
   overview,
+  group,
   lan,
   recent,
   fav,
@@ -64,10 +66,10 @@ class _PeerTabPageState extends State<PeerTabPage>
             force: hint == null ? ForcePullAb.listAndCurrent : null,
             quiet: false)),
     _TabEntry(
-      MyGroup(
-        menuPadding: _menuPadding(),
-      ),
-      ({dynamic hint}) => gFFI.groupModel.pull(force: hint == null),
+      isDesktop ? const AccountDevices() : MyGroup(menuPadding: _menuPadding()),
+      isDesktop
+          ? null
+          : ({dynamic hint}) => gFFI.groupModel.pull(force: hint == null),
     ),
   ];
   RelativeRect? mobileTabContextMenuPos;
@@ -150,6 +152,8 @@ class _PeerTabPageState extends State<PeerTabPage>
       bind.mainLoadRecentPeers();
     } else if (tab == _DesktopWorkspaceTab.lan) {
       handleTabSelection(PeerTabIndex.lan.index);
+    } else if (tab == _DesktopWorkspaceTab.group) {
+      handleTabSelection(PeerTabIndex.group.index);
     } else if (tab == _DesktopWorkspaceTab.recent) {
       handleTabSelection(PeerTabIndex.recent.index);
     } else if (tab == _DesktopWorkspaceTab.fav) {
@@ -220,7 +224,9 @@ class _PeerTabPageState extends State<PeerTabPage>
                           ? entries[PeerTabIndex.lan.index].widget
                           : _desktopTab == _DesktopWorkspaceTab.recent
                               ? entries[PeerTabIndex.recent.index].widget
-                              : entries[PeerTabIndex.fav.index].widget,
+                              : _desktopTab == _DesktopWorkspaceTab.group
+                                  ? entries[PeerTabIndex.group.index].widget
+                                  : entries[PeerTabIndex.fav.index].widget,
                     ),
             ),
           ],
@@ -333,6 +339,8 @@ class _PeerTabPageState extends State<PeerTabPage>
                         tab: _DesktopWorkspaceTab.overview,
                         label: translate('Home overview'),
                       ),
+                      if (model.isEnabled[PeerTabIndex.group.index])
+                        buildTabPill(tab: _DesktopWorkspaceTab.group, label: '账户设备'),
                       if (showLanTab)
                         buildTabPill(
                           tab: _DesktopWorkspaceTab.lan,
@@ -366,8 +374,10 @@ class _PeerTabPageState extends State<PeerTabPage>
             const SizedBox(width: 4),
             const PeerSortDropdown(),
           ],
-          const SizedBox(width: 6),
-          _buildDesktopViewModeSwitcher(context),
+          if (_desktopTab != _DesktopWorkspaceTab.group) ...[
+            const SizedBox(width: 6),
+            _buildDesktopViewModeSwitcher(context),
+          ],
         ];
 
         final bool singleRow = constraints.maxWidth >= 630;

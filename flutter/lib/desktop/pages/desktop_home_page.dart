@@ -12,6 +12,7 @@ import 'package:flutter_hbb/desktop/pages/connection_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_setting_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_tab_page.dart';
 import 'package:flutter_hbb/desktop/widgets/update_progress.dart';
+import 'package:flutter_hbb/desktop/widgets/account_ownership.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/models/server_model.dart';
 import 'package:flutter_hbb/models/state_model.dart';
@@ -165,6 +166,8 @@ class _DesktopHomePageState extends State<DesktopHomePage>
         child: loadLogo(),
       ),
       buildTip(context),
+      if (DesktopSettingPage.tabKeys.contains(SettingsTabKey.account))
+        AccountEntry(open: () => DesktopSettingPage.switch2page(SettingsTabKey.account)),
       if (!isOutgoingOnly) ...[
         const SizedBox(height: 8),
         _buildLocalDesktopCard(context),
@@ -497,6 +500,8 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       _buildLocalDesktopCard(context),
+                      if (DesktopSettingPage.tabKeys.contains(SettingsTabKey.account))
+                        AccountEntry(open: () => DesktopSettingPage.switch2page(SettingsTabKey.account)),
                       buildActiveSessionPill(context),
                     ],
                   ),

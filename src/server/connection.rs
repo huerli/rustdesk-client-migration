@@ -344,6 +344,7 @@ enum ConnAuditPrimaryAuth {
     TemporaryPassword = 2,
     PermanentPassword = 3,
     SwitchSides = 4,
+    AccountTicket = 5,
 }
 
 impl ConnAuditPrimaryAuth {
@@ -488,6 +489,7 @@ pub struct Connection<'a> {
     // For post requests that need to be sent sequentially.
     // eg. post_conn_audit
     tx_post_seq: mpsc::UnboundedSender<(String, Value)>,
+    account_scopes: Option<u8>,
     conn_audit_primary_auth: ConnAuditPrimaryAuth,
     conn_audit_two_factor: ConnAuditTwoFactor,
     // Tracks read job IDs delegated to CM process.
@@ -732,6 +734,7 @@ impl Connection<'_> {
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             terminal_user_token: None,
             terminal_generic_service: None,
+            account_scopes: None,
             conn_audit_primary_auth: ConnAuditPrimaryAuth::None,
             conn_audit_two_factor: ConnAuditTwoFactor::None,
         };
@@ -878,6 +881,9 @@ impl Connection<'_> {
                             conn.chat_unanswered = false;
                         }
                         ipc::Data::SwitchPermission{name, enabled} => {
+                            if enabled && !conn.account_permission(&name) {
+                                continue;
+                            }
                             log::info!("Change permission {} -> {}", name, enabled);
                             // Android broadcasts these to every connection; only remote sessions use them.
                             if (&name == "keyboard" || &name == "clipboard") && !conn.is_remote() {
@@ -1285,7 +1291,7 @@ impl Connection<'_> {
                         }
                         #[cfg(all(target_os = "windows", feature = "flutter"))]
                         ipc::Data::PrinterData(data) => {
-                            if Self::permission(keys::OPTION_ENABLE_REMOTE_PRINTER, &conn.control_permissions) {
+                            if conn.account_permission("file") && Self::permission(keys::OPTION_ENABLE_REMOTE_PRINTER, &conn.control_permissions) {
                                 conn.send_printer_request(data).await;
                             } else {
                                 conn.send_remote_printing_disallowed().await;
@@ -3134,6 +3140,64 @@ impl Connection<'_> {
         }
     }
 
+    fn account_permission(&self, name: &str) -> bool {
+        use crate::hbbs_http::device_ticket as scope;
+        let Some(scopes) = self.account_scopes else { return true; };
+        let bit = match name {
+            "file" => scope::FILE,
+            "audio" | "recording" => scope::VIEW,
+            _ => scope::CONTROL,
+        };
+        scopes & bit != 0
+    }
+
+    async fn limit_account_permissions(&mut self, scopes: u8) {
+        self.account_scopes = Some(scopes);
+        if !self.account_permission("keyboard") {
+            self.keyboard = false;
+            self.clipboard = false;
+            self.restart = false;
+            self.shutdown = false;
+            self.block_input = false;
+            self.privacy_mode = false;
+            for permission in [
+                Permission::Keyboard, Permission::Clipboard, Permission::Restart,
+                Permission::Shutdown, Permission::BlockInput, Permission::PrivacyMode,
+            ] {
+                self.send_permission(permission, false).await;
+            }
+        }
+        if !self.account_permission("file") {
+            self.file = false;
+            self.send_permission(Permission::File, false).await;
+        }
+    }
+
+    fn account_message_allowed(&self, msg: &Message) -> bool {
+        if self.account_scopes.is_none() { return true; }
+        match msg.union.as_ref() {
+            Some(message::Union::FileAction(_) | message::Union::FileResponse(_)
+                | message::Union::Cliprdr(_)) => self.account_permission("file"),
+            Some(message::Union::TerminalAction(_)) => self.terminal,
+            Some(message::Union::PortForwardChannel(_)) => self.is_port_forward(),
+            Some(message::Union::SwitchSidesResponse(_)) => false,
+            Some(message::Union::Misc(misc)) if !self.account_permission("keyboard") => {
+                matches!(misc.union.as_ref(),
+                    Some(misc::Union::SwitchDisplay(_) | misc::Union::CaptureDisplays(_)
+                        | misc::Union::RefreshVideo(_) | misc::Union::RefreshVideoDisplay(_)
+                        | misc::Union::VideoReceived(_) | misc::Union::ChatMessage(_)
+                        | misc::Union::Option(_) | misc::Union::AutoAdjustFps(_)
+                        | misc::Union::RequestCursorData(_) | misc::Union::ClientRecordStatus(_)
+                        | misc::Union::SelectedSid(_)))
+            }
+            Some(message::Union::MouseEvent(_) | message::Union::PointerDeviceEvent(_)
+                | message::Union::KeyEvent(_) | message::Union::OsLogin(_)
+                | message::Union::Clipboard(_) | message::Union::MultiClipboards(_)) =>
+                    self.account_permission("keyboard"),
+            _ => true,
+        }
+    }
+
     async fn on_message(&mut self, msg: Message) -> bool {
         if let Some(message::Union::Misc(misc)) = &msg.union {
             // Move the CloseReason forward, as this message needs to be received when unauthorized, especially for kcp.
@@ -3146,6 +3210,9 @@ impl Connection<'_> {
         }
         if self.authorized {
             if matches!(msg.union.as_ref(), Some(message::Union::LoginRequest(_))) {
+                return true;
+            }
+            if !self.account_message_allowed(&msg) {
                 return true;
             }
             if let Some(message) = self.authorized_scope_violation(&msg) {
@@ -3289,7 +3356,21 @@ impl Connection<'_> {
                 crate::get_builtin_option(keys::OPTION_ALLOW_LOGON_SCREEN_PASSWORD) == "Y"
                     && is_logon();
 
-            if (password::approve_mode() == ApproveMode::Click && !allow_logon_screen_password)
+            if !self.lr.account_conn_ticket.is_empty() || !self.lr.account_conn_sig.is_empty() {
+                let verified = crate::hbbs_http::devices::verify(&self.lr, &self.hash.challenge);
+                self.lr.account_conn_ticket.clear();
+                self.lr.account_conn_sig.clear();
+                let Some(scopes) = verified else {
+                    self.send_login_error_before_close("Account ticket rejected").await;
+                    return false;
+                };
+                self.limit_account_permissions(scopes).await;
+                self.set_conn_audit_primary_auth(ConnAuditPrimaryAuth::AccountTicket);
+                if !self.send_logon_response_and_keep_alive().await {
+                    return false;
+                }
+                self.try_start_cm(lr.my_id, lr.my_name, self.authorized);
+            } else if (password::approve_mode() == ApproveMode::Click && !allow_logon_screen_password)
                 || password::approve_mode() == ApproveMode::Both && !password::has_valid_password()
             {
                 #[cfg(not(any(target_os = "android", target_os = "ios")))]
