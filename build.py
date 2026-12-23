@@ -832,7 +832,66 @@ def build_deb_from_folder(version, binary_folder):
     os.chdir("..")
 
 
+def local_macos_identity():
+    # The release workflow signs and notarizes separately using Developer ID.
+    if os.environ.get('GITHUB_ACTIONS') == 'true':
+        return None
+    requested = os.environ.get('RUSTDESK_MACOS_SIGN_IDENTITY', '').strip()
+    name = requested or 'RustDesk Local Dev'
+    identities = subprocess.check_output(
+        ['security', 'find-identity', '-v', '-p', 'codesigning'], text=True)
+    matches = [fingerprint for fingerprint, label in re.findall(
+        r'^\s*\d+\)\s+([0-9a-fA-F]{40})\s+"([^"]+)"', identities, re.MULTILINE)
+        if label == name or fingerprint.lower() == name.lower()]
+    if not matches and not requested:
+        # Keep ordinary unsigned builds working on Macs without a local identity.
+        print('No RustDesk Local Dev identity. Skipping local DMG. Ad-hoc builds '
+              'may require macOS privacy permissions again.', file=sys.stderr)
+        return None
+    if len(matches) != 1:
+        raise SystemExit('Set RUSTDESK_MACOS_SIGN_IDENTITY to a unique valid '
+                         'code signing identity name or certificate fingerprint.')
+    return matches[0]
+
+
+def package_local_macos_app(app, identity, version, arch):
+    import plistlib
+    import tempfile
+
+    with (app / 'Contents/Info.plist').open('rb') as info:
+        bundle_id = plistlib.load(info)['CFBundleIdentifier']
+    # The helper is copied in after Xcode signs the bundle. Without an explicit
+    # identifier codesign can derive its identity from a build-specific UUID.
+    sign = ['codesign', '--force', '--timestamp=none', '--sign', identity]
+    service = app / 'Contents/MacOS/service'
+    subprocess.run(sign + ['--identifier', bundle_id + '.service', service], check=True)
+    subprocess.run(sign + ['--entitlements', 'flutter/macos/Runner/Release.entitlements',
+                           app], check=True)
+    for item, identifier in [(service, bundle_id + '.service'), (app, bundle_id)]:
+        requirement = f'identifier "{identifier}" and certificate leaf = H"{identity}"'
+        subprocess.run(['codesign', '--verify', '--deep', '--strict',
+                        '-R=' + requirement, item], check=True)
+
+    # Package the signed bundle unchanged. Signing it ad hoc a second time
+    # would replace the certificate requirement with a per-build code hash.
+    output = Path('target/release/bundle/macos')
+    output.mkdir(parents=True, exist_ok=True)
+    dmg = output / f'RustDesk-{version}-local-{arch}.dmg'
+    with tempfile.TemporaryDirectory(dir=output) as tmp:
+        image = Path(tmp) / 'image'
+        image.mkdir()
+        subprocess.run(['ditto', app, image / app.name], check=True)
+        (image / 'Applications').symlink_to('/Applications')
+        staged = Path(tmp) / dmg.name
+        subprocess.run(['hdiutil', 'create', '-quiet', '-format', 'UDZO', '-volname',
+                        'RustDesk', '-srcfolder', image, staged], check=True)
+        subprocess.run(['hdiutil', 'verify', '-quiet', staged], check=True)
+        os.replace(staged, dmg)
+    print(f'Local signed DMG: {dmg}')
+
+
 def build_flutter_dmg(version, features):
+    identity = local_macos_identity()
     if not skip_cargo:
         # set minimum osx build target, now is 10.14, which is the same as the flutter xcode project
         system2(
@@ -848,12 +907,10 @@ def build_flutter_dmg(version, features):
     system2(
         f'FLUTTER_XCODE_ARCHS={mac_arch} FLUTTER_XCODE_ONLY_ACTIVE_ARCH=YES flutter build macos --release')
     system2('cp -rf ../target/release/service ./build/macos/Build/Products/Release/RustDesk.app/Contents/MacOS/')
-    '''
-    system2(
-        "create-dmg --volname \"RustDesk Installer\" --window-pos 200 120 --window-size 800 400 --icon-size 100 --app-drop-link 600 185 --icon RustDesk.app 200 190 --hide-extension RustDesk.app rustdesk.dmg ./build/macos/Build/Products/Release/RustDesk.app")
-    os.rename("rustdesk.dmg", f"../rustdesk-{version}.dmg")
-    '''
     os.chdir("..")
+    if identity:
+        package_local_macos_app(Path(flutter_build_dir_2) / 'RustDesk.app',
+                                identity, version, mac_arch)
 
 
 def build_flutter_arch_manjaro(version, features):
