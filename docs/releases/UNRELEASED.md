@@ -4,7 +4,7 @@
 
 ## 新增与改进
 
-- （待补充）
+- 将以下常用客户端选项调整为默认开启（支持手动关闭并持久化为 `N`）：Windows 使用 D3D 渲染（`allow-d3d-render`）、自动更新（`allow-auto-update`）、会话间同步剪贴板（`allow-sync-clipboard-between-sessions`）、IP 直接访问（`direct-server`）、允许远程修改配置（`allow-remote-config-modification`），以及自建服务器下的 UDP 打洞（`enable-udp-punch`）、IPv6 P2P 连接（`enable-ipv6-punch`）与 WebRTC P2P 连接（`enable-webrtc`）。
 
 ## 问题修复
 

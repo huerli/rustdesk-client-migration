@@ -1419,18 +1419,6 @@ pub fn get_webrtc_enabled() -> bool {
 
 pub fn get_local_option(key: &str) -> String {
     let v = LocalConfig::get_option(key);
-    if key == keys::OPTION_ENABLE_UDP_PUNCH
-        || key == keys::OPTION_ENABLE_IPV6_PUNCH
-        || key == keys::OPTION_ENABLE_WEBRTC
-    {
-        if v.is_empty() {
-            if !is_public(&Config::get_rendezvous_server())
-                && !is_relay_disabled_by_empty_config()
-            {
-                return "N".to_owned();
-            }
-        }
-    }
     if key == "lang" && (v == "pt" || v == "br") {
         return "pt-br".to_owned();
     }
@@ -2596,7 +2584,32 @@ pub fn rustdesk_interval(i: Interval) -> ThrottledInterval {
     ThrottledInterval::new(i)
 }
 
+fn apply_default_settings() {
+    let mut server_settings = config::DEFAULT_SETTINGS.write().unwrap();
+    for key in [
+        keys::OPTION_ALLOW_AUTO_UPDATE,
+        keys::OPTION_ALLOW_REMOTE_CONFIG_MODIFICATION,
+        keys::OPTION_DIRECT_SERVER,
+    ] {
+        server_settings
+            .entry(key.to_owned())
+            .or_insert_with(|| "Y".to_owned());
+    }
+    drop(server_settings);
+
+    let mut local_settings = config::DEFAULT_LOCAL_SETTINGS.write().unwrap();
+    for key in [
+        keys::OPTION_ALLOW_D3D_RENDER,
+        keys::OPTION_ALLOW_SYNC_CLIPBOARD_BETWEEN_SESSIONS,
+    ] {
+        local_settings
+            .entry(key.to_owned())
+            .or_insert_with(|| "Y".to_owned());
+    }
+}
+
 pub fn load_custom_client() {
+    apply_default_settings();
     #[cfg(debug_assertions)]
     if let Ok(data) = std::fs::read_to_string("./custom.txt") {
         read_custom_client(data.trim());
@@ -2695,6 +2708,7 @@ pub fn get_dst_align_rgba() -> usize {
 }
 
 pub fn read_custom_client(config: &str) {
+    apply_default_settings();
     let Ok(data) = decode64(config) else {
         log::error!("Failed to decode custom client config");
         return;

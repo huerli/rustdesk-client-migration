@@ -1779,9 +1779,14 @@ String bool2option(String option, bool b) {
       option != kOptionEnableIpv6Punch &&
       option != kOptionEnableWebrtc) {
     res = b ? defaultOptionYes : 'N';
+  } else if (option == kOptionD3DRender ||
+      option == kOptionAllowAutoUpdate ||
+      option == kOptionAllowSyncClipboardBetweenSessions ||
+      option == kOptionDirectServer ||
+      option == kOptionAllowRemoteConfigModification) {
+    res = b ? 'Y' : 'N';
   } else if (option.startsWith('allow-') ||
       option == kOptionStopService ||
-      option == kOptionDirectServer ||
       option == kOptionForceAlwaysRelay) {
     res = b ? 'Y' : defaultOptionNo;
   } else {
