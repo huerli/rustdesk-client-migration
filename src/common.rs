@@ -1406,6 +1406,13 @@ pub fn get_udp_punch_enabled() -> bool {
     )
 }
 
+pub fn get_ipv4_sym_punch_enabled() -> bool {
+    config::option2bool(
+        keys::OPTION_ENABLE_IPV4_SYM_PUNCH,
+        &get_local_option(keys::OPTION_ENABLE_IPV4_SYM_PUNCH),
+    )
+}
+
 pub fn get_ipv6_punch_enabled() -> bool {
     config::option2bool(
         keys::OPTION_ENABLE_IPV6_PUNCH,
@@ -3005,6 +3012,7 @@ pub fn clear_ipv6_network_cache() {
 }
 
 pub(crate) mod ipv4_punch;
+pub(crate) mod port_mapper;
 
 // A punch packet carries a magic and a transaction id so a reply can be *proven* to answer this
 // probe. The punch it replaces sent a zero-length datagram and called the hole open on whatever

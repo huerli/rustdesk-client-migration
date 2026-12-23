@@ -1776,6 +1776,7 @@ String bool2option(String option, bool b) {
   String res;
   if (option.startsWith('enable-') &&
       option != kOptionEnableUdpPunch &&
+      option != kOptionEnableIpv4SymPunch &&
       option != kOptionEnableIpv6Punch &&
       option != kOptionEnableWebrtc) {
     res = b ? defaultOptionYes : 'N';

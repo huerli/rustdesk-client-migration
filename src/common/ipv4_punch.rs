@@ -21,8 +21,9 @@ use hbb_common::{
 };
 use kcp_sys::packet_def::{KcpPacket, KcpPacketHeader};
 use std::{
+    collections::HashMap,
     net::{IpAddr, Ipv4Addr, SocketAddr},
-    sync::Arc,
+    sync::{Arc, Mutex},
 };
 
 const FIELD: &str = "rdp1";
@@ -30,12 +31,93 @@ const MAX_SOCKETS: usize = 32;
 const DEFAULT_BIRTHDAY_SOCKETS: usize = 192;
 const MAX_BIRTHDAY_SOCKETS: usize = 256;
 const PROBE_MS: u64 = 950;
+const BREAKER_MAX_ENTRIES: usize = 64;
+const BREAKER_FAILURE_THRESHOLD: u8 = 2;
+const BREAKER_COOLDOWN_SECS: u64 = 600;
 const STUN_MAGIC_COOKIE: [u8; 4] = [0x21, 0x12, 0xA4, 0x42];
 const EXTRA_STUN_SERVERS: [&str; 3] = [
     "stun.miwifi.com:3478",
     "stun.chat.bilibili.com:3478",
     "stun.qq.com:3478",
 ];
+
+#[derive(Clone, Copy)]
+struct BreakerEntry {
+    failures: u8,
+    cooldown_until: Option<Instant>,
+    updated_at: Instant,
+}
+
+lazy_static::lazy_static! {
+    static ref SYM_BREAKER: Mutex<HashMap<IpAddr, BreakerEntry>> = Mutex::new(HashMap::new());
+}
+
+fn breaker_in_cooldown(ip: IpAddr) -> bool {
+    let Ok(mut map) = SYM_BREAKER.lock() else {
+        return false;
+    };
+    let now = Instant::now();
+    if let Some(entry) = map.get_mut(&ip) {
+        if let Some(until) = entry.cooldown_until {
+            if now < until {
+                return true;
+            }
+            entry.cooldown_until = None;
+            entry.failures = 0;
+        }
+    }
+    false
+}
+
+fn breaker_record_success(ip: IpAddr) {
+    if let Ok(mut map) = SYM_BREAKER.lock() {
+        map.remove(&ip);
+    }
+}
+
+fn breaker_record_failure(ip: IpAddr) {
+    let Ok(mut map) = SYM_BREAKER.lock() else {
+        return;
+    };
+    let now = Instant::now();
+    if !map.contains_key(&ip) && map.len() >= BREAKER_MAX_ENTRIES {
+        if let Some(oldest) = map
+            .iter()
+            .min_by_key(|(_, entry)| entry.updated_at)
+            .map(|(k, _)| *k)
+        {
+            map.remove(&oldest);
+        }
+    }
+    let entry = map.entry(ip).or_insert(BreakerEntry {
+        failures: 0,
+        cooldown_until: None,
+        updated_at: now,
+    });
+    entry.updated_at = now;
+    entry.failures = entry.failures.saturating_add(1);
+    if entry.failures >= BREAKER_FAILURE_THRESHOLD {
+        entry.cooldown_until = Some(now + Duration::from_secs(BREAKER_COOLDOWN_SECS));
+        log::info!(
+            "IPv4 UDP v1 symmetric birthday breaker tripped for peer after {} consecutive failures ({}s cooldown)",
+            entry.failures,
+            BREAKER_COOLDOWN_SECS,
+        );
+    }
+}
+
+fn sym_birthday_allowed(local: Mapping, peer: Mapping, peer_ip: IpAddr) -> (bool, &'static str) {
+    if !super::get_ipv4_sym_punch_enabled() {
+        return (false, "disabled_by_option");
+    }
+    if local == Mapping::MultiWan || peer == Mapping::MultiWan {
+        return (false, "multi_wan");
+    }
+    if breaker_in_cooldown(peer_ip) {
+        return (false, "cooldown");
+    }
+    (true, "ok")
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mapping {
@@ -337,6 +419,7 @@ pub(crate) struct Candidates {
     sockets: Vec<Arc<UdpSocket>>,
     local: Option<Profile>,
     peer: Option<Profile>,
+    port_mapping: Option<super::port_mapper::PortMappingGuard>,
 }
 
 impl Candidates {
@@ -348,7 +431,12 @@ impl Candidates {
         let peer = offer.and_then(Profile::read);
         let active = enabled() && (offer.is_none() || peer.is_some());
         let deadline = Instant::now() + Duration::from_millis(PROBE_MS);
-        let (ports, servers) = tokio::join!(
+        let anchor_local_port = sockets
+            .first()
+            .and_then(|s| s.local_addr().ok())
+            .map(|a| a.port())
+            .unwrap_or(0);
+        let (mut ports, servers, port_mapping) = tokio::join!(
             super::gather_udp_punch_ports(&sockets, server, PROBE_MS),
             async {
                 if active {
@@ -356,43 +444,64 @@ impl Candidates {
                 } else {
                     Vec::new()
                 }
+            },
+            async {
+                if active && anchor_local_port >= 1024 {
+                    super::port_mapper::map_udp_port(anchor_local_port).await
+                } else {
+                    None
+                }
             }
         );
         let mut local = None;
         if active && !ports.is_empty() && (2..=MAX_SOCKETS).contains(&sockets.len()) {
-            // Do not race the rendezvous reader on this socket. Keep the last
-            // observation fresh for prediction, inside the gather budget.
-            let raw_samples = sample(
-                &sockets[0],
-                &servers,
-                deadline.min(Instant::now() + Duration::from_millis(550)),
-            )
-            .await;
-            let samples: Vec<SocketAddr> = raw_samples.iter().map(|(_, addr)| *addr).collect();
-            let mut mapping = classify(&samples);
-            // If only one STUN server answered from a distinct IP than the rendezvous server,
-            // and sockets[0] is confirmed to be ports[0], compare the two mappings on sockets[0].
-            if mapping == Mapping::Unknown
-                && raw_samples.len() == 1
-                && raw_samples[0].0 != server.ip()
-                && ports.len() == sockets.len()
-                && ports[0] >= 1024
-            {
-                let d = i32::from(raw_samples[0].1.port()) - i32::from(ports[0]);
-                mapping = if d == 0 {
-                    Mapping::Stable
-                } else if d.abs() <= 64 {
-                    Mapping::Sequential(d as i16)
-                } else {
-                    Mapping::Irregular
-                };
-            }
-            let anchor = samples.last().map(SocketAddr::port).unwrap_or(ports[0]);
-            log::info!(
-                "IPv4 UDP v1 STUN probe: {}/{} replies, mapping={mapping:?}, anchor={anchor}",
-                raw_samples.len(),
-                servers.len(),
-            );
+            let (mapping, anchor) = if let Some(ref guard) = port_mapping {
+                let ext = guard.external_port();
+                ports.retain(|&p| p != ext);
+                ports.insert(0, ext);
+                log::info!(
+                    "IPv4 UDP v1 port mapping active: {:?} local={} -> external={}",
+                    guard.protocol(),
+                    anchor_local_port,
+                    ext,
+                );
+                (Mapping::Stable, ext)
+            } else {
+                // Do not race the rendezvous reader on this socket. Keep the last
+                // observation fresh for prediction, inside the gather budget.
+                let raw_samples = sample(
+                    &sockets[0],
+                    &servers,
+                    deadline.min(Instant::now() + Duration::from_millis(550)),
+                )
+                .await;
+                let samples: Vec<SocketAddr> = raw_samples.iter().map(|(_, addr)| *addr).collect();
+                let mut mapping = classify(&samples);
+                // If only one STUN server answered from a distinct IP than the rendezvous server,
+                // and sockets[0] is confirmed to be ports[0], compare the two mappings on sockets[0].
+                if mapping == Mapping::Unknown
+                    && raw_samples.len() == 1
+                    && raw_samples[0].0 != server.ip()
+                    && ports.len() == sockets.len()
+                    && ports[0] >= 1024
+                {
+                    let d = i32::from(raw_samples[0].1.port()) - i32::from(ports[0]);
+                    mapping = if d == 0 {
+                        Mapping::Stable
+                    } else if d.abs() <= 64 {
+                        Mapping::Sequential(d as i16)
+                    } else {
+                        Mapping::Irregular
+                    };
+                }
+                let anchor = samples.last().map(SocketAddr::port).unwrap_or(ports[0]);
+                log::info!(
+                    "IPv4 UDP v1 STUN probe: {}/{} replies, mapping={mapping:?}, anchor={anchor}",
+                    raw_samples.len(),
+                    servers.len(),
+                );
+                (mapping, anchor)
+            };
             if anchor >= 1024 {
                 local = Some(Profile {
                     mapping,
@@ -407,8 +516,19 @@ impl Candidates {
                 sockets,
                 local,
                 peer,
+                port_mapping,
             },
             ports,
+        )
+    }
+
+    pub(crate) fn should_relay_first(&self) -> bool {
+        if self.port_mapping.is_some() {
+            return false;
+        }
+        matches!(
+            (self.local.map(|p| p.mapping), self.peer.map(|p| p.mapping)),
+            (Some(Mapping::Irregular), Some(_)) | (Some(_), Some(Mapping::Irregular))
         )
     }
 
@@ -434,7 +554,7 @@ impl Candidates {
     }
 
     pub(crate) async fn connect(
-        self,
+        mut self,
         targets: Vec<SocketAddr>,
         listen: bool,
         max_time: Duration,
@@ -453,12 +573,29 @@ impl Candidates {
         if !first.is_ipv4() || targets.iter().any(|a| a.ip() != first.ip()) {
             bail!("unexpected IPv4 candidate address");
         }
-        let plan = Plan::new(local, peer, listen, &targets);
+        let peer_ip = first.ip();
+        let (allow_full_birthday, sym_reason) = sym_birthday_allowed(local.mapping, peer.mapping, peer_ip);
+        if !allow_full_birthday && (local.mapping == Mapping::Irregular || peer.mapping == Mapping::Irregular) {
+            log::info!("IPv4 UDP v1 full birthday suppressed: reason={sym_reason}");
+        }
+        let plan = Plan::new(local, peer, listen, &targets, allow_full_birthday);
         let frames = Frames::new(local, peer, listen);
         let mut stats = MultiportPunchStats::default();
-        let (socket, addr, init) =
-            run(&self.sockets, &plan, frames, listen, max_time, &mut stats).await?;
-        Ok((socket, addr, init, stats))
+        match run(&self.sockets, &plan, frames, listen, max_time, &mut stats).await {
+            Ok((socket, addr, init)) => {
+                if let Some(guard) = self.port_mapping.as_mut() {
+                    guard.keep_for_active_session();
+                }
+                breaker_record_success(peer_ip);
+                Ok((socket, addr, init, stats))
+            }
+            Err(err) => {
+                if plan.full_birthday && stats.probes_seen == 0 {
+                    breaker_record_failure(peer_ip);
+                }
+                Err(err)
+            }
+        }
     }
 }
 
@@ -523,7 +660,13 @@ fn difficulty(mapping: Mapping) -> u8 {
 }
 
 impl Plan {
-    fn new(local: Profile, peer: Profile, listen: bool, targets: &[SocketAddr]) -> Self {
+    fn new(
+        local: Profile,
+        peer: Profile,
+        listen: bool,
+        targets: &[SocketAddr],
+        allow_full_birthday: bool,
+    ) -> Self {
         use rand::seq::SliceRandom;
         let ip = targets[0].ip();
         let addr = |p| SocketAddr::new(ip, p);
@@ -535,12 +678,12 @@ impl Plan {
         let (a, b) = (difficulty(local.mapping), difficulty(peer.mapping));
         let multi = a > b || (a == b && listen);
         let bilateral = a == 3 && b == 3;
-        let full_birthday = a == 3 || b == 3;
+        let full_birthday = allow_full_birthday && (a == 3 || b == 3);
         let dual = a == 1 && b == 1;
         let predicted = predicted_ports(peer, dual).into_iter().map(addr).collect();
         let mut spread = Vec::new();
         let mut rng = rand::thread_rng();
-        if peer.mapping == Mapping::Irregular {
+        if full_birthday && peer.mapping == Mapping::Irregular {
             // Irregular CGNATs jump across disjoint ephemeral pools; keep a small cluster
             // around observed ports, then fill with uniform full-range samples without replacement.
             let mut chosen = std::collections::HashSet::with_capacity(1600);
@@ -812,6 +955,7 @@ async fn run(
                     stage = next;
                     if stage == Strategy::Birthday
                         && !birthday_expanded
+                        && plan.full_birthday
                         && (plan.multi || plan.bilateral)
                         && plan.local.mapping == Mapping::Irregular
                     {

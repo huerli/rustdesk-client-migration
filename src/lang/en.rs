@@ -299,5 +299,6 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("tun-bypass-tip", "Prefer a physical network adapter for new connections when a Clash or Mihomo TUN adapter is detected. Explicit proxy settings still apply."),
         ("frame_timing_short", "Cap/Enc/Q/Dec/Submit"),
         ("frame_timing_note", "One-second averages. Capture includes waiting and conversion. Send queue is averaged across displays. Submit excludes screen refresh. A dash means no sample."),
+        ("ipv4-sym-punch-tip", "Use multi-socket birthday hole punching for irregular symmetric NATs (such as mobile hotspots). Disable on strict firewalls or routers sensitive to UDP bursts."),
     ].iter().cloned().collect();
 }

@@ -154,6 +154,7 @@ pub const OPTION_ALLOW_COMMAND_LINE_SETTINGS_WHEN_SETTINGS_DISABLED: &str =
 pub const OPTION_ENABLE_TCP_PUNCH: &str = "enable-tcp-punch";
 pub const OPTION_ENABLE_TUN_BYPASS: &str = "enable-tun-bypass";
 pub const OPTION_ENABLE_UDP_PUNCH: &str = "enable-udp-punch";
+pub const OPTION_ENABLE_IPV4_SYM_PUNCH: &str = "enable-ipv4-sym-punch";
 pub const OPTION_ENABLE_IPV6_PUNCH: &str = "enable-ipv6-punch";
 pub const OPTION_ENABLE_PORT_FORWARD_MUX: &str = "enable-port-forward-mux";
 pub const OPTION_ENABLE_WEBRTC: &str = "enable-webrtc";
@@ -289,6 +290,7 @@ pub const KEYS_LOCAL_SETTINGS: &[&str] = &[
     OPTION_VIDEO_SAVE_DIRECTORY,
     OPTION_ENABLE_TCP_PUNCH,
     OPTION_ENABLE_UDP_PUNCH,
+    OPTION_ENABLE_IPV4_SYM_PUNCH,
     OPTION_ENABLE_IPV6_PUNCH,
     OPTION_ENABLE_PORT_FORWARD_MUX,
     OPTION_ENABLE_WEBRTC,

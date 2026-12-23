@@ -3812,6 +3812,12 @@ class _NetworkTunP2pCardState extends State<_NetworkTunP2pCard> {
           isServer: false,
         ),
         _OptionSwitchCell(
+          labelKey: 'Enable symmetric NAT hole punching',
+          optionKey: kOptionEnableIpv4SymPunch,
+          isServer: false,
+          tipKey: 'ipv4-sym-punch-tip',
+        ),
+        _OptionSwitchCell(
           labelKey: 'Enable TCP hole punching',
           optionKey: kOptionEnableTcpPunch,
           isServer: false,

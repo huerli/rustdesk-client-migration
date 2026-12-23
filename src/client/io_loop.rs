@@ -208,7 +208,15 @@ impl<T: InvokeUiSession> Remote<T> {
         )
         .await
         {
-            Ok(((mut peer, direct, pk, kcp, stream_type), (feedback, rendezvous_server))) => {
+            Ok(((mut peer, mut direct, pk, mut kcp, stream_type), (feedback, rendezvous_server))) => {
+                let mut bg_upgrade = self
+                    .handler
+                    .lc
+                    .write()
+                    .unwrap()
+                    .bg_direct_upgrade
+                    .take()
+                    .filter(|_| !direct && conn_type == ConnType::DEFAULT_CONN);
                 self.handler
                     .connection_round_state
                     .lock()
@@ -307,6 +315,48 @@ impl<T: InvokeUiSession> Remote<T> {
 
                 loop {
                     tokio::select! {
+                        upgrade = async {
+                            match bg_upgrade.as_mut() {
+                                Some(handle) => handle.wait().await,
+                                None => std::future::pending().await,
+                            }
+                        }, if bg_upgrade.is_some() && self.is_connected && !direct => {
+                            bg_upgrade = None;
+                            if let Some(mut upgrade) = upgrade {
+                                if client::authenticate_direct_upgrade(
+                                    self.handler.lc.clone(),
+                                    &self.handler.password,
+                                    &mut self.trusted_device,
+                                    &mut upgrade.stream,
+                                )
+                                .await
+                                {
+                                    log::info!(
+                                        "Hot-switching active relay session to direct {} P2P",
+                                        upgrade.typ
+                                    );
+                                    self.send_close_reason(&mut peer, "").await;
+                                    peer = upgrade.stream;
+                                    kcp = Some(upgrade.kcp);
+                                    direct = true;
+                                    last_recv_time = Instant::now();
+                                    self.handler.lc.write().unwrap().set_direct_failure(0);
+                                    self.handler.update_direct(Some(true));
+                                    self.handler.set_connection_type(
+                                        peer.is_secured(),
+                                        true,
+                                        upgrade.typ,
+                                    );
+                                    self.handler.connection_log(
+                                        "Upgraded active relay session to direct UDP P2P",
+                                    );
+                                } else {
+                                    log::info!(
+                                        "Background direct UDP upgrade skipped auto-auth; keeping active relay"
+                                    );
+                                }
+                            }
+                        }
                         _media = async {
                             #[cfg(windows)]
                             { self.lan_media.next().await }

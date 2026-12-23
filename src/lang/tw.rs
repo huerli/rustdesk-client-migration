@@ -907,5 +907,7 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Display and session defaults", "畫面與預設工作階段選項"),
         ("Connect via LAN IP", "透過區域網路 IP 直連"),
         ("Optional, leave blank for ID-only P2P", "選填，留空則僅透過 ID 伺服器直連/打洞"),
+        ("Enable symmetric NAT hole punching", "啟用對稱型 NAT 增強打洞"),
+        ("ipv4-sym-punch-tip", "針對手機熱點等隨機對稱型 NAT 啟用多套接字生日打洞（支援自動熔斷冷卻）。若所在路由器或企業防火牆對 UDP 突發探測敏感，可關閉此項。"),
     ].iter().cloned().collect();
 }

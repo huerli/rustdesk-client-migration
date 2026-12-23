@@ -907,5 +907,7 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Display and session defaults", ""),
         ("Connect via LAN IP", ""),
         ("Optional, leave blank for ID-only P2P", ""),
+        ("Enable symmetric NAT hole punching", ""),
+        ("ipv4-sym-punch-tip", ""),
     ].iter().cloned().collect();
 }

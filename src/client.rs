@@ -199,6 +199,172 @@ pub fn get_key_state(key: enigo::Key) -> bool {
 /// Closes an unadopted WebRTC offerer's pc on drop. Without an answer it stays in ICE `New`
 /// forever, so its state handler never fires to self-remove it from `SESSIONS`; this covers the
 /// early returns and cancelled races that would leak it. `into_inner` disarms on adoption.
+pub(crate) struct DirectUpgrade {
+    pub(crate) stream: Stream,
+    pub(crate) kcp: KcpStream,
+    pub(crate) typ: &'static str,
+    pub(crate) pk: Option<Vec<u8>>,
+}
+
+pub(crate) struct DirectUpgradeHandle {
+    rx: oneshot::Receiver<DirectUpgrade>,
+    _cancel: oneshot::Sender<()>,
+}
+
+impl DirectUpgradeHandle {
+    pub(crate) fn spawn(
+        sockets: Candidates,
+        targets: Vec<SocketAddr>,
+        direct_timeout: u64,
+        peer_id: String,
+        signed_id_pk: Vec<u8>,
+        key: String,
+    ) -> Self {
+        let (tx, rx) = oneshot::channel();
+        let (cancel_tx, cancel_rx) = oneshot::channel();
+        tokio::spawn(async move {
+            let work = async {
+                let (mut stream, kcp, typ) =
+                    udp_candidates_connect(sockets, targets, direct_timeout).await?;
+                let Some(kcp) = kcp else {
+                    bail!("direct UDP upgrade missing KCP handle");
+                };
+                let pk =
+                    Client::secure_connection(&peer_id, signed_id_pk, &key, &mut stream).await?;
+                Ok::<DirectUpgrade, hbb_common::anyhow::Error>(DirectUpgrade {
+                    stream,
+                    kcp,
+                    typ,
+                    pk,
+                })
+            };
+            tokio::select! {
+                _ = cancel_rx => {
+                    log::debug!("Background IPv4 direct upgrade cancelled");
+                }
+                res = work => {
+                    match res {
+                        Ok(upgrade) => {
+                            let _ = tx.send(upgrade);
+                        }
+                        Err(err) => {
+                            log::debug!("Background IPv4 direct upgrade finished without hit: {err}");
+                        }
+                    }
+                }
+            }
+        });
+        Self {
+            rx,
+            _cancel: cancel_tx,
+        }
+    }
+
+    pub(crate) async fn wait(&mut self) -> Option<DirectUpgrade> {
+        (&mut self.rx).await.ok()
+    }
+}
+
+pub(crate) async fn authenticate_direct_upgrade(
+    lc: Arc<RwLock<LoginConfigHandler>>,
+    password_preset: &str,
+    trust: &mut crate::trusted_devices::client::Session,
+    peer: &mut Stream,
+) -> bool {
+    if config::is_incoming_only() {
+        return false;
+    }
+    let hash = match hbb_common::tokio::time::timeout(Duration::from_millis(2500), async {
+        while let Some(Ok(bytes)) = peer.next().await {
+            if let Ok(msg) = Message::parse_from_bytes(&bytes) {
+                if let Some(message::Union::Hash(h)) = msg.union {
+                    return Some(h);
+                }
+            }
+        }
+        None
+    })
+    .await
+    {
+        Ok(Some(h)) => h,
+        _ => return false,
+    };
+
+    let (use_account, saved_password, skips_saved) = {
+        let login = lc.read().unwrap();
+        let skips = login.skips_saved_password();
+        let use_acc = password_preset.is_empty()
+            && login.password.is_empty()
+            && login.other_server.is_none()
+            && !login.is_terminal_admin
+            && !skips
+            && !crate::common::is_direct_ip_access(&login.id)
+            && !LocalConfig::get_option("access_token").is_empty();
+        (use_acc, login.password.clone(), skips)
+    };
+    if skips_saved {
+        return false;
+    }
+
+    let sent = if use_account {
+        let mut msg = lc
+            .read()
+            .unwrap()
+            .create_login_msg(String::new(), String::new(), Vec::new());
+        if let Some(message::Union::LoginRequest(lr)) = msg.union.as_mut() {
+            if crate::hbbs_http::devices::attach(lr, &hash.challenge)
+                .await
+                .is_some()
+            {
+                match trust.login(msg).await {
+                    Ok(msg) => peer.send(&msg).await.is_ok(),
+                    Err(_) => false,
+                }
+            } else {
+                false
+            }
+        } else {
+            false
+        }
+    } else if !saved_password.is_empty() {
+        let mut hasher = Sha256::new();
+        hasher.update(&saved_password);
+        hasher.update(&hash.challenge);
+        let challenge_pw: Vec<u8> = hasher.finalize()[..].into();
+        send_login(
+            lc.clone(),
+            String::new(),
+            String::new(),
+            challenge_pw,
+            trust,
+            peer,
+        )
+        .await
+        .is_ok()
+    } else {
+        false
+    };
+
+    if !sent {
+        return false;
+    }
+
+    matches!(
+        hbb_common::tokio::time::timeout(Duration::from_millis(2500), async {
+            while let Some(Ok(bytes)) = peer.next().await {
+                if let Ok(msg) = Message::parse_from_bytes(&bytes) {
+                    if let Some(message::Union::LoginResponse(lr)) = msg.union {
+                        return matches!(lr.union, Some(login_response::Union::PeerInfo(_)));
+                    }
+                }
+            }
+            false
+        })
+        .await,
+        Ok(true)
+    )
+}
+
 struct OffererGuard(Option<WebRTCStream>);
 
 impl OffererGuard {
@@ -1629,6 +1795,96 @@ impl Client {
         );
         interface.connection_log(&format!("Peer {peer}, timeout {direct_timeout} ms"));
         let start = std::time::Instant::now();
+        let has_candidates = udp_candidates.is_some() && !peer_punch_ports.is_empty();
+        let relay_first_bg = has_candidates
+            && !interface.is_force_relay()
+            && !relay_server.is_empty()
+            && conn_type == ConnType::DEFAULT_CONN
+            && udp_candidates
+                .as_ref()
+                .is_some_and(Candidates::should_relay_first);
+
+        if relay_first_bg {
+            if let Some(sockets) = udp_candidates {
+                let targets = crate::common::expand_punch_targets(
+                    peer.ip(),
+                    &peer_punch_ports,
+                    Some(peer.port()),
+                );
+                let mut bg = DirectUpgradeHandle::spawn(
+                    sockets,
+                    targets,
+                    direct_timeout,
+                    peer_id.to_owned(),
+                    signed_id_pk.clone(),
+                    key.to_owned(),
+                );
+                // Allow a crisp 1.2s fast-direct window before falling through to relay-first
+                // while letting the background birthday punch finish and hot-switch seamlessly.
+                match hbb_common::tokio::time::timeout(Duration::from_millis(1200), bg.wait()).await
+                {
+                    Ok(Some(upgrade)) => {
+                        if let Some(stop) = webrtc_bridge_stop {
+                            let _ = stop.send(());
+                        }
+                        drop(webrtc_guard.take());
+                        log::info!(
+                            "{:?} used to establish direct {} connection within fast window",
+                            start.elapsed(),
+                            upgrade.typ,
+                        );
+                        interface.connection_log(&format!(
+                            "Established {} in {:.1}s ({punch_type} punch, direct)",
+                            upgrade.typ,
+                            start.elapsed().as_secs_f64(),
+                        ));
+                        return Ok((upgrade.stream, true, upgrade.pk, Some(upgrade.kcp), upgrade.typ));
+                    }
+                    Ok(None) => {
+                        log::debug!("Background IPv4 direct upgrade exited within fast window");
+                    }
+                    Err(_) => {
+                        log::info!(
+                            "Fast direct window elapsed (1.2s) for irregular NAT; switching to relay-first while background IPv4 punch continues"
+                        );
+                        interface.get_lch().write().unwrap().bg_direct_upgrade = Some(bg);
+                    }
+                }
+                if let Some(stop) = webrtc_bridge_stop {
+                    let _ = stop.send(());
+                }
+                drop(webrtc_guard.take());
+                let switch_code = interface.get_switch_code();
+                interface.connection_log("Requesting relay (background P2P upgrade active)");
+                let mut relay_conn = Self::request_relay(
+                    peer_id,
+                    relay_server.to_owned(),
+                    rendezvous_server,
+                    !signed_id_pk.is_empty(),
+                    key,
+                    token,
+                    conn_type,
+                    &switch_code,
+                    None,
+                )
+                .await
+                .map_err(|e| {
+                    interface.update_direct(Some(false));
+                    anyhow!("Failed to connect via relay server: {}", e)
+                })?;
+                let pk =
+                    Self::secure_connection(peer_id, signed_id_pk, key, &mut relay_conn).await?;
+                log::info!(
+                    "{:?} used to establish Relay connection (relay-first with background P2P upgrade)",
+                    start.elapsed()
+                );
+                interface.connection_log(&format!(
+                    "Established Relay in {:.1}s (upgrading to P2P in background)",
+                    start.elapsed().as_secs_f64(),
+                ));
+                return Ok((relay_conn, false, pk, None, "Relay"));
+            }
+        }
 
         // Each attempt carries whether its path is direct (4th field). TCP/UDP/IPv6 punch are
         // always direct; WebRTC is direct only when ICE nominated a non-TURN pair.
@@ -1643,7 +1899,6 @@ impl Client {
                 .boxed(),
             );
         }
-        let has_candidates = udp_candidates.is_some() && !peer_punch_ports.is_empty();
         if let Some(sockets) = udp_candidates.filter(|_| has_candidates) {
             let targets =
                 crate::common::expand_punch_targets(peer.ip(), &peer_punch_ports, Some(peer.port()));
@@ -3155,6 +3410,7 @@ pub struct LoginConfigHandler {
     pub enable_trusted_devices: bool,
     pub record_state: bool,
     pub record_permission: bool,
+    pub(crate) bg_direct_upgrade: Option<DirectUpgradeHandle>,
 }
 
 impl Deref for LoginConfigHandler {
