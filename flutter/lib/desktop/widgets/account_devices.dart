@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:bot_toast/bot_toast.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:visibility_detector/visibility_detector.dart';
@@ -8,11 +7,13 @@ import 'package:window_manager/window_manager.dart';
 
 import '../../common.dart';
 import '../../common/widgets/login.dart';
+import '../../common/formatter/id_formatter.dart';
+import '../../common/widgets/peer_card.dart';
 import '../../common/widgets/peers_view.dart';
 import '../../models/account_devices.dart';
+import '../../models/peer_model.dart';
+import '../../models/peer_tab_model.dart';
 import '../../models/platform_model.dart';
-import '../../utils/http_service.dart';
-import 'account_ownership.dart';
 import 'device_dialogs.dart';
 
 class AccountDevices extends StatelessWidget {
@@ -22,11 +23,8 @@ class AccountDevices extends StatelessWidget {
   Widget build(BuildContext context) => Obx(() {
         final username = gFFI.userModel.userName.value;
         if (username.isEmpty) {
-          return Center(
-              child: FilledButton.icon(
-                  onPressed: loginDialog,
-                  icon: const Icon(Icons.person_outline),
-                  label: const Text('登录后管理设备')));
+          gFFI.peerTabModel.setCurrentTabCachedPeers([]);
+          return _emptyPanel(context, '登录后管理设备', login: true);
         }
         if (!isInHomePage()) return const SizedBox.shrink();
         return _DeviceList(key: ValueKey(username));
@@ -43,6 +41,8 @@ class _DeviceList extends StatefulWidget {
 class _DeviceListState extends State<_DeviceList> with WindowListener {
   final model = gFFI.groupModel;
   final visible = <String>{};
+  final scroll = ScrollController();
+  int focusRevision = 0;
   String relation = '';
   String tag = '';
   Timer? timer;
@@ -53,12 +53,20 @@ class _DeviceListState extends State<_DeviceList> with WindowListener {
   void initState() {
     super.initState();
     windowManager.addListener(this);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _start();
-    });
+    _checkFocus();
+  }
+
+  Future<void> _checkFocus() async {
+    final revision = ++focusRevision;
+    if (await windowManager.isFocused() &&
+        mounted &&
+        revision == focusRevision) {
+      _start();
+    }
   }
 
   void _start() {
+    ++focusRevision;
     if (timer != null) return;
     ticks = 0;
     if (!model.groupLoading.value) model.pull();
@@ -66,6 +74,7 @@ class _DeviceListState extends State<_DeviceList> with WindowListener {
   }
 
   void _stop() {
+    ++focusRevision;
     timer?.cancel();
     timer = null;
   }
@@ -77,7 +86,7 @@ class _DeviceListState extends State<_DeviceList> with WindowListener {
   @override
   void onWindowMinimize() => _stop();
   @override
-  void onWindowRestore() => _start();
+  void onWindowRestore() => _checkFocus();
 
   Future<void> _tick() async {
     if (checking || accountToken.isEmpty || !isInHomePage()) return;
@@ -105,230 +114,307 @@ class _DeviceListState extends State<_DeviceList> with WindowListener {
   void dispose() {
     _stop();
     windowManager.removeListener(this);
+    scroll.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => Obx(() {
-        final query = peerSearchText.value.trim().toLowerCase();
-        final all = model.peers.whereType<AccountPeer>().toList();
-        final tags = all
-            .expand((d) => d.tags.whereType<String>())
-            .toSet()
-            .toList()
-          ..sort();
-        final selectedTag = tags.contains(tag) ? tag : '';
-        final devices = all
-            .where((d) =>
-                (relation.isEmpty || (relation == '我的设备') == d.mine) &&
-                (selectedTag.isEmpty || d.tags.contains(selectedTag)) &&
-                [
-                  d.id,
-                  d.alias,
-                  d.hostname,
-                  '@${d.owner}',
-                  ...d.tags.whereType<String>()
-                ].any((s) => s.toLowerCase().contains(query)))
-            .toList();
-        final busy = model.groupLoading.value;
-        return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(children: [
-                Expanded(
-                    child: SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: Row(children: [
-                          for (final filter in ['', '我的设备', '共享给我'])
-                            Padding(
-                                padding: const EdgeInsets.only(right: 5),
-                                child: ChoiceChip(
-                                    label: Text(filter.isEmpty ? '全部' : filter),
-                                    visualDensity: VisualDensity.compact,
-                                    showCheckmark: false,
-                                    selected: relation == filter,
-                                    onSelected: (_) =>
-                                        setState(() => relation = filter))),
-                          if (tags.isNotEmpty)
-                            PopupMenuButton<String>(
-                                tooltip: '按标签筛选',
-                                onSelected: (value) =>
-                                    setState(() => tag = value),
-                                itemBuilder: (_) => [
-                                      for (final t in ['', ...tags])
-                                        CheckedPopupMenuItem(
-                                            value: t,
-                                            checked: selectedTag == t,
-                                            child: Text(t.isEmpty ? '全部标签' : t))
-                                    ],
-                                child: Chip(
-                                    avatar: const Icon(Icons.sell_outlined,
-                                        size: 14),
-                                    label: Text(selectedTag.isEmpty
-                                        ? '标签'
-                                        : selectedTag))),
-                        ]))),
-                TextButton.icon(
-                    onPressed: () => deviceDialog(context),
-                    icon: const Icon(Icons.add, size: 17),
-                    label: const Text('添加/部署设备')),
-                IconButton(
-                    tooltip: '刷新',
-                    onPressed: busy ? null : () => model.pull(),
-                    icon: const Icon(Icons.refresh, size: 18)),
+  Widget build(BuildContext context) => ListenableBuilder(
+      listenable: Listenable.merge([model.peersModel, gFFI.lanPeersModel]),
+      builder: (context, _) => Obx(() => _buildDevices(context)));
+
+  Widget _buildDevices(BuildContext context) {
+    final query = peerSearchText.value.trim().toLowerCase();
+    final all = model.peers.whereType<AccountPeer>().toList();
+    final tags = all
+        .expand((d) => d.tags.whereType<String>())
+        .where((t) => t.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort();
+    final selectedTag = tags.contains(tag) ? tag : '';
+    final devices = all
+        .where((d) =>
+            (relation.isEmpty || (relation == '我的设备') == d.mine) &&
+            (selectedTag.isEmpty || d.tags.contains(selectedTag)) &&
+            [
+              d.id,
+              formatID(d.id),
+              d.alias,
+              d.hostname,
+              d.username,
+              '@${d.owner}',
+              ...d.tags.whereType<String>()
+            ].any((s) => s.toLowerCase().contains(query)))
+        .toList();
+    final online = {
+      for (final d in devices)
+        if (d.online ||
+            (gFFI.peerTabModel.isEnabled[PeerTabIndex.lan.index] &&
+                peerWithLanStatus(d, gFFI.lanPeersModel.peers).online))
+          d.id,
+    };
+    final sort = peerSort.value;
+    devices.sort((a, b) {
+      int order = 0;
+      switch (sort) {
+        case PeerSortType.remoteHost:
+          order = a.hostname.toLowerCase().compareTo(b.hostname.toLowerCase());
+          break;
+        case PeerSortType.username:
+          order = a.username.toLowerCase().compareTo(b.username.toLowerCase());
+          break;
+        case PeerSortType.status:
+          if (online.contains(a.id) != online.contains(b.id)) {
+            return online.contains(a.id) ? -1 : 1;
+          }
+          break;
+      }
+      if (order != 0) return order;
+      final left = int.tryParse(a.id);
+      final right = int.tryParse(b.id);
+      if (left == null && right != null) return 1;
+      if (left != null && right == null) return -1;
+      return left != null && right != null
+          ? left.compareTo(right)
+          : a.id.compareTo(b.id);
+    });
+    visible.retainAll(devices.map((peer) => peer.id));
+    gFFI.peerTabModel.setCurrentTabCachedPeers(devices);
+    final busy = model.groupLoading.value;
+    final uiType = peerCardUiType.value;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      _toolbar(context, tags, selectedTag, online.length, busy),
+      const SizedBox(height: 10),
+      if (model.groupLoadError.isNotEmpty)
+        Text(model.groupLoadError.value,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: Theme.of(context).colorScheme.error)),
+      Expanded(
+          child: devices.isEmpty
+              ? _emptyPanel(
+                  context,
+                  busy
+                      ? '正在加载设备…'
+                      : all.isEmpty
+                          ? '暂无设备，可在账户设置中绑定本机'
+                          : '没有匹配的设备')
+              : SingleChildScrollView(
+                  controller: scroll,
+                  child: buildResponsivePeerCollection(
+                    peers: devices,
+                    uiType: uiType,
+                    cardBuilder: (Peer peer) => VisibilityDetector(
+                      key: ValueKey((this, peer.id)),
+                      onVisibilityChanged: (info) {
+                        if (!mounted) return;
+                        if (info.visibleFraction > 0) {
+                          visible.add(peer.id);
+                        } else {
+                          visible.remove(peer.id);
+                        }
+                      },
+                      child: AccountPeerCard(peer: peer as AccountPeer),
+                    ),
+                  ))),
+    ]);
+  }
+
+  Widget _toolbar(BuildContext context, List<String> tags, String selectedTag,
+      int online, bool busy) {
+    final theme = Theme.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    final primary = theme.colorScheme.primary;
+    final border = dark ? const Color(0xFF283040) : const Color(0xFFE2E8F0);
+    final muted = dark ? const Color(0xFF94A3B8) : const Color(0xFF475569);
+    Widget segment(String name) {
+      final active = relation == name;
+      return InkWell(
+        onTap: () => setState(() => relation = name),
+        borderRadius: BorderRadius.circular(6),
+        child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(
+                color: active ? theme.cardColor : Colors.transparent,
+                borderRadius: BorderRadius.circular(6),
+                boxShadow: active
+                    ? [
+                        BoxShadow(
+                            color: Colors.black.withOpacity(dark ? .25 : .06),
+                            blurRadius: 3,
+                            offset: const Offset(0, 1))
+                      ]
+                    : null),
+            child: Text(name.isEmpty ? '全部' : name,
+                style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: active ? primary : muted))),
+      );
+    }
+
+    final tagColor = selectedTag.isEmpty ? muted : primary;
+    return Wrap(
+        spacing: 8,
+        runSpacing: 6,
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Container(
+                    padding: const EdgeInsets.all(2.5),
+                    decoration: BoxDecoration(
+                        color: dark
+                            ? const Color(0xFF12161E)
+                            : const Color(0xFFF3F6FA),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: border)),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      for (final name in ['', '我的设备', '共享给我']) segment(name),
+                    ])),
+                if (tags.isNotEmpty)
+                  PopupMenuButton<String>(
+                      tooltip: '按标签筛选',
+                      position: PopupMenuPosition.under,
+                      onSelected: (value) => setState(() => tag = value),
+                      itemBuilder: (_) => [
+                            for (final t in ['', ...tags])
+                              CheckedPopupMenuItem(
+                                  value: t,
+                                  checked: selectedTag == t,
+                                  height: 32,
+                                  child: Text(t.isEmpty ? '全部标签' : t,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis))
+                          ],
+                      child: Container(
+                          height: 28,
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          decoration: BoxDecoration(
+                              color: theme.cardColor,
+                              borderRadius: BorderRadius.circular(7),
+                              border: Border.all(
+                                  color:
+                                      selectedTag.isEmpty ? border : primary)),
+                          child: Row(mainAxisSize: MainAxisSize.min, children: [
+                            Icon(Icons.sell_outlined,
+                                size: 14, color: tagColor),
+                            const SizedBox(width: 5),
+                            ConstrainedBox(
+                                constraints:
+                                    const BoxConstraints(maxWidth: 105),
+                                child: Text(
+                                    selectedTag.isEmpty ? '标签' : selectedTag,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: tagColor))),
+                            Icon(Icons.keyboard_arrow_down,
+                                size: 15, color: tagColor),
+                          ]))),
+                _onlinePill(online, dark),
               ]),
-              if (busy) const LinearProgressIndicator(minHeight: 2),
-              if (model.groupLoadError.isNotEmpty)
-                Text(model.groupLoadError.value,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style:
-                        TextStyle(color: Theme.of(context).colorScheme.error)),
-              Expanded(
-                  child: devices.isEmpty
-                      ? Center(
-                          child: Text(busy
-                              ? '正在加载设备…'
-                              : all.isEmpty
-                                  ? '暂无设备，可在账户设置中绑定本机'
-                                  : '没有匹配的设备'))
-                      : ListenableBuilder(
-                          listenable: model.peersModel,
-                          builder: (context, _) => ListView.builder(
-                              itemCount: devices.length,
-                              itemBuilder: (_, index) {
-                                final peer = devices[index];
-                                return VisibilityDetector(
-                                    key: ValueKey((this, peer.id)),
-                                    onVisibilityChanged: (info) {
-                                      if (!mounted) return;
-                                      if (info.visibleFraction > 0) {
-                                        visible.add(peer.id);
-                                      } else {
-                                        visible.remove(peer.id);
-                                      }
-                                    },
-                                    child: _DeviceRow(peer: peer));
-                              }))),
-            ]);
-      });
+          Row(mainAxisSize: MainAxisSize.min, children: [
+            OutlinedButton.icon(
+              onPressed: () => deviceDialog(context),
+              icon: const Icon(Icons.add, size: 15),
+              label: const Text('添加/部署设备'),
+              style: OutlinedButton.styleFrom(
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  minimumSize: const Size(0, 28),
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(7)),
+                  textStyle: const TextStyle(
+                      fontSize: 12, fontWeight: FontWeight.w700),
+                  side: BorderSide(
+                      color: dark
+                          ? const Color(0x663B82F6)
+                          : const Color(0xFFBFDBFE)),
+                  foregroundColor:
+                      dark ? const Color(0xFF93C5FD) : const Color(0xFF1D4ED8),
+                  backgroundColor:
+                      dark ? const Color(0x2E2563EB) : const Color(0xFFEFF6FF)),
+            ),
+            const SizedBox(width: 6),
+            SizedBox.square(
+                dimension: 28,
+                child: IconButton(
+                    tooltip: '刷新',
+                    padding: EdgeInsets.zero,
+                    onPressed: busy ? null : () => model.pull(),
+                    style: IconButton.styleFrom(
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(7)),
+                        side: BorderSide(color: border),
+                        foregroundColor: muted,
+                        backgroundColor: dark
+                            ? const Color(0xFF1E2533)
+                            : const Color(0xFFF8FAFC)),
+                    icon: busy
+                        ? const SizedBox.square(
+                            dimension: 13,
+                            child: CircularProgressIndicator(strokeWidth: 1.8))
+                        : const Icon(Icons.refresh, size: 16))),
+          ]),
+        ]);
+  }
 }
 
-class _DeviceRow extends StatelessWidget {
-  final AccountPeer peer;
-  const _DeviceRow({required this.peer});
+Widget _onlinePill(int count, bool dark) {
+  final active = count > 0;
+  return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      decoration: BoxDecoration(
+          color: active
+              ? (dark ? const Color(0x1F10B981) : const Color(0xFFF0FDF4))
+              : (dark ? const Color(0xFF1E2533) : const Color(0xFFF1F5F9)),
+          border: Border.all(
+              color: active
+                  ? (dark ? const Color(0x3834D399) : const Color(0xFFBBF7D0))
+                  : (dark ? const Color(0xFF2E384D) : const Color(0xFFE2E8F0))),
+          borderRadius: BorderRadius.circular(999)),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(Icons.circle,
+            size: 6,
+            color: active ? const Color(0xFF10B981) : const Color(0xFF94A3B8)),
+        const SizedBox(width: 5),
+        Text('$count 在线',
+            style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: active
+                    ? (dark ? const Color(0xFF34D399) : const Color(0xFF15803D))
+                    : (dark
+                        ? const Color(0xFF94A3B8)
+                        : const Color(0xFF64748B)))),
+      ]));
+}
 
-  Future<void> _action(BuildContext context, String action) async {
-    final token = accountToken;
-    if (peer.mine && action == '解绑') {
-      if (!await confirmAccountAction(
-          context, '远程解绑', '解除设备 ${peer.id} 的绑定并撤销它的全部共享？')) return;
-      try {
-        await deviceRequest('${peer.path}/binding',
-            method: HttpMethod.delete, token: token);
-        await gFFI.groupModel.pull();
-        if (peer.id == localOwnership.id.value) await localOwnership.refresh();
-      } catch (e) {
-        BotToast.showText(text: '解绑失败 · $e');
-      }
-    } else if (peer.mine && (action == '编辑' || action == '共享')) {
-      await deviceDialog(context, peer: peer, edit: action == '编辑');
-    } else {
-      final scope = int.tryParse(action);
-      if (scope == null || !peer.permits(scope)) return;
-      connect(context, peer.id,
-          isFileTransfer: scope == 4,
-          isTerminal: scope == 8,
-          isTcpTunneling: scope == 16);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final menu = <PopupMenuEntry<String>>[
-      for (final bit in [1, 4, 8, 16])
-        PopupMenuItem(
-            value: '$bit',
-            enabled: peer.permits(bit),
-            child: Text(bit == 1 ? '远程桌面' : scopeNames[bit]!)),
-      if (peer.mine) ...[
-        const PopupMenuDivider(),
-        const PopupMenuItem(value: '编辑', child: Text('修改别名与标签')),
-        const PopupMenuItem(value: '共享', child: Text('共享设置')),
-        const PopupMenuItem(value: '解绑', child: Text('远程解绑')),
-      ],
-    ];
-    final description = [
-      peer.id,
-      if (peer.alias.isNotEmpty) peer.hostname,
-      peer.platform,
-      ...peer.tags.map((t) => '#$t')
-    ].where((s) => s.isNotEmpty).join(' · ');
-    return Card(
-      elevation: 0,
-      margin: const EdgeInsets.symmetric(vertical: 4),
-      shape: RoundedRectangleBorder(
+Widget _emptyPanel(BuildContext context, String message, {bool login = false}) {
+  final theme = Theme.of(context);
+  final dark = theme.brightness == Brightness.dark;
+  final muted = dark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+  return Container(
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+          color: dark ? const Color(0xFF131822) : const Color(0xFFF8FAFC),
           borderRadius: BorderRadius.circular(10),
-          side: BorderSide(color: theme.dividerColor)),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(10),
-        onDoubleTap: peer.permits(1) ? () => _action(context, '1') : null,
-        onSecondaryTapDown: (details) async {
-          final overlay =
-              Overlay.of(context).context.findRenderObject() as RenderBox;
-          final offset = overlay.globalToLocal(details.globalPosition);
-          final action = await showMenu<String>(
-              context: context,
-              position: RelativeRect.fromRect(
-                  offset & Size.zero, Offset.zero & overlay.size),
-              items: menu);
-          if (action != null && context.mounted) _action(context, action);
-        },
-        child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
-            child: Row(children: [
-              Tooltip(
-                  message: peer.online ? '在线' : '离线',
-                  child: Icon(Icons.circle,
-                      color: peer.online
-                          ? const Color(0xff20ae73)
-                          : theme.disabledColor,
-                      size: 10)),
-              const SizedBox(width: 10),
-              Expanded(
-                  child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                    Text(
-                        peer.alias.isNotEmpty
-                            ? peer.alias
-                            : peer.hostname.isNotEmpty
-                                ? peer.hostname
-                                : peer.id,
-                        style: const TextStyle(fontWeight: FontWeight.w600),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis),
-                    Text(description, style: theme.textTheme.bodySmall),
-                    if (!peer.mine)
-                      Text(
-                          '@${peer.owner}  ·  ${scopeLabel(peer.scopes)}  ·  ${expiryLabel(peer.expires)}',
-                          style: theme.textTheme.bodySmall
-                              ?.copyWith(color: theme.colorScheme.primary)),
-                    if (!peer.enabled)
-                      Text('免密直连已关闭', style: theme.textTheme.bodySmall),
-                  ])),
-              IconButton(
-                  tooltip: '远程桌面',
-                  onPressed:
-                      peer.permits(1) ? () => _action(context, '1') : null,
-                  icon: const Icon(Icons.desktop_windows_outlined, size: 19)),
-              PopupMenuButton<String>(
-                  itemBuilder: (_) => menu,
-                  onSelected: (action) => _action(context, action),
-                  tooltip: '设备操作'),
-            ])),
-      ),
-    );
-  }
+          border: Border.all(
+              color: dark ? const Color(0xFF262F40) : const Color(0xFFE2E8F0))),
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Icon(login ? Icons.person_outline : Icons.devices_outlined,
+            size: 28, color: muted),
+        const SizedBox(height: 8),
+        if (login)
+          OutlinedButton(onPressed: loginDialog, child: Text(message))
+        else
+          Text(message, style: TextStyle(color: muted, fontSize: 13)),
+      ]));
 }

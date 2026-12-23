@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common/widgets/address_book.dart';
 import 'package:flutter_hbb/common/widgets/dialog.dart';
@@ -340,7 +338,15 @@ class _PeerTabPageState extends State<PeerTabPage>
                         label: translate('Home overview'),
                       ),
                       if (model.isEnabled[PeerTabIndex.group.index])
-                        buildTabPill(tab: _DesktopWorkspaceTab.group, label: '账户设备'),
+                        Obx(() {
+                          final loggedIn = gFFI.userModel.userName.isNotEmpty;
+                          final count = gFFI.groupModel.peers.length;
+                          return buildTabPill(
+                            tab: _DesktopWorkspaceTab.group,
+                            label: '账户设备',
+                            count: loggedIn && count > 0 ? count : null,
+                          );
+                        }),
                       if (showLanTab)
                         buildTabPill(
                           tab: _DesktopWorkspaceTab.lan,
@@ -369,15 +375,14 @@ class _PeerTabPageState extends State<PeerTabPage>
             const SizedBox(width: 6),
             _createMultiSelection(),
           ],
-          if (_desktopTab == _DesktopWorkspaceTab.lan ||
+          if (_desktopTab == _DesktopWorkspaceTab.group ||
+              _desktopTab == _DesktopWorkspaceTab.lan ||
               _desktopTab == _DesktopWorkspaceTab.fav) ...[
             const SizedBox(width: 4),
             const PeerSortDropdown(),
           ],
-          if (_desktopTab != _DesktopWorkspaceTab.group) ...[
-            const SizedBox(width: 6),
-            _buildDesktopViewModeSwitcher(context),
-          ],
+          const SizedBox(width: 6),
+          _buildDesktopViewModeSwitcher(context),
         ];
 
         final bool singleRow = constraints.maxWidth >= 630;
@@ -506,50 +511,6 @@ class _PeerTabPageState extends State<PeerTabPage>
       return true;
     }
     return false;
-  }
-
-  Widget _buildResponsivePeerCollection({
-    required List<Peer> peers,
-    required PeerUiType uiType,
-    required Widget Function(Peer) cardBuilder,
-  }) {
-    if (uiType == PeerUiType.list) {
-      return Column(
-        children: [
-          for (int i = 0; i < peers.length; i++) ...[
-            if (i > 0) const SizedBox(height: 8),
-            SizedBox(height: 52, child: cardBuilder(peers[i])),
-          ],
-        ],
-      );
-    }
-    const double spacing = 10.0;
-    const double minCardWidth = 224.0;
-    final double cardHeight = uiType == PeerUiType.grid ? 126.0 : 54.0;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final maxWidth = math.max(120.0, constraints.maxWidth);
-        final cols = math.max(
-          1,
-          ((maxWidth + spacing) / (minCardWidth + spacing)).floor(),
-        );
-        final itemWidth =
-            ((maxWidth - spacing * (cols - 1)) / cols).floorToDouble();
-        return Wrap(
-          spacing: spacing,
-          runSpacing: spacing,
-          children: peers
-              .map(
-                (peer) => SizedBox(
-                  width: itemWidth,
-                  height: cardHeight,
-                  child: cardBuilder(peer),
-                ),
-              )
-              .toList(),
-        );
-      },
-    );
   }
 
   Widget _buildDesktopOverview(BuildContext context, {double hPad = 16.0}) {
@@ -710,7 +671,7 @@ class _PeerTabPageState extends State<PeerTabPage>
                 ),
                 const SizedBox(height: 8),
                 if (filteredLanPeers.isNotEmpty)
-                  _buildResponsivePeerCollection(
+                  buildResponsivePeerCollection(
                     peers: filteredLanPeers,
                     uiType: uiType,
                     cardBuilder: (peer) => DiscoveredPeerCard(
@@ -753,7 +714,7 @@ class _PeerTabPageState extends State<PeerTabPage>
                       ),
                     ),
                   ),
-                  _buildResponsivePeerCollection(
+                  buildResponsivePeerCollection(
                     peers: recentRemotePeers,
                     uiType: uiType,
                     cardBuilder: (peer) => RecentPeerCard(

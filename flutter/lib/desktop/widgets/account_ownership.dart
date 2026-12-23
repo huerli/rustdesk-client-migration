@@ -7,12 +7,22 @@ import '../../common/widgets/login.dart';
 import '../../models/account_devices.dart';
 import '../../utils/http_service.dart';
 
+RoundedRectangleBorder accountDialogShape(BuildContext context) {
+  final dark = Theme.of(context).brightness == Brightness.dark;
+  return RoundedRectangleBorder(
+    borderRadius: BorderRadius.circular(12),
+    side: BorderSide(
+        color: dark ? const Color(0xFF283040) : const Color(0xFFE2E8F0)),
+  );
+}
+
 Future<bool> confirmAccountAction(
     BuildContext context, String title, String details,
     {Widget? extra}) async {
   return await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
+          shape: accountDialogShape(context),
           title: Text(title),
           content: Column(
               mainAxisSize: MainAxisSize.min,
@@ -129,42 +139,52 @@ class _AccountEntryState extends State<AccountEntry>
   }
 
   @override
-  Widget build(BuildContext context) => Card(
-        elevation: 0,
-        margin: const EdgeInsets.only(top: 8),
-        shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(10),
-            side: BorderSide(color: Theme.of(context).dividerColor)),
-        child: InkWell(
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    final muted = dark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+    return Container(
+      margin: const EdgeInsets.only(top: 8),
+      decoration: BoxDecoration(
+          color: theme.cardColor,
           borderRadius: BorderRadius.circular(10),
-          onTap: () {
-            localOwnership.refresh();
-            widget.open();
-          },
-          child: Padding(
-              padding: const EdgeInsets.all(10),
-              child: Row(children: [
-                Icon(Icons.account_circle_outlined,
-                    size: 20, color: Theme.of(context).colorScheme.primary),
-                const SizedBox(width: 8),
-                Expanded(
-                    child: Obx(() => Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text('控制端 · $_identity',
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                      fontWeight: FontWeight.w600,
-                                      fontSize: 13)),
-                              const SizedBox(height: 3),
-                              Text('本机 · $_ownership',
-                                  overflow: TextOverflow.ellipsis,
-                                  style: Theme.of(context).textTheme.bodySmall),
-                            ]))),
-                const Icon(Icons.chevron_right, size: 16),
-              ])),
-        ),
-      );
+          border: Border.all(
+              color: dark ? const Color(0xFF283040) : const Color(0xFFE2E8F0))),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: () {
+          localOwnership.refresh();
+          widget.open();
+        },
+        child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+            child: Row(children: [
+              Icon(Icons.account_circle_outlined,
+                  size: 20, color: Theme.of(context).colorScheme.primary),
+              const SizedBox(width: 8),
+              Expanded(
+                  child: Obx(() => Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('控制端 · $_identity',
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                    color: dark
+                                        ? const Color(0xFFF1F5F9)
+                                        : const Color(0xFF0F172A),
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 13)),
+                            const SizedBox(height: 3),
+                            Text('本机 · $_ownership',
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodySmall
+                                    ?.copyWith(color: muted)),
+                          ]))),
+              Icon(Icons.chevron_right, size: 16, color: muted),
+            ])),
+      ),
+    );
+  }
 }
 
 class ControllerAccount extends StatelessWidget {

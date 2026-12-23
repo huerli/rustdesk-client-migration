@@ -29,6 +29,21 @@ String expiryLabel(int? expiry) {
   return '剩余 $remaining · ${until.toString().substring(0, 16)} 到期';
 }
 
+Future<void> unbindAccountDevice(BuildContext context, AccountPeer peer) async {
+  final token = accountToken;
+  if (!peer.mine ||
+      !await confirmAccountAction(
+          context, '远程解绑', '解除设备 ${peer.id} 的绑定并撤销它的全部共享？')) return;
+  try {
+    await deviceRequest('${peer.path}/binding',
+        method: HttpMethod.delete, token: token);
+    await gFFI.groupModel.pull();
+    await localOwnership.refresh();
+  } catch (e) {
+    BotToast.showText(text: '解绑失败 · $e');
+  }
+}
+
 Future<void> deviceDialog(BuildContext context,
         {AccountPeer? peer, bool edit = false}) =>
     showDialog<void>(
@@ -280,6 +295,7 @@ class _ManagerState extends State<_Manager> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
+        shape: accountDialogShape(context),
         title: Text(deploy
             ? '添加/部署设备'
             : '${widget.edit ? '修改别名与标签' : '共享设置'} · ${widget.peer!.id}'),

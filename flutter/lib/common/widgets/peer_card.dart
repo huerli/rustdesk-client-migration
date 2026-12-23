@@ -14,6 +14,8 @@ import 'package:provider/provider.dart';
 
 import '../../common.dart';
 import '../../common/formatter/id_formatter.dart';
+import '../../desktop/widgets/device_dialogs.dart';
+import '../../models/account_devices.dart';
 import '../../models/peer_model.dart';
 import '../../models/platform_model.dart';
 import '../../desktop/widgets/material_mod_popup_menu.dart' as mod_menu;
@@ -25,6 +27,50 @@ typedef PopupMenuEntryBuilder = Future<List<mod_menu.PopupMenuEntry<String>>>
 enum PeerUiType { grid, tile, list }
 
 final peerCardUiType = PeerUiType.grid.obs;
+
+Widget buildResponsivePeerCollection({
+  required List<Peer> peers,
+  required PeerUiType uiType,
+  required Widget Function(Peer) cardBuilder,
+}) {
+  if (uiType == PeerUiType.list) {
+    return Column(
+      children: [
+        for (int i = 0; i < peers.length; i++) ...[
+          if (i > 0) const SizedBox(height: 8),
+          SizedBox(height: 52, child: cardBuilder(peers[i])),
+        ],
+      ],
+    );
+  }
+  const double spacing = 10.0;
+  const double minCardWidth = 224.0;
+  final double cardHeight = uiType == PeerUiType.grid ? 126.0 : 54.0;
+  return LayoutBuilder(
+    builder: (context, constraints) {
+      final maxWidth = math.max(120.0, constraints.maxWidth);
+      final cols = math.max(
+        1,
+        ((maxWidth + spacing) / (minCardWidth + spacing)).floor(),
+      );
+      final itemWidth =
+          ((maxWidth - spacing * (cols - 1)) / cols).floorToDouble();
+      return Wrap(
+        spacing: spacing,
+        runSpacing: spacing,
+        children: peers
+            .map(
+              (peer) => SizedBox(
+                width: itemWidth,
+                height: cardHeight,
+                child: cardBuilder(peer),
+              ),
+            )
+            .toList(),
+      );
+    },
+  );
+}
 
 bool? hideUsernameOnCard;
 
@@ -41,7 +87,8 @@ Peer peerWithLanStatus(Peer peer, Iterable<Peer> lanPeers) {
             .toList()
         : const <String>[];
     if (lanNormId == normId || lanIps.contains(trimmedId)) {
-      final copy = Peer.copy(peer);
+      final copy =
+          peer is AccountPeer ? AccountPeer.copy(peer) : Peer.copy(peer);
       if (lan.online) {
         copy.online = true;
       }
@@ -92,6 +139,15 @@ class _PeerCardState extends State<_PeerCard>
     return GestureDetector(
         // Web card actions have their own semantics; preserve pointer double-clicks.
         excludeFromSemantics: isWebDesktop,
+        onSecondaryTapUp:
+            peer is AccountPeer && !peerTabModel.multiSelectionMode
+                ? (details) {
+                    final position = details.globalPosition;
+                    _menuPos = RelativeRect.fromLTRB(
+                        position.dx, position.dy, position.dx, position.dy);
+                    _showPeerMenu(peer.id);
+                  }
+                : null,
         onDoubleTap: peerTabModel.multiSelectionMode
             ? null
             : () => widget.connect(context, peer.id),
@@ -128,7 +184,8 @@ class _PeerCardState extends State<_PeerCard>
             ? _buildPeerCard(context, displayPeer)
             : _buildDesktopTileOrList(context, displayPeer));
     final useLanStatus = isDesktop &&
-        widget.tab.index < PeerTabIndex.lan.index &&
+        (widget.tab.index < PeerTabIndex.lan.index ||
+            widget.tab == PeerTabIndex.group) &&
         Provider.of<PeerTabModel>(context).isEnabled[PeerTabIndex.lan.index];
     return MouseRegion(
       onEnter: (_) {
@@ -275,7 +332,18 @@ class _PeerCardState extends State<_PeerCard>
     return formatID(peer.id);
   }
 
+  String _subtitleTooltip(Peer peer, String subtitle) =>
+      peer is AccountPeer && !peer.mine
+          ? '$subtitle · ${expiryLabel(peer.expires)}'
+          : subtitle;
+
   String _peerSubtitle(Peer peer) {
+    if (peer is AccountPeer && (!peer.mine || !peer.enabled)) {
+      return [
+        if (!peer.mine) '@${peer.owner} · ${scopeLabel(peer.scopes)}',
+        if (!peer.enabled) '免密已关',
+      ].join(' · ');
+    }
     hideUsernameOnCard ??=
         bind.mainGetBuildinOption(key: kHideUsernameOnCard) == 'Y';
     final name = hideUsernameOnCard == true
@@ -575,8 +643,9 @@ class _PeerCardState extends State<_PeerCard>
           final compactList = isList && w < 380;
           final narrowList = isList && w < 300;
           final hideListActions = isList && w < 240;
-          final hideSecondaryMeta =
-              firstIp.isNotEmpty && (isList ? w < 380 : w < 260);
+          final hideSecondaryMeta = peer is! AccountPeer &&
+              firstIp.isNotEmpty &&
+              (isList ? w < 380 : w < 260);
           return Row(
             children: [
               _buildPlatformAvatar(peer, size: 32, iconSize: 18),
@@ -609,7 +678,25 @@ class _PeerCardState extends State<_PeerCard>
                             ),
                           ),
                         ),
-                        if (isList && !compactList && subtitle != title) ...[
+                        if (peer is AccountPeer &&
+                            subtitle != title &&
+                            (!peer.mine ||
+                                !peer.enabled ||
+                                (isList && !compactList))) ...[
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Tooltip(
+                              message: _subtitleTooltip(peer, subtitle),
+                              child: Text(subtitle,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                      fontSize: 11, color: mutedColor)),
+                            ),
+                          ),
+                        ] else if (isList &&
+                            !compactList &&
+                            subtitle != title) ...[
                           const SizedBox(width: 8),
                           Flexible(
                             child: Text(
@@ -656,7 +743,9 @@ class _PeerCardState extends State<_PeerCard>
                         if (!hideSecondaryMeta)
                           Expanded(
                             child: Text(
-                              isList ? formatID(peer.id) : subtitle,
+                              isList || peer is AccountPeer
+                                  ? formatID(peer.id)
+                                  : subtitle,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
@@ -714,7 +803,8 @@ class _PeerCardState extends State<_PeerCard>
                       onTap: () => widget.connect(context, peer.id),
                     ),
                   ),
-                  if (!narrowList) ...[
+                  if (!narrowList &&
+                      (peer is! AccountPeer || peer.permits(4))) ...[
                     const SizedBox(width: 6),
                     _buildFileTransferIconButton(peer, height: 26),
                   ],
@@ -755,7 +845,8 @@ class _PeerCardState extends State<_PeerCard>
             : (isDark ? const Color(0xFF64748B) : const Color(0xFFCBD5E1)));
     final title = _peerTitle(peer);
     final subtitle = _peerSubtitle(peer);
-    final displaySubtitle = (hideUsernameOnCard != true &&
+    final displaySubtitle = (peer is! AccountPeer &&
+            hideUsernameOnCard != true &&
             peer.username.isNotEmpty &&
             peer.hostname == title)
         ? peer.username
@@ -823,7 +914,7 @@ class _PeerCardState extends State<_PeerCard>
                     ),
                     const SizedBox(height: 1.5),
                     Tooltip(
-                      message: subtitle,
+                      message: _subtitleTooltip(peer, subtitle),
                       waitDuration: const Duration(seconds: 1),
                       child: Text(
                         displaySubtitle,
@@ -937,8 +1028,10 @@ class _PeerCardState extends State<_PeerCard>
                     onTap: () => widget.connect(context, peer.id),
                   ),
                 ),
-                const SizedBox(width: 6),
-                _buildFileTransferIconButton(peer, height: 30),
+                if (peer is! AccountPeer || peer.permits(4)) ...[
+                  const SizedBox(width: 6),
+                  _buildFileTransferIconButton(peer, height: 30),
+                ],
               ],
             ],
           ),
@@ -947,7 +1040,9 @@ class _PeerCardState extends State<_PeerCard>
     );
 
     final colors = _frontN(peer.tags, 25)
-        .map((e) => gFFI.abModel.getCurrentAbTagColor(e))
+        .map((e) => peer is AccountPeer
+            ? _accountTagColor(e)
+            : gFFI.abModel.getCurrentAbTagColor(e))
         .toList();
     if (colors.isEmpty && peer.tags.isEmpty) {
       return card;
@@ -968,6 +1063,16 @@ class _PeerCardState extends State<_PeerCard>
           )
       ]),
     );
+  }
+
+  Color _accountTagColor(String tag) {
+    for (final book in gFFI.abModel.addressbooks.values) {
+      if (!book.isPersonal()) continue;
+      final color = book.tagColors[tag];
+      if (color != null) return Color(color);
+    }
+    final hue = tag.runes.fold<int>(0, (h, r) => (31 * h + r) % 360);
+    return HSLColor.fromAHSL(1, hue.toDouble(), .58, .62).toColor();
   }
 
   List _frontN<T>(List list, int n) {
@@ -1045,7 +1150,9 @@ class _PeerCardState extends State<_PeerCard>
         return checkbox.marginOnly(right: right);
       }
     } else {
-      return isWebDesktop ? _actionMoreWeb(peer) : _actionMore(peer);
+      return isWebDesktop || peer is AccountPeer
+          ? _actionMoreWeb(peer)
+          : _actionMore(peer);
     }
   }
 
@@ -1081,11 +1188,13 @@ class _PeerCardState extends State<_PeerCard>
   /// Show the peer menu and handle user's choice.
   /// User might remove the peer or send a file to the peer.
   void _showPeerMenu(String id) async {
+    final items = await widget.popupMenuEntryBuilder(context);
+    if (!mounted || widget.peer.id != id || items.isEmpty) return;
     await mod_menu.showMenu(
       context: context,
       position: _menuPos,
       constraints: const BoxConstraints(minWidth: 216, maxWidth: 280),
-      items: await super.widget.popupMenuEntryBuilder(context),
+      items: items,
     );
   }
 
@@ -1231,7 +1340,8 @@ abstract class BasePeerCard extends StatelessWidget {
       childBuilder: (TextStyle? style) =>
           _buildMenuItemRow(context, icon, title, style: style),
       proc: () {
-        if (isTerminalRunAsAdmin) {
+        if (isTerminalRunAsAdmin &&
+            (peer is! AccountPeer || (peer as AccountPeer).permits(8))) {
           setEnvTerminalAdmin();
         }
         connectInPeerTab(
@@ -2050,6 +2160,70 @@ class AddressBookPeerCard extends BasePeerCard {
   }
 }
 
+class AccountPeerCard extends BasePeerCard {
+  AccountPeerCard({required AccountPeer peer, super.key})
+      : super(
+            peer: peer,
+            tab: PeerTabIndex.group,
+            menuPadding: kDesktopMenuPadding);
+
+  @override
+  Future<List<MenuEntryBase<String>>> _buildMenuItems(
+      BuildContext context) async {
+    final device = peer as AccountPeer;
+    final favorites = await bind.mainGetFav();
+    if (!context.mounted) return [];
+    final windows = device.platform == kPeerPlatformWindows;
+    final items = <MenuEntryBase<String>>[
+      if (device.permits(1)) _connectAction(context),
+      if (device.permits(4)) _transferFileAction(context),
+      if (device.permits(8) && !isTerminalMenuHidden()) ...[
+        _terminalAction(context),
+        if (windows) _terminalRunAsAdminAction(context),
+      ],
+      if (device.permits(16) && !isTcpTunnelingMenuHidden()) ...[
+        if (device.platform != kPeerPlatformAndroid)
+          _tcpTunnelingAction(context),
+        if (isWindows && windows) _rdpAction(context, device.id),
+      ],
+    ];
+    MenuEntryButton<String> manage(
+            String title, IconData icon, VoidCallback action,
+            {bool destructive = false}) =>
+        MenuEntryButton<String>(
+          childBuilder: (style) => _buildMenuItemRow(context, icon, title,
+              style: style, iconColor: destructive ? style?.color : null),
+          isDestructive: destructive,
+          padding: menuPadding,
+          dismissOnClicked: true,
+          proc: () {
+            if (context.mounted) action();
+          },
+        );
+    return [
+      ...items,
+      if (items.isNotEmpty) MenuEntryDivider<String>(),
+      if (device.mine) ...[
+        manage('修改别名与标签', Icons.sell_outlined,
+            () => deviceDialog(context, peer: device, edit: true)),
+        manage('共享设置', Icons.share_outlined,
+            () => deviceDialog(context, peer: device)),
+        manage('远程解绑', Icons.link_off_rounded,
+            () => unbindAccountDevice(context, device),
+            destructive: true),
+        MenuEntryDivider<String>(),
+      ],
+      if (isWindows) _createShortCutAction(device.id),
+      favorites.contains(device.id)
+          ? _rmFavAction(device.id, () async {})
+          : _addFavAction(device.id),
+    ];
+  }
+
+  @override
+  void _update() => gFFI.groupModel.pull();
+}
+
 class MyGroupPeerCard extends BasePeerCard {
   MyGroupPeerCard({required Peer peer, EdgeInsets? menuPadding, Key? key})
       : super(
@@ -2088,10 +2262,10 @@ void _rdpDialog(String id) async {
   final maxLength = bind.mainMaxEncryptLen();
   final port = await bind.mainGetPeerOption(id: id, key: 'rdp_port');
   final username = await bind.mainGetPeerOption(id: id, key: 'rdp_username');
+  final password = await bind.mainGetPeerOption(id: id, key: 'rdp_password');
   final portController = TextEditingController(text: port);
   final userController = TextEditingController(text: username);
-  final passwordController = TextEditingController(
-      text: await bind.mainGetPeerOption(id: id, key: 'rdp_password'));
+  final passwordController = TextEditingController(text: password);
   RxBool secure = true.obs;
 
   gFFI.dialogManager.show((setState, close, context) {
@@ -2198,6 +2372,10 @@ void _rdpDialog(String id) async {
       onSubmit: submit,
       onCancel: close,
     );
+  }).whenComplete(() {
+    portController.dispose();
+    userController.dispose();
+    passwordController.dispose();
   });
 }
 
@@ -2510,6 +2688,27 @@ void connectInPeerTab(BuildContext context, Peer peer, PeerTabIndex tab,
     bool isRDP = false,
     bool isTerminal = false,
     String loginMethod = ''}) async {
+  if (peer is AccountPeer) {
+    final scope = isFileTransfer
+        ? 4
+        : isTerminal
+            ? 8
+            : (isTcpTunneling || isRDP)
+                ? 16
+                : 1;
+    if (!peer.permits(scope)) {
+      final channels = [
+        if (peer.permits(4)) '文件传输',
+        if (peer.permits(8) && !isTerminalMenuHidden()) '终端',
+        if (peer.permits(16) && !isTcpTunnelingMenuHidden()) 'TCP 隧道',
+      ];
+      BotToast.showText(
+          text: channels.isEmpty
+              ? '没有此连接权限或共享已过期'
+              : '没有此连接权限，请从更多菜单选择${channels.join('、')}');
+      return;
+    }
+  }
   var password = '';
   bool isSharedPassword = false;
   if (tab == PeerTabIndex.ab) {

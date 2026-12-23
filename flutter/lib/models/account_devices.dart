@@ -26,6 +26,18 @@ class AccountPeer extends Peer {
     online = data['online'] == true;
   }
 
+  AccountPeer.copy(AccountPeer other)
+      : owner = other.owner,
+        mine = other.mine,
+        enabled = other.enabled,
+        scopes = other.scopes,
+        expires = other.expires,
+        super.fromJson(other.toJson()) {
+    online = other.online;
+    ipAddresses = other.ipAddresses;
+    tags = other.tags.toList();
+  }
+
   String get path => 'devices/${Uri.encodeComponent(id)}';
   bool permits(int scope) =>
       (scopes & scope) != 0 &&
