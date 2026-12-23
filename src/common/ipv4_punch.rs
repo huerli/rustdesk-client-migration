@@ -20,11 +20,20 @@ use hbb_common::{
     ResultType,
 };
 use kcp_sys::packet_def::{KcpPacket, KcpPacketHeader};
-use std::{net::SocketAddr, sync::Arc};
+use std::{
+    net::{IpAddr, Ipv4Addr, SocketAddr},
+    sync::Arc,
+};
 
 const FIELD: &str = "rdp1";
 const MAX_SOCKETS: usize = 32;
-const PROBE_MS: u64 = 800;
+const PROBE_MS: u64 = 950;
+const STUN_MAGIC_COOKIE: [u8; 4] = [0x21, 0x12, 0xA4, 0x42];
+const EXTRA_STUN_SERVERS: [&str; 3] = [
+    "stun.miwifi.com:3478",
+    "stun.chat.bilibili.com:3478",
+    "stun.qq.com:3478",
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mapping {
@@ -134,67 +143,192 @@ pub(crate) fn offered(endpoint: &str) -> bool {
         && !super::endpoint_punch_ports(endpoint).is_empty()
 }
 
+fn is_usable_stun_ipv4(ip: Ipv4Addr) -> bool {
+    let o = ip.octets();
+    let is_fake_ip = o[0] == 198 && (o[1] & 0xfe) == 18;
+    !is_fake_ip
+        && !ip.is_unspecified()
+        && !ip.is_loopback()
+        && !ip.is_link_local()
+        && !ip.is_multicast()
+        && !ip.is_broadcast()
+}
+
 fn stun_hosts() -> Vec<String> {
+    let mut hosts = Vec::new();
+    let mut push_unique = |candidate: String| {
+        if hosts.len() < 8 && !hosts.iter().any(|h: &String| h.eq_ignore_ascii_case(&candidate)) {
+            hosts.push(candidate);
+        }
+    };
     let configured = Config::get_option(keys::OPTION_ICE_SERVERS);
-    if configured.trim().is_empty() {
-        return WebRTCStream::default_stun_servers();
+    for entry in configured.split(',') {
+        let Some(host) = entry.trim().strip_prefix("stun:").map(|s| s.trim_start_matches('/')) else {
+            continue;
+        };
+        let Some(host) = host.split('?').next() else {
+            continue;
+        };
+        if host.is_empty() || host.contains('@') || host.starts_with('[') {
+            continue;
+        }
+        push_unique(if host.contains(':') {
+            host.to_owned()
+        } else {
+            format!("{host}:3478")
+        });
     }
-    configured
-        .split(',')
-        .filter_map(|entry| {
-            let host = entry.trim().strip_prefix("stun:")?.trim_start_matches('/');
-            let host = host.split('?').next()?;
-            if host.is_empty() || host.contains('@') || host.starts_with('[') {
-                return None;
-            }
-            Some(if host.contains(':') {
-                host.to_owned()
-            } else {
-                format!("{host}:3478")
-            })
-        })
-        .take(4)
-        .collect()
+    for host in EXTRA_STUN_SERVERS {
+        push_unique(host.to_owned());
+    }
+    for host in WebRTCStream::default_stun_servers() {
+        push_unique(host);
+    }
+    hosts
 }
 
 async fn resolve_stun() -> Vec<SocketAddr> {
     let mut pending = FuturesUnordered::new();
-    for host in stun_hosts() {
+    for (idx, host) in stun_hosts().into_iter().enumerate() {
         pending.push(async move {
-            socket_client::lookup_host_direct(&host)
+            let addr = socket_client::lookup_host_direct(&host)
                 .await
                 .ok()?
                 .into_iter()
-                .find(SocketAddr::is_ipv4)
+                .find(|a| matches!(a.ip(), IpAddr::V4(ip) if is_usable_stun_ipv4(ip)))?;
+            Some((idx, addr))
         });
     }
-    let deadline = Instant::now() + Duration::from_millis(180);
-    let mut servers = Vec::<SocketAddr>::new();
+    let mut deadline = Instant::now() + Duration::from_millis(260);
+    let mut resolved = Vec::<(usize, SocketAddr)>::new();
     while let Ok(Some(result)) = time::timeout_at(deadline, pending.next()).await {
-        if let Some(addr) = result {
-            if !servers.iter().any(|a| a.ip() == addr.ip()) {
-                servers.push(addr);
+        if let Some((idx, addr)) = result {
+            if !resolved.iter().any(|(_, a)| a.ip() == addr.ip()) {
+                resolved.push((idx, addr));
+                if resolved.len() >= 6 {
+                    break;
+                }
+                if resolved.len() == 4 {
+                    deadline = deadline.min(Instant::now() + Duration::from_millis(35));
+                }
             }
         }
     }
-    servers
+    resolved.sort_unstable_by_key(|(idx, _)| *idx);
+    resolved.into_iter().map(|(_, addr)| addr).collect()
 }
 
-async fn sample(socket: &UdpSocket, servers: &[SocketAddr], deadline: Instant) -> Vec<SocketAddr> {
-    let mut samples = Vec::new();
-    for &server in servers {
-        if samples.len() == 3 || Instant::now() >= deadline {
+fn build_stun_binding_request(txid: [u8; 12]) -> [u8; 20] {
+    let mut pkt = [0u8; 20];
+    pkt[0..2].copy_from_slice(&0x0001u16.to_be_bytes());
+    pkt[4..8].copy_from_slice(&STUN_MAGIC_COOKIE);
+    pkt[8..20].copy_from_slice(&txid);
+    pkt
+}
+
+fn parse_stun_binding_response(buf: &[u8]) -> Option<([u8; 12], SocketAddr)> {
+    if buf.len() < 20 || buf[0..2] != [0x01, 0x01] || buf[4..8] != STUN_MAGIC_COOKIE {
+        return None;
+    }
+    let msg_len = u16::from_be_bytes([buf[2], buf[3]]) as usize;
+    let end = 20usize.checked_add(msg_len)?;
+    if end > buf.len() {
+        return None;
+    }
+    let txid: [u8; 12] = buf[8..20].try_into().ok()?;
+    let mut pos = 20usize;
+    let mut fallback = None;
+    while pos + 4 <= end {
+        let attr_type = u16::from_be_bytes([buf[pos], buf[pos + 1]]);
+        let attr_len = u16::from_be_bytes([buf[pos + 2], buf[pos + 3]]) as usize;
+        let val_start = pos + 4;
+        let val_end = val_start.checked_add(attr_len)?;
+        if val_end > end {
             break;
         }
-        let mut client = stunclient::StunClient::new(server);
-        client.set_timeout(Duration::from_millis(145));
-        match time::timeout_at(deadline, client.query_external_address_async(socket)).await {
-            Ok(Ok(a)) if a.is_ipv4() && a.port() >= 1024 => samples.push(a),
-            Ok(_) => continue,
-            Err(_) => break,
+        let val = &buf[val_start..val_end];
+        if attr_type == 0x0020 && val.len() >= 8 && val[1] == 0x01 {
+            let port = u16::from_be_bytes([val[2], val[3]]) ^ 0x2112;
+            let ip = Ipv4Addr::new(
+                val[4] ^ STUN_MAGIC_COOKIE[0],
+                val[5] ^ STUN_MAGIC_COOKIE[1],
+                val[6] ^ STUN_MAGIC_COOKIE[2],
+                val[7] ^ STUN_MAGIC_COOKIE[3],
+            );
+            return Some((txid, SocketAddr::new(IpAddr::V4(ip), port)));
+        } else if attr_type == 0x0001 && val.len() >= 8 && val[1] == 0x01 && fallback.is_none() {
+            let port = u16::from_be_bytes([val[2], val[3]]);
+            let ip = Ipv4Addr::new(val[4], val[5], val[6], val[7]);
+            fallback = Some((txid, SocketAddr::new(IpAddr::V4(ip), port)));
+        }
+        let padded = (attr_len.checked_add(3)?) & !3;
+        pos = val_start.checked_add(padded)?;
+    }
+    fallback
+}
+
+async fn sample(
+    socket: &UdpSocket,
+    servers: &[SocketAddr],
+    deadline: Instant,
+) -> Vec<(IpAddr, SocketAddr)> {
+    if servers.is_empty() || Instant::now() >= deadline {
+        return Vec::new();
+    }
+    let mut pending: Vec<(usize, [u8; 12], SocketAddr, bool)> = Vec::with_capacity(servers.len());
+    let mut results: Vec<(usize, IpAddr, SocketAddr)> = Vec::new();
+    let mut next_send = 0usize;
+    let mut send_at = Instant::now();
+    let mut stop_at = deadline;
+    let mut buf = [0u8; 1500];
+
+    loop {
+        let now = Instant::now();
+        if results.len() >= 3 || now >= stop_at {
+            break;
+        }
+        if next_send < servers.len() && now >= send_at {
+            let server = servers[next_send];
+            let txid: [u8; 12] = rand::random();
+            let req = build_stun_binding_request(txid);
+            if socket.send_to(&req, server).await.is_ok() {
+                pending.push((next_send, txid, server, false));
+            }
+            next_send += 1;
+            send_at = Instant::now() + Duration::from_millis(15);
+            continue;
+        }
+        let wait_until = if next_send < servers.len() {
+            stop_at.min(send_at)
+        } else {
+            stop_at
+        };
+        match time::timeout_at(wait_until, socket.recv_from(&mut buf)).await {
+            Ok(Ok((n, _src))) => {
+                if let Some((txid, mapped)) = parse_stun_binding_response(&buf[..n]) {
+                    if mapped.is_ipv4() && mapped.port() >= 1024 {
+                        if let Some(entry) = pending
+                            .iter_mut()
+                            .find(|(_, id, _, done)| !*done && *id == txid)
+                        {
+                            entry.3 = true;
+                            results.push((entry.0, entry.2.ip(), mapped));
+                            if results.len() == 2 {
+                                stop_at = stop_at.min(Instant::now() + Duration::from_millis(90));
+                            }
+                        }
+                    }
+                }
+            }
+            Ok(Err(_)) => time::sleep(Duration::from_millis(5)).await,
+            Err(_) => continue,
         }
     }
-    samples
+    results.sort_unstable_by_key(|(seq, _, _)| *seq);
+    results
+        .into_iter()
+        .map(|(_, server_ip, mapped)| (server_ip, mapped))
+        .collect()
 }
 
 pub(crate) struct Candidates {
@@ -225,15 +359,38 @@ impl Candidates {
         let mut local = None;
         if active && !ports.is_empty() && (2..=MAX_SOCKETS).contains(&sockets.len()) {
             // Do not race the rendezvous reader on this socket. Keep the last
-            // observation fresh for prediction, inside the original 800ms cap.
-            let samples = sample(
+            // observation fresh for prediction, inside the gather budget.
+            let raw_samples = sample(
                 &sockets[0],
                 &servers,
-                deadline.min(Instant::now() + Duration::from_millis(420)),
+                deadline.min(Instant::now() + Duration::from_millis(550)),
             )
             .await;
-            let mapping = classify(&samples);
+            let samples: Vec<SocketAddr> = raw_samples.iter().map(|(_, addr)| *addr).collect();
+            let mut mapping = classify(&samples);
+            // If only one STUN server answered from a distinct IP than the rendezvous server,
+            // and sockets[0] is confirmed to be ports[0], compare the two mappings on sockets[0].
+            if mapping == Mapping::Unknown
+                && raw_samples.len() == 1
+                && raw_samples[0].0 != server.ip()
+                && ports.len() == sockets.len()
+                && ports[0] >= 1024
+            {
+                let d = i32::from(raw_samples[0].1.port()) - i32::from(ports[0]);
+                mapping = if d == 0 {
+                    Mapping::Stable
+                } else if d.abs() <= 64 {
+                    Mapping::Sequential(d as i16)
+                } else {
+                    Mapping::Irregular
+                };
+            }
             let anchor = samples.last().map(SocketAddr::port).unwrap_or(ports[0]);
+            log::info!(
+                "IPv4 UDP v1 STUN probe: {}/{} replies, mapping={mapping:?}, anchor={anchor}",
+                raw_samples.len(),
+                servers.len(),
+            );
             if anchor >= 1024 {
                 local = Some(Profile {
                     mapping,
@@ -368,7 +525,7 @@ impl Plan {
         let ip = targets[0].ip();
         let addr = |p| SocketAddr::new(ip, p);
         let mut known = targets.to_vec();
-        if peer.mapping == Mapping::Stable {
+        if matches!(peer.mapping, Mapping::Stable | Mapping::Unknown) {
             known.retain(|a| a.port() != peer.anchor);
             known.insert(0, addr(peer.anchor));
         }
@@ -551,10 +708,16 @@ async fn run(
     let mut nomination: Option<(usize, SocketAddr, Instant)> = None;
     let mut next_confirm = start;
     let mut last_reverse = vec![None; sockets.len()];
-    log::trace!(
-        "IPv4 punch {:?} -> {:?}, listener={listen}",
+    log::info!(
+        "IPv4 UDP v1 plan: local={:?}(anchor={}), peer={:?}(anchor={}), listener={listen}, multi={}, bilateral={}, predict_ms={}, birthday_ms={}",
         plan.local.mapping,
-        plan.peer.mapping
+        plan.local.anchor,
+        plan.peer.mapping,
+        plan.peer.anchor,
+        plan.multi,
+        plan.bilateral,
+        plan.predict_ms,
+        plan.birthday_ms,
     );
     let mut coverage = 0;
     loop {
@@ -578,9 +741,12 @@ async fn run(
                 }
                 let next = plan.stage(now.duration_since(start).as_millis() as u64);
                 if stage != next {
-                    if !listen {
-                        log::debug!("IPv4 punch {next:?} after {}ms", start.elapsed().as_millis());
-                    }
+                    log::debug!(
+                        "IPv4 punch {next:?} after {}ms (listener={listen}, {} sent, {} replies)",
+                        start.elapsed().as_millis(),
+                        stats.probes_sent,
+                        stats.probes_seen,
+                    );
                     seq = 0;
                     stage = next;
                 }

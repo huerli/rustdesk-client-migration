@@ -1142,6 +1142,7 @@ impl Client {
                                 .as_mut()
                                 .and_then(|sockets| sockets.answer(&webrtc_sdp_answer))
                             {
+                                log::info!("{status}");
                                 interface.connection_log(&status);
                             }
                             let s = udp.0.take();
@@ -6096,7 +6097,7 @@ async fn udp_candidates_connect(
         socket_count,
     );
     socket.connect(peer).await?;
-    let res = KcpStream::connect(socket, Duration::from_millis(ms_timeout))
+    let res = KcpStream::connect(socket, Duration::from_millis(ms_timeout.max(2000)))
         .await
         .with_context(|| "Failed to connect candidate KCP stream")?;
     Ok((res.1, Some(res.0), "UDP"))
