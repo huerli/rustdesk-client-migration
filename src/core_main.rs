@@ -236,6 +236,8 @@ pub fn core_main() -> Option<CoreMainAction> {
             if !no_server {
                 crate::tray::resume_host_on_launch();
             }
+            #[cfg(all(target_os = "linux", feature = "flutter"))]
+            crate::platform::linux::cleanup_stale_deleted_gui_processes();
             crate::start_server(false, no_server);
         });
     } else {

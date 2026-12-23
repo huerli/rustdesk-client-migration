@@ -3691,3 +3691,129 @@ pub fn has_gnome_shortcuts_inhibitor_permission() -> bool {
         }
     }
 }
+
+/// After an in-place Linux package upgrade, previously open desktop GUI windows can
+/// remain alive mapping `librustdesk.so (deleted)` and fail IPC authentication with
+/// the restarted `--server`. Once a fresh main GUI process launches cleanly, terminate
+/// any same-user stale main GUI processes whose binary or `librustdesk.so` was deleted.
+pub fn cleanup_stale_deleted_gui_processes() {
+    use hbb_common::libc;
+    use std::{
+        fs,
+        os::unix::fs::MetadataExt,
+        path::Path,
+        time::Duration,
+    };
+
+    let Ok(my_exe) = fs::read_link("/proc/self/exe") else {
+        return;
+    };
+    let my_exe_str = my_exe.to_string_lossy().into_owned();
+    if my_exe_str.ends_with(" (deleted)") {
+        return;
+    }
+    if fs::read_to_string("/proc/self/maps")
+        .map(|maps| {
+            maps.lines()
+                .any(|line| line.contains("librustdesk.so (deleted)"))
+        })
+        .unwrap_or(false)
+    {
+        return;
+    }
+    let Some(my_name) = my_exe.file_name().and_then(|s| s.to_str()).map(str::to_owned) else {
+        return;
+    };
+    let my_pid = std::process::id();
+    let my_uid = unsafe { libc::geteuid() };
+
+    let is_stale_main_gui = move |pid: u32| -> bool {
+        let proc_dir = format!("/proc/{pid}");
+        let Ok(meta) = fs::metadata(&proc_dir) else {
+            return false;
+        };
+        if meta.uid() != my_uid {
+            return false;
+        }
+        let Ok(exe_path) = fs::read_link(format!("{proc_dir}/exe")) else {
+            return false;
+        };
+        let exe_str = exe_path.to_string_lossy();
+        let exe_name = Path::new(exe_str.trim_end_matches(" (deleted)"))
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("");
+        if exe_name != my_name {
+            return false;
+        }
+        let Ok(raw_cmdline) = fs::read(format!("{proc_dir}/cmdline")) else {
+            return false;
+        };
+        let mut args = raw_cmdline
+            .split(|&b| b == 0)
+            .filter(|s| !s.is_empty())
+            .map(|s| String::from_utf8_lossy(s));
+        // Only target plain main GUI windows (never --server/--service/--tray/--cm/--connect/CLI).
+        let _argv0 = args.next();
+        if args.any(|a| a.starts_with('-')) {
+            return false;
+        }
+        if exe_str.ends_with(" (deleted)") {
+            return true;
+        }
+        fs::read_to_string(format!("{proc_dir}/maps"))
+            .map(|maps| {
+                maps.lines()
+                    .any(|line| line.contains("librustdesk.so (deleted)"))
+            })
+            .unwrap_or(false)
+    };
+
+    let Ok(entries) = fs::read_dir("/proc") else {
+        return;
+    };
+    let mut stale_pids = Vec::new();
+    for entry in entries.flatten() {
+        let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
+            continue;
+        };
+        if pid == 0 || pid == my_pid || pid > libc::pid_t::MAX as u32 {
+            continue;
+        }
+        if is_stale_main_gui(pid) {
+            stale_pids.push(pid);
+        }
+    }
+    if stale_pids.is_empty() {
+        return;
+    }
+
+    for &pid in &stale_pids {
+        let rc = unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
+        if rc == 0 {
+            log::info!(
+                "Sent SIGTERM to stale pre-upgrade GUI process pid={pid} after launching updated GUI"
+            );
+        }
+    }
+
+    std::thread::spawn(move || {
+        for _ in 0..15 {
+            std::thread::sleep(Duration::from_millis(100));
+            stale_pids.retain(|&pid| is_stale_main_gui(pid));
+            if stale_pids.is_empty() {
+                return;
+            }
+        }
+        for pid in stale_pids {
+            if is_stale_main_gui(pid) {
+                let rc = unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+                if rc == 0 {
+                    log::info!(
+                        "Sent SIGKILL to unresponsive stale pre-upgrade GUI process pid={pid}"
+                    );
+                }
+            }
+        }
+    });
+}
