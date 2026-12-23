@@ -3004,6 +3004,8 @@ pub fn clear_ipv6_network_cache() {
     *PUBLIC_IPV6_ADDR.lock().unwrap() = Default::default();
 }
 
+pub(crate) mod ipv4_punch;
+
 // A punch packet carries a magic and a transaction id so a reply can be *proven* to answer this
 // probe. The punch it replaces sent a zero-length datagram and called the hole open on whatever
 // arrived next - which the rendezvous NAT test's own leftover replies satisfied instantly, so the
@@ -3219,11 +3221,22 @@ pub fn punch_candidate_sockets() -> usize {
 /// Add this side's punch ports to a `webrtc://` endpoint envelope. Returns `None` when the
 /// endpoint is not the envelope format this code writes, so callers keep the original.
 pub fn endpoint_with_punch_ports(endpoint: &str, ports: &[u16]) -> Option<String> {
+    endpoint_with_punch_data(endpoint, ports, None)
+}
+
+fn endpoint_with_punch_data(
+    endpoint: &str,
+    ports: &[u16],
+    extension: Option<(&str, String)>,
+) -> Option<String> {
     let encoded = endpoint.strip_prefix("webrtc://")?;
     #[allow(deprecated)]
     let decoded = base64::decode(encoded).ok()?;
     let mut value: serde_json::Value = serde_json::from_slice(&decoded).ok()?;
     let object = value.as_object_mut()?;
+    if let Some((key, profile)) = extension {
+        object.insert(key.to_owned(), profile.into());
+    }
     if ports.is_empty() {
         object.remove(PUNCH_PORTS_KEY);
     } else {

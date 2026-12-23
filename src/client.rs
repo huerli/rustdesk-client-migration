@@ -30,6 +30,7 @@ use crate::{
     common::{
         bind_multiport_udp_sockets,
         input::{MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT, MOUSE_TYPE_DOWN, MOUSE_TYPE_UP},
+        ipv4_punch::Candidates,
         multiport_punch_config, punch_udp_multiport,
     },
     create_symmetric_key_msg, decode_id_pk, decode_id_pk_dtls, dtls_fingerprint_bound, get_rs_pk,
@@ -979,7 +980,7 @@ impl Client {
         // few extra sockets and advertise every port they got, so the peer probes known candidates
         // instead of a range predicted from that one port. Best effort: no candidate list leaves
         // the punch exactly as it was.
-        let mut candidate_sockets: Option<Vec<Arc<UdpSocket>>> = None;
+        let mut candidate_sockets = None;
         let mut candidate_ports: Vec<u16> = Vec::new();
         let has_offerer = webrtc_offerer.as_ref().and_then(|g| g.stream()).is_some();
         if has_offerer && udp_nat_port > 0 && crate::common::punch_candidates_enabled() {
@@ -993,8 +994,7 @@ impl Client {
                             .ok()
                             .and_then(|addrs| addrs.into_iter().find(|addr| addr.is_ipv4()));
                         if let Some(server) = server {
-                            let ports =
-                                crate::common::gather_udp_punch_ports(&sockets, server, 800).await;
+                            let (sockets, ports) = Candidates::gather(sockets, server, None).await;
                             if !ports.is_empty() {
                                 log::debug!("advertising {} UDP punch candidates", ports.len());
                                 interface.connection_log(&format!(
@@ -1014,10 +1014,8 @@ impl Client {
             .and_then(|g| g.stream())
             .map(|stream| stream.local_endpoint().to_owned())
             .unwrap_or_default();
-        if !candidate_ports.is_empty() {
-            if let Some(offer) =
-                crate::common::endpoint_with_punch_ports(&webrtc_sdp_offer, &candidate_ports)
-            {
+        if let Some(sockets) = &candidate_sockets {
+            if let Some(offer) = sockets.advertise(&webrtc_sdp_offer, &candidate_ports) {
                 webrtc_sdp_offer = offer;
             }
         }
@@ -1140,6 +1138,12 @@ impl Client {
                             webrtc_sdp_answer = ph.webrtc_sdp_answer;
                             peer_punch_ports =
                                 crate::common::endpoint_punch_ports(&webrtc_sdp_answer);
+                            if let Some(status) = candidate_sockets
+                                .as_mut()
+                                .and_then(|sockets| sockets.answer(&webrtc_sdp_answer))
+                            {
+                                interface.connection_log(&status);
+                            }
                             let s = udp.0.take();
                             if udp_nat_port > 0 && ph.is_udp && s.is_some() {
                                 if let Some(s) = s {
@@ -1157,8 +1161,8 @@ impl Client {
                                     }
                                 }
                             }
-                            log::info!("{} Hole Punched {} = {}", punch_type, peer, peer_addr);
-                            interface.connection_log(&format!("Hole punched: {peer_addr}"));
+                            log::info!("{} peer address {} = {}", punch_type, peer, peer_addr);
+                            interface.connection_log(&format!("Peer address received: {peer_addr}"));
                             break 'punch_attempts;
                         }
                     }
@@ -1564,7 +1568,7 @@ impl Client {
         interface: impl Interface,
         udp_socket_nat: Option<Arc<UdpSocket>>,
         udp_socket_v6: Option<Arc<UdpSocket>>,
-        udp_candidates: Option<Vec<Arc<UdpSocket>>>,
+        udp_candidates: Option<Candidates>,
         peer_punch_ports: Vec<u16>,
         webrtc_offerer: Option<WebRTCStream>,
         webrtc_bridge_stop: Option<oneshot::Sender<()>>,
@@ -6074,21 +6078,15 @@ async fn udp_multiport_connect(
 /// advertised back. Both sides know every candidate, so this is a bounded mesh instead of a
 /// sweep, and the socket that answers becomes the transport.
 async fn udp_candidates_connect(
-    sockets: Vec<Arc<UdpSocket>>,
+    sockets: Candidates,
     targets: Vec<SocketAddr>,
     ms_timeout: u64,
 ) -> ResultType<(Stream, Option<KcpStream>, &'static str)> {
     let socket_count = sockets.len();
     let started = Instant::now();
-    // The probe phase, not the transport: every advertised pair is swept within a round or two,
-    // so a window this wide either answers or never will. KCP below keeps the full timeout.
-    let (socket, peer, _, stats) = crate::common::punch_udp_candidates(
-        sockets,
-        targets,
-        false,
-        Duration::from_millis(ms_timeout.clamp(3000, 4000)),
-    )
-    .await?;
+    let (socket, peer, _, stats) = sockets
+        .connect(targets, false, Duration::from_millis(ms_timeout.clamp(3000, 4000)))
+        .await?;
     log::info!(
         "candidate UDP punch confirmed in {:?}, {} probes sent, {} probes received, {} recv errors, {} sockets",
         started.elapsed(),

@@ -35,9 +35,8 @@ use base::config::keys::*;
 use crate::{
     check_port,
     common::{
-        bind_multiport_udp_sockets, endpoint_punch_ports, endpoint_with_punch_ports,
-        gather_udp_punch_ports, multiport_punch_config, punch_candidate_sockets,
-        punch_candidates_enabled, punch_udp_candidates, punch_udp_multiport, MultiportPunchConfig,
+        bind_multiport_udp_sockets, endpoint_punch_ports, ipv4_punch, multiport_punch_config,
+        punch_candidate_sockets, punch_candidates_enabled, punch_udp_multiport, MultiportPunchConfig,
     },
     server::{check_zombie, new as new_server, ConnectionMeta, ServerPtr},
 };
@@ -1284,10 +1283,19 @@ impl RendezvousMediator {
         // let ordinary relay traffic use the pool up. The v6 punch is not relayed with them - a
         // symmetric NAT on v4 says nothing about v6 - and its place is taken after the v4 one,
         // or it could be the last and leave the punch the peer counts on with none.
+        // A TCP NAT test cannot rule out coordinated UDP. Never override a
+        // forced relay, a proxy, or the local UDP policy.
+        let symmetric = ph.nat_type.enum_value() == Ok(NatType::SYMMETRIC)
+            || Config::get_nat_type() == NatType::SYMMETRIC as i32;
+        let coordinated = udp_allowed
+            && !ph.force_relay
+            && ph.udp_port > 0
+            && peer_addr.is_ipv4()
+            && !webrtc_sdp_answer.is_empty()
+            && ipv4_punch::offered(&ph.webrtc_sdp_offer);
         let relay_v4 = has_relay
-            && (ph.nat_type.enum_value() == Ok(NatType::SYMMETRIC)
-                || Config::get_nat_type() == NatType::SYMMETRIC as i32
-                || relay
+            && (relay
+                || (symmetric && !coordinated)
                 || (config::is_disable_tcp_listen() && ph.udp_port <= 0));
         let punch_udp = !relay_v4 && ph.udp_port > 0 && udp_allowed;
         let punch_tcp = !relay_v4
@@ -1335,10 +1343,10 @@ impl RendezvousMediator {
         // The controller advertises the ports it punches from; bind one socket per port we
         // answer with, learn their public ports, and hand the list back in the answer. Relay
         // requests returned above - a relayed round has no hole to aim at.
-        let mut candidate_sockets: Option<Vec<Arc<tokio::net::UdpSocket>>> = None;
+        let mut candidate_sockets = None;
         let mut controller_punch_ports: Vec<u16> = Vec::new();
         let mut webrtc_sdp_answer = webrtc_sdp_answer;
-        if !webrtc_sdp_answer.is_empty() && punch_udp && punch_candidates_enabled() {
+        if !webrtc_sdp_answer.is_empty() && punch_udp && !ph.force_relay && punch_candidates_enabled() {
             controller_punch_ports = endpoint_punch_ports(&ph.webrtc_sdp_offer);
             if !controller_punch_ports.is_empty() {
                 if let Ok((probe, server_addr)) = new_direct_udp_for(&self.host).await {
@@ -1346,11 +1354,15 @@ impl RendezvousMediator {
                         if let Ok(sockets) =
                             bind_multiport_udp_sockets(punch_candidate_sockets(), local).await
                         {
-                            let ports =
-                                gather_udp_punch_ports(&sockets, server_addr, 800).await;
+                            let (sockets, ports) = ipv4_punch::Candidates::gather(
+                                sockets,
+                                server_addr,
+                                Some(&ph.webrtc_sdp_offer),
+                            )
+                            .await;
                             if !ports.is_empty() {
                                 if let Some(answer) =
-                                    endpoint_with_punch_ports(&webrtc_sdp_answer, &ports)
+                                    sockets.advertise(&webrtc_sdp_answer, &ports)
                                 {
                                     webrtc_sdp_answer = answer;
                                 }
@@ -1458,7 +1470,7 @@ impl RendezvousMediator {
         msg_punch: PunchHoleSent,
         meta: ConnectionMeta,
         slot: Option<PunchSlot>,
-        candidate_sockets: Option<Vec<Arc<tokio::net::UdpSocket>>>,
+        candidate_sockets: Option<ipv4_punch::Candidates>,
         controller_punch_ports: Vec<u16>,
     ) -> ResultType<()> {
         let mut msg_out = Message::new();
@@ -1854,7 +1866,7 @@ async fn udp_multiport_accept(
 /// Candidate punch on the listening side: probe the controller's advertised ports from the
 /// sockets whose ports we advertised back, and hand the first verified pair to KCP.
 async fn udp_punch_candidates_accept(
-    sockets: Vec<Arc<tokio::net::UdpSocket>>,
+    sockets: ipv4_punch::Candidates,
     targets: Vec<SocketAddr>,
     peer_addr_v4: SocketAddr,
     server: ServerPtr,
@@ -1863,13 +1875,9 @@ async fn udp_punch_candidates_accept(
 ) -> ResultType<()> {
     let socket_count = sockets.len();
     let started = Instant::now();
-    let (socket, peer, init_packet, stats) = punch_udp_candidates(
-        sockets,
-        targets,
-        true,
-        Duration::from_millis(UDP_PUNCH_ACCEPT_TIMEOUT_MS),
-    )
-    .await?;
+    let (socket, peer, init_packet, stats) = sockets
+        .connect(targets, true, Duration::from_millis(UDP_PUNCH_ACCEPT_TIMEOUT_MS))
+        .await?;
     log::info!(
         "candidate UDP punch confirmed in {:?}, {} probes sent, {} probes received, {} recv errors, {} sockets",
         started.elapsed(),
