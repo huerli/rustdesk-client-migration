@@ -27,6 +27,8 @@ use std::{
 
 const FIELD: &str = "rdp1";
 const MAX_SOCKETS: usize = 32;
+const DEFAULT_BIRTHDAY_SOCKETS: usize = 192;
+const MAX_BIRTHDAY_SOCKETS: usize = 256;
 const PROBE_MS: u64 = 950;
 const STUN_MAGIC_COOKIE: [u8; 4] = [0x21, 0x12, 0xA4, 0x42];
 const EXTRA_STUN_SERVERS: [&str; 3] = [
@@ -479,6 +481,7 @@ struct Plan {
     spread: Vec<SocketAddr>,
     multi: bool,
     bilateral: bool,
+    full_birthday: bool,
     predict_ms: u64,
     birthday_ms: u64,
 }
@@ -532,23 +535,48 @@ impl Plan {
         let (a, b) = (difficulty(local.mapping), difficulty(peer.mapping));
         let multi = a > b || (a == b && listen);
         let bilateral = a == 3 && b == 3;
+        let full_birthday = a == 3 || b == 3;
         let dual = a == 1 && b == 1;
         let predicted = predicted_ports(peer, dual).into_iter().map(addr).collect();
-        // Sample without replacement, bounded to the peer's observed port
-        // neighborhoods. Never expand to an arbitrary address or the full port space.
         let mut spread = Vec::new();
         let mut rng = rand::thread_rng();
-        for base in std::iter::once(peer.anchor).chain(targets.iter().map(SocketAddr::port).take(8))
-        {
-            let first = base.saturating_sub(256).max(1024);
-            let last = base.saturating_add(256);
-            let mut window: Vec<_> = (first..=last).collect();
-            window.shuffle(&mut rng);
-            spread.extend(window.into_iter().take(128).map(addr));
+        if peer.mapping == Mapping::Irregular {
+            // Irregular CGNATs jump across disjoint ephemeral pools; keep a small cluster
+            // around observed ports, then fill with uniform full-range samples without replacement.
+            let mut chosen = std::collections::HashSet::with_capacity(1600);
+            for base in
+                std::iter::once(peer.anchor).chain(targets.iter().map(SocketAddr::port).take(8))
+            {
+                let first = base.saturating_sub(64).max(1024);
+                let last = base.saturating_add(64);
+                let mut window: Vec<u16> = (first..=last).collect();
+                window.shuffle(&mut rng);
+                for p in window.into_iter().take(24) {
+                    if chosen.insert(p) {
+                        spread.push(addr(p));
+                    }
+                }
+            }
+            let mut full_pool: Vec<u16> = (1024..=65535).filter(|p| !chosen.contains(p)).collect();
+            full_pool.shuffle(&mut rng);
+            let need = 1600usize.saturating_sub(spread.len());
+            spread.extend(full_pool.into_iter().take(need).map(addr));
+            spread.shuffle(&mut rng);
+        } else {
+            // Sample without replacement, bounded to the peer's observed port neighborhoods.
+            for base in
+                std::iter::once(peer.anchor).chain(targets.iter().map(SocketAddr::port).take(8))
+            {
+                let first = base.saturating_sub(256).max(1024);
+                let last = base.saturating_add(256);
+                let mut window: Vec<_> = (first..=last).collect();
+                window.shuffle(&mut rng);
+                spread.extend(window.into_iter().take(128).map(addr));
+            }
+            spread.sort_unstable();
+            spread.dedup();
+            spread.shuffle(&mut rng);
         }
-        spread.sort_unstable();
-        spread.dedup();
-        spread.shuffle(&mut rng);
         let predict_ms = if a == 1 || b == 1 { 120 } else { 0 };
         let base = if dual {
             1250
@@ -570,6 +598,7 @@ impl Plan {
             spread,
             multi,
             bilateral,
+            full_birthday,
             predict_ms,
             birthday_ms,
         }
@@ -591,8 +620,8 @@ impl Plan {
         }
     }
 
-    fn target(&self, stage: Strategy, seq: usize) -> (usize, SocketAddr) {
-        let count = usize::from(self.local.count);
+    fn target(&self, stage: Strategy, seq: usize, active_sockets: usize) -> (usize, SocketAddr) {
+        let count = active_sockets.max(1);
         let index = seq % count;
         let round = seq / count;
         let known = self.known[(index + round) % self.known.len()];
@@ -610,7 +639,7 @@ impl Plan {
             Strategy::Birthday if self.multi => {
                 let target = if !self.predicted.is_empty() {
                     self.predicted[round % self.predicted.len().min(8)]
-                } else if round % 4 == 3 {
+                } else if !self.full_birthday && round % 4 == 3 {
                     known
                 } else {
                     self.known[0]
@@ -663,7 +692,7 @@ impl Frames {
 
 async fn receive(
     index: usize,
-    socket: &UdpSocket,
+    socket: Arc<UdpSocket>,
 ) -> (usize, std::io::Result<(usize, SocketAddr)>, [u8; 1500]) {
     let mut buf = [0; 1500];
     let result = socket.recv_from(&mut buf).await;
@@ -671,6 +700,27 @@ async fn receive(
         time::sleep(Duration::from_millis(10)).await;
     }
     (index, result, buf)
+}
+
+async fn expand_birthday_sockets(sockets: &mut Vec<Arc<UdpSocket>>, target: usize) -> usize {
+    let current = sockets.len();
+    if current >= target {
+        return 0;
+    }
+    let Some(bind_ip) = sockets.first().and_then(|s| s.local_addr().ok()).map(|a| a.ip()) else {
+        return 0;
+    };
+    let bind_addr = SocketAddr::new(bind_ip, 0);
+    let mut added = 0usize;
+    for _ in current..target {
+        let Ok(socket) = UdpSocket::bind(bind_addr).await else {
+            break;
+        };
+        socket_client::configure_udp(&socket);
+        sockets.push(Arc::new(socket));
+        added += 1;
+    }
+    added
 }
 
 async fn send(socket: &UdpSocket, addr: SocketAddr, data: &Frame, sent: &mut u32, cap: u32) {
@@ -683,7 +733,7 @@ async fn send(socket: &UdpSocket, addr: SocketAddr, data: &Frame, sent: &mut u32
 }
 
 async fn run(
-    sockets: &[Arc<UdpSocket>],
+    initial_sockets: &[Arc<UdpSocket>],
     plan: &Plan,
     frames: Frames,
     listen: bool,
@@ -692,13 +742,22 @@ async fn run(
 ) -> ResultType<MultiportPunchWinner> {
     let start = Instant::now();
     let deadline = start + max_time;
-    let quiet_until =
-        start + super::punch_early_abort_duration(if listen { 5000 } else { 3500 }, max_time);
-    let cap = super::multiport_punch_max_probes(1200).min(1200);
-    let probe_cap = cap - (cap / 8).min(60);
+    let quiet_default = if listen {
+        5000
+    } else if plan.full_birthday {
+        4200
+    } else {
+        3500
+    };
+    let quiet_until = start + super::punch_early_abort_duration(quiet_default, max_time);
+    let default_cap = if plan.full_birthday { 1800 } else { 1200 };
+    let cap = super::multiport_punch_max_probes(default_cap).min(2000);
+    let probe_cap = cap.saturating_sub(if plan.full_birthday { 120 } else { (cap / 8).min(60) });
+    let mut sockets: Vec<Arc<UdpSocket>> = initial_sockets.to_vec();
+    let initial_len = sockets.len();
     let mut reads = FuturesUnordered::new();
     for (i, socket) in sockets.iter().enumerate() {
-        reads.push(receive(i, socket));
+        reads.push(receive(i, socket.clone()));
     }
     let mut tick = time::interval(Duration::from_millis(12));
     tick.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
@@ -708,14 +767,16 @@ async fn run(
     let mut nomination: Option<(usize, SocketAddr, Instant)> = None;
     let mut next_confirm = start;
     let mut last_reverse = vec![None; sockets.len()];
+    let mut birthday_expanded = false;
     log::info!(
-        "IPv4 UDP v1 plan: local={:?}(anchor={}), peer={:?}(anchor={}), listener={listen}, multi={}, bilateral={}, predict_ms={}, birthday_ms={}",
+        "IPv4 UDP v1 plan: local={:?}(anchor={}), peer={:?}(anchor={}), listener={listen}, multi={}, bilateral={}, full_birthday={}, predict_ms={}, birthday_ms={}",
         plan.local.mapping,
         plan.local.anchor,
         plan.peer.mapping,
         plan.peer.anchor,
         plan.multi,
         plan.bilateral,
+        plan.full_birthday,
         plan.predict_ms,
         plan.birthday_ms,
     );
@@ -749,8 +810,39 @@ async fn run(
                     );
                     seq = 0;
                     stage = next;
+                    if stage == Strategy::Birthday
+                        && !birthday_expanded
+                        && (plan.multi || plan.bilateral)
+                        && plan.local.mapping == Mapping::Irregular
+                    {
+                        birthday_expanded = true;
+                        let target = super::env_value::<usize>("RUSTDESK_BIRTHDAY_SOCKETS")
+                            .unwrap_or(DEFAULT_BIRTHDAY_SOCKETS)
+                            .clamp(sockets.len(), MAX_BIRTHDAY_SOCKETS);
+                        let before = sockets.len();
+                        let added = expand_birthday_sockets(&mut sockets, target).await;
+                        if added > 0 {
+                            confirmed.resize(sockets.len(), None);
+                            last_reverse.resize(sockets.len(), None);
+                            for (i, socket) in sockets.iter().enumerate().skip(before) {
+                                reads.push(receive(i, socket.clone()));
+                            }
+                            log::info!(
+                                "IPv4 UDP v1 birthday sockets expanded: {} -> {} (target={})",
+                                before,
+                                sockets.len(),
+                                target,
+                            );
+                        }
+                    }
                 }
-                let count = if stage == Strategy::Direct && plan.predict_ms > 0 { 1 } else { 4 };
+                let count = if stage == Strategy::Direct && plan.predict_ms > 0 {
+                    1
+                } else if stage == Strategy::Birthday && plan.full_birthday {
+                    8
+                } else {
+                    4
+                };
                 for n in 0..count {
                     // Finish the original candidate matrix even if an unknown
                     // mapping escalated before all pairs could be visited.
@@ -758,20 +850,23 @@ async fn run(
                         // Reserve the other sockets for the predicted sequence.
                         (0, plan.known[0])
                     } else if stage == Strategy::Direct
-                        || (stage == Strategy::Birthday && n == 0 && coverage < sockets.len() * plan.known.len())
+                        || (stage == Strategy::Birthday
+                            && !plan.full_birthday
+                            && n == 0
+                            && coverage < initial_len * plan.known.len())
                     {
                         coverage += 1;
-                        plan.target(Strategy::Direct, coverage - 1)
+                        plan.target(Strategy::Direct, coverage - 1, initial_len)
                     } else {
                         seq += 1;
-                        plan.target(stage, seq - 1)
+                        plan.target(stage, seq - 1, sockets.len())
                     };
                     send(&sockets[i], addr, &frames.ping, &mut stats.probes_sent, probe_cap).await;
                 }
             }
             Some((i, result, buf)) = reads.next() => {
                 let socket = &sockets[i];
-                reads.push(receive(i, socket));
+                reads.push(receive(i, socket.clone()));
                 let Ok((n, src)) = result else {
                     stats.recv_errors += 1;
                     continue;

@@ -6086,7 +6086,7 @@ async fn udp_candidates_connect(
     let socket_count = sockets.len();
     let started = Instant::now();
     let (socket, peer, _, stats) = sockets
-        .connect(targets, false, Duration::from_millis(ms_timeout.clamp(3000, 4000)))
+        .connect(targets, false, Duration::from_millis(ms_timeout.clamp(4000, 5000)))
         .await?;
     log::info!(
         "candidate UDP punch confirmed in {:?}, {} probes sent, {} probes received, {} recv errors, {} sockets",

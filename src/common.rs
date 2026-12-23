@@ -3366,7 +3366,7 @@ fn ensure_multiport_fd_budget(socket_count: usize) {
             log::warn!("Failed to read RLIMIT_NOFILE for multiport UDP");
             return;
         }
-        let desired = (socket_count.saturating_add(512) as libc::rlim_t)
+        let desired = (socket_count.max(256).saturating_add(512) as libc::rlim_t)
             .min(libc::RLIM_INFINITY);
         if limits.rlim_cur >= desired {
             return;
