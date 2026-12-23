@@ -3272,37 +3272,54 @@ pub async fn gather_udp_punch_ports(
     server: SocketAddr,
     ms_timeout: u64,
 ) -> Vec<u16> {
-    let mut futs = Vec::with_capacity(sockets.len());
-    for socket in sockets {
-        let socket = socket.clone();
-        futs.push(async move {
-            let mut msg = RendezvousMessage::new();
-            msg.set_test_nat_request(TestNatRequest::default());
-            let data = msg.write_to_bytes().ok()?;
-            socket.send_to(&data, server).await.ok()?;
-            let deadline = Instant::now() + Duration::from_millis(ms_timeout);
+    use hbb_common::futures::stream::{FuturesUnordered, StreamExt};
+
+    let mut msg = RendezvousMessage::new();
+    msg.set_test_nat_request(TestNatRequest::default());
+    let Ok(data) = msg.write_to_bytes() else {
+        return Vec::new();
+    };
+    let mut pending = FuturesUnordered::new();
+    let mut deadline = Instant::now() + Duration::from_millis(ms_timeout);
+    for (index, socket) in sockets.iter().enumerate() {
+        let data = &data;
+        pending.push(async move {
+            socket.send_to(data, server).await.ok()?;
             let mut buf = [0u8; 1500];
             loop {
-                let remaining = deadline.saturating_duration_since(Instant::now());
-                if remaining.is_zero() {
-                    return None;
+                let (n, source) = socket.recv_from(&mut buf).await.ok()?;
+                if source != server {
+                    continue;
                 }
-                let ms = remaining.as_millis().clamp(1, u64::MAX as u128) as u64;
-                let Ok(Ok((n, _))) = timeout(ms, socket.recv_from(&mut buf)).await else {
-                    return None;
-                };
                 let Ok(msg) = RendezvousMessage::parse_from_bytes(&buf[..n]) else {
                     continue;
                 };
                 if let Some(rendezvous_message::Union::TestNatResponse(tnr)) = msg.union {
                     if tnr.port > 0 && tnr.port <= u16::MAX as i32 {
-                        return Some(tnr.port as u16);
+                        return Some((index, tnr.port as u16));
                     }
                 }
             }
         });
     }
-    dedup_ports_preserve_order(join_all(futs).await.into_iter().flatten())
+    // Hotspots can share a rate-limited public IP. Once 3/4 of the mappings are usable,
+    // allow a short tail for jitter instead of waiting for every lost reply. Sparse replies
+    // keep the full budget. Keep socket order (not arrival order) for NAT stride inference.
+    let quorum = (sockets.len() * 3).div_ceil(4);
+    let mut ports = vec![0; sockets.len()];
+    let mut unique = 0;
+    while let Ok(Some(result)) = tokio::time::timeout_at(deadline, pending.next()).await {
+        if let Some((index, port)) = result {
+            if !ports.contains(&port) {
+                unique += 1;
+                if unique == quorum {
+                    deadline = deadline.min(Instant::now() + Duration::from_millis(40));
+                }
+            }
+            ports[index] = port;
+        }
+    }
+    dedup_ports_preserve_order(ports)
 }
 
 pub async fn bind_multiport_udp_sockets(
@@ -3397,6 +3414,7 @@ async fn punch_udp_multiport_socket(
     let mut next_probe = start + Duration::from_millis((local_port as u64 % 80) + 1);
     let mut target_index = local_port as usize % targets.len();
     let mut round = 0u32;
+    let mut return_probes = 0;
     let mut acked = false;
     let mut budget_exhausted = false;
 
@@ -3422,9 +3440,12 @@ async fn punch_udp_multiport_socket(
                 }
             }
             _ = tokio::time::sleep_until(next_probe), if !budget_exhausted => {
-                // Two destinations per socket per round with exponential backoff keeps aggregate
-                // pps modest so cellular/hotspot NAT tables and concurrent WebRTC ICE are not starved.
-                for _ in 0..2.min(targets.len()) {
+                // Keep full coverage on the first pass. If no socket heard back, leave
+                // headroom for ICE on a congested uplink instead of repeating the burst.
+                let quiet = round as usize * 2 >= targets.len()
+                    && !counters.any_reply.load(Ordering::Relaxed);
+                let batch = if quiet { 1 } else { 2.min(targets.len()) };
+                for _ in 0..batch {
                     if !try_reserve_probe(&counters.probes_sent, limits.max_total_probes) {
                         budget_exhausted = true;
                         break;
@@ -3435,6 +3456,7 @@ async fn punch_udp_multiport_socket(
                 }
                 round = round.saturating_add(1);
                 let interval = match round {
+                    _ if quiet => 350,
                     0..=3 => 60,
                     4..=9 => 120,
                     10..=17 => 220,
@@ -3465,7 +3487,16 @@ async fn punch_udp_multiport_socket(
                             let _ = socket
                                 .send_to(&punch_packet(&PUNCH_ACK, peer_tid), source)
                                 .await;
-                        } else if n > 0 {
+                            // A hotspot can remap the listener's source port for this peer.
+                            // ACK alone leaves the connector waiting on the advertised ports.
+                            // Challenge the observed pair too, but still require our own ACK.
+                            if !listen && return_probes < 2 && !targets.contains(&source)
+                                && try_reserve_probe(&counters.probes_sent, limits.max_total_probes)
+                            {
+                                return_probes += 1;
+                                let _ = socket.send_to(&probe, source).await;
+                            }
+                        } else if listen && ack.is_none() && n > 0 {
                             counters.any_reply.store(true, Ordering::Relaxed);
                             // The peer has started KCP. Its SYN is sent once, so hand the exact
                             // socket and datagram to the accept path instead of dropping it.

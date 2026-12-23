@@ -5893,9 +5893,9 @@ async fn test_udp_uat(
     msg_out.set_test_nat_request(TestNatRequest {
         ..Default::default()
     });
-    // Adaptive retry strategy that works within TCP RTT constraints
-    // Start with aggressive sending, then back off
-    let mut retry_interval = Duration::from_millis(20); // Start fast
+    // hbbs budgets 20 NAT replies per public IP per second, shared with the 16 candidate
+    // sockets. Keep the initial pair, but avoid spending five replies before a 140ms RTT.
+    let mut retry_interval = Duration::from_millis(60);
     const MAX_INTERVAL: Duration = Duration::from_millis(200);
     let mut packets_sent = 0;
 
@@ -5908,7 +5908,7 @@ async fn test_udp_uat(
             packets_sent += 1;
         }
     }
-    let mut last_send_time = Instant::now();
+    let mut next_retry = Instant::now() + retry_interval;
     let mut buf = [0u8; 1500];
 
     loop {
@@ -5917,34 +5917,26 @@ async fn test_udp_uat(
                 log::debug!("UDP NAT test received stop signal after {} packets", packets_sent);
                 break;
             }
-            _ = hbb_common::sleep(retry_interval.as_secs_f32()) => {
-                // Adaptive retry: send fewer packets as time goes on
-                let elapsed = last_send_time.elapsed();
-
-                if elapsed >= retry_interval {
-                    // Send single packet (not double) to reduce network load
-                    if let Err(e) = udp_socket.send_to(&data, server_addr).await {
-                        log::warn!("Failed to send UDP NAT test retry packet: {}", e);
-                    } else {
-                        packets_sent += 1;
-                    }
-
-                    // Exponentially increase interval to reduce network pressure
-                    retry_interval = std::cmp::min(
-                        Duration::from_millis((retry_interval.as_millis() as f64 * 1.5) as u64),
-                        MAX_INTERVAL
-                    );
-                    last_send_time = Instant::now();
+            _ = tokio::time::sleep_until(next_retry) => {
+                if let Err(e) = udp_socket.send_to(&data, server_addr).await {
+                    log::warn!("Failed to send UDP NAT test retry packet: {}", e);
+                } else {
+                    packets_sent += 1;
                 }
+                retry_interval = (retry_interval * 2).min(MAX_INTERVAL);
+                next_retry = Instant::now() + retry_interval;
             }
-            res = udp_socket.recv(&mut buf[..]) => {
+            res = udp_socket.recv_from(&mut buf[..]) => {
                 match res {
-                    Ok(n) => {
+                    Ok((_, source)) if source != server_addr => continue,
+                    Ok((n, _)) => {
                         match RendezvousMessage::parse_from_bytes(&buf[0..n]) {
                             Ok(msg_in) => {
                                 if let Some(rendezvous_message::Union::TestNatResponse(response)) = msg_in.union {
-                                    *udp_port.lock().unwrap() = response.port as u16;
-                                    break;
+                                    if (1..=u16::MAX as i32).contains(&response.port) {
+                                        *udp_port.lock().unwrap() = response.port as u16;
+                                        break;
+                                    }
                                 }
                             }
                             Err(e) => {
