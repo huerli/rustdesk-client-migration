@@ -1126,14 +1126,6 @@ fn setup_encoder(
     let codec_format = Encoder::negotiated_codec();
     let recorder = get_recorder(record_incoming, display_idx, source == VideoSource::Camera);
     let use_i444 = Encoder::use_i444(&encoder_cfg);
-    // The adaptive controller starts below the negotiated cap. Don't bake
-    // its temporary warm-up rate into hardware rate control for the session.
-    #[cfg(all(windows, feature = "hwcodec"))]
-    let encoder = {
-        let fps = VIDEO_QOS.lock().unwrap().highest_fps();
-        Encoder::new_with_fps(encoder_cfg.clone(), use_i444, fps)?
-    };
-    #[cfg(not(all(windows, feature = "hwcodec")))]
     let encoder = Encoder::new(encoder_cfg.clone(), use_i444)?;
     Ok((encoder, encoder_cfg, codec_format, use_i444, recorder))
 }

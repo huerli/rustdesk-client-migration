@@ -60,47 +60,11 @@ pub struct HwRamEncoder {
     config: HwRamEncoderConfig,
 }
 
-#[cfg(windows)]
-impl crate::codec::Encoder {
-    // Use the negotiated frame rate, not the temporary startup or congestion limit.
-    pub fn new_with_fps(config: EncoderCfg, i444: bool, fps: u32) -> ResultType<Self> {
-        if !(1..=120).contains(&fps) || fps == DEFAULT_FPS as u32 {
-            return Self::new(config, i444);
-        }
-        let fps = fps as i32;
-        let result: ResultType<Box<dyn EncoderApi>> = match &config {
-            EncoderCfg::HWRAM(_) => {
-                HwRamEncoder::new_with_fps(config.clone(), fps).map(|hw| Box::new(hw) as _)
-            }
-            #[cfg(feature = "vram")]
-            EncoderCfg::VRAM(_) => crate::vram::VRamEncoder::new_with_fps(config.clone(), fps)
-                .map(|hw| Box::new(hw) as _),
-            _ => return Self::new(config, i444),
-        };
-        match result {
-            Ok(codec) => {
-                hbb_common::throttled_log!(
-                    std::time::Duration::from_secs(5),
-                    info,
-                    "new encoder: {config:?}, fps: {fps}"
-                );
-                Ok(Self { codec })
-            }
-            Err(err) => {
-                // Retry the original settings before disabling the hardware encoder.
-                hbb_common::throttled_log!(
-                    std::time::Duration::from_secs(5),
-                    warn,
-                    "hardware encoder at {fps} fps failed: {err}, retrying at {DEFAULT_FPS} fps"
-                );
-                Self::new(config, i444)
-            }
-        }
-    }
-}
-
-impl HwRamEncoder {
-    fn new_with_fps(cfg: EncoderCfg, fps: i32) -> ResultType<Self> {
+impl EncoderApi for HwRamEncoder {
+    fn new(cfg: EncoderCfg, _i444: bool) -> ResultType<Self>
+    where
+        Self: Sized,
+    {
         match cfg {
             EncoderCfg::HWRAM(config) => {
                 let rc = Self::rate_control(&config);
@@ -116,7 +80,7 @@ impl HwRamEncoder {
                     pixfmt: DEFAULT_PIXFMT,
                     align: HW_STRIDE_ALIGN as _,
                     kbs: bitrate as i32,
-                    fps,
+                    fps: DEFAULT_FPS,
                     gop,
                     quality: DEFAULT_HW_QUALITY,
                     rc,
@@ -145,12 +109,6 @@ impl HwRamEncoder {
             }
             _ => Err(anyhow!("encoder type mismatch")),
         }
-    }
-}
-
-impl EncoderApi for HwRamEncoder {
-    fn new(cfg: EncoderCfg, _i444: bool) -> ResultType<Self> {
-        Self::new_with_fps(cfg, DEFAULT_FPS)
     }
 
     fn encode_to_message(&mut self, input: EncodeInput, ms: i64) -> ResultType<VideoFrame> {

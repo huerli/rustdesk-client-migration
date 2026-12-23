@@ -54,8 +54,11 @@ pub struct VRamEncoder {
     bitrate: u32,
 }
 
-impl VRamEncoder {
-    pub(crate) fn new_with_fps(cfg: EncoderCfg, fps: i32) -> ResultType<Self> {
+impl EncoderApi for VRamEncoder {
+    fn new(cfg: EncoderCfg, _i444: bool) -> ResultType<Self>
+    where
+        Self: Sized,
+    {
         match cfg {
             EncoderCfg::VRAM(config) => {
                 let bitrate = Self::bitrate(
@@ -72,7 +75,7 @@ impl VRamEncoder {
                         width: config.width as _,
                         height: config.height as _,
                         kbitrate: bitrate as _,
-                        framerate: fps,
+                        framerate: crate::hwcodec::DEFAULT_FPS,
                         gop,
                     },
                 };
@@ -88,12 +91,6 @@ impl VRamEncoder {
             }
             _ => Err(anyhow!("encoder type mismatch")),
         }
-    }
-}
-
-impl EncoderApi for VRamEncoder {
-    fn new(cfg: EncoderCfg, _i444: bool) -> ResultType<Self> {
-        Self::new_with_fps(cfg, crate::hwcodec::DEFAULT_FPS)
     }
 
     fn encode_to_message(
