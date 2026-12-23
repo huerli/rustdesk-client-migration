@@ -47,6 +47,44 @@ class AccountPeer extends Peer {
 
 String get accountToken => bind.mainGetLocalOption(key: 'access_token');
 
+String trimTrailingSlash(String url) =>
+    url.trim().replaceFirst(RegExp(r'/+$'), '');
+
+bool isPublicApiServer(String url) {
+  final trimmed = url.trim();
+  if (trimmed.isEmpty) return true;
+  final uri = Uri.tryParse(trimmed);
+  final host = uri?.host.toLowerCase() ?? '';
+  return host.isEmpty || host == 'rustdesk.com' || host.endsWith('.rustdesk.com');
+}
+
+Future<DeviceJson?> fetchClientServerConfig(
+    String apiServer, String token) async {
+  final api = trimTrailingSlash(apiServer);
+  if (api.isEmpty || isPublicApiServer(api) || token.trim().isEmpty) {
+    return null;
+  }
+  try {
+    final response = await HttpService()
+        .sendRequest(
+          Uri.parse('$api/api/client-config'),
+          HttpMethod.post,
+          headers: {
+            'Authorization': 'Bearer ${token.trim()}',
+            'Content-Type': 'application/json',
+          },
+          body: '{}',
+        )
+        .timeout(const Duration(seconds: 5));
+    if (response.statusCode != 200) return null;
+    final data = jsonDecode(decode_http_response(response));
+    if (data is Map) {
+      return Map<String, dynamic>.from(data);
+    }
+  } catch (_) {}
+  return null;
+}
+
 // Rust's pending HTTP responses are indexed by URL, including for PATCH/DELETE.
 Future<void> _pending = Future.value();
 Future<DeviceJson> deviceRequest(String path,
@@ -83,6 +121,7 @@ class LocalOwnership {
   final busy = false.obs;
   final api = ''.obs;
   final id = ''.obs;
+  final serverConfigVersion = 0.obs;
   int _generation = 0;
 
   Future<DeviceJson?> refresh() async {
@@ -113,7 +152,16 @@ class LocalOwnership {
       final result =
           jsonDecode(bind.mainGetLocalOption(key: 'account-action-result'))
               as DeviceJson;
-      if (result['accepted'] == true) {
+      if (result['server_config'] is Map) {
+        final cfg = Map<String, dynamic>.from(result['server_config']);
+        final nextApi = (cfg['api_server'] ?? '').toString().trim();
+        if (nextApi.isNotEmpty) {
+          api.value = nextApi;
+        }
+        serverConfigVersion.value++;
+      }
+      if (result['accepted'] == true &&
+          request['action'] != 'apply-server-config') {
         ++_generation;
         snapshot.value = {
           'bound_owner_id': result['owner_id'] ?? '',

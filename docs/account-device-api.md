@@ -12,10 +12,14 @@
 | 设置别名及标签 | `{"action":"bind-self","alias":"工作站","tags":["办公"]}` |
 | 显式确认划转 | `{"action":"bind-self","force_transfer":true}` |
 | 解绑本机 | `{"action":"unbind-self"}` |
+| 应用 API 下发的服务器配置 | `{"action":"apply-server-config","api_server":"...","id_server":"...","relay_server":"","key":"..."}` |
+| 使用部署码/Key 自动获取配置并绑定 | `{"action":"enroll-token","api_server":"...","token":"RD-XXXX-XXXX"}` |
 
-绑定可传入布尔值 `allow_account_conn`。收到 `device_already_owned` 时可显示 `owner_hint`，只有用户确认后才发送划转请求。解绑使用本机密钥签名，无需登录。签名、设备 ID、UUID 和凭据由 Rust 获取。成功响应包含 `accepted: true` 和 `peer_id`，失败时读取 `error`。设备密钥需要先在相同的 hbbs 上注册成功。
+绑定可传入布尔值 `allow_account_conn` 与 `wait_for_registration`（刚通过 API 切换 ID 服务器与 Key 后等待 `hbbs` 完成公钥注册再绑定）。收到 `device_already_owned` 时可显示 `owner_hint`，只有用户确认后才发送划转请求。解绑使用本机密钥签名，无需登录。签名、设备 ID、UUID 和凭据由 Rust 获取。成功响应包含 `accepted: true` 和 `peer_id`，失败时读取 `error`。设备密钥需要先在相同的 hbbs 上注册成功。
 
-已安装客户端可用管理员权限执行 `rustdesk --assign --token <部署令牌或一次性短码>`，无需指定额外参数。短码忽略首尾空白及大小写，部署令牌保留大小写。部署不会替换当前登录会话。
+自建 `account_api` 提供 `POST /api/client-config`（并在客户端 `/api/login` 响应中附带 `server_config`），鉴权支持账户会话 Bearer Token 或有效的部署短码/批量令牌（只读校验不提前扣减使用次数），返回 `id_server`、`relay_server` 与 `key`（由 `hbbs` 签名私钥派生公钥）。服务端支持 `--client-id-server` / `HBBS_CLIENT_ID_SERVER` 与 `--client-relay-server` / `HBBS_CLIENT_RELAY_SERVER` 显式覆盖下发地址，未设置时由请求 `Host` 与 `hbbs` 端口推导。
+
+已安装客户端可用管理员权限执行 `rustdesk --assign --api-server <API地址> --token <部署令牌或一次性短码>`（若已配置服务器可省略 `--api-server`），自动向 API 拉取 ID 服务器与公钥、刷新注册并完成签名绑定。短码忽略首尾空白及大小写，部署令牌保留大小写。部署不会替换当前登录会话。
 
 ## 状态和设备列表
 

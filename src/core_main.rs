@@ -618,12 +618,27 @@ pub fn core_main() -> Option<CoreMainAction> {
                     if let Some(name) = device_name {
                         body["device_name"] = serde_json::json!(name);
                     }
+                    let api_arg = get_value("--api-server");
                     let options = crate::ipc::get_options();
-                    let api = crate::common::get_api_server(
-                        options.get("api-server").cloned().unwrap_or_default(),
-                        options.get("custom-rendezvous-server").cloned().unwrap_or_default(),
-                    );
-                    match crate::hbbs_http::devices::bind(api, body, "cli", token) {
+                    let cur_id_server = options
+                        .get("custom-rendezvous-server")
+                        .cloned()
+                        .unwrap_or_default();
+                    let cur_key = options.get("key").cloned().unwrap_or_default();
+                    let needs_provision =
+                        api_arg.is_some() || cur_id_server.is_empty() || cur_key.is_empty();
+                    let api = api_arg.unwrap_or_else(|| {
+                        crate::common::get_api_server(
+                            options.get("api-server").cloned().unwrap_or_default(),
+                            cur_id_server,
+                        )
+                    });
+                    let result = if needs_provision {
+                        crate::hbbs_http::devices::provision_and_enroll(api, body, token)
+                    } else {
+                        crate::hbbs_http::devices::bind(api, body, "cli", token)
+                    };
+                    match result {
                         Ok(response) => println!("{response}"),
                         Err(err) => eprintln!("Assignment failed: {err}"),
                     }

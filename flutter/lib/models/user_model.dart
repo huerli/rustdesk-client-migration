@@ -190,8 +190,12 @@ class UserModel {
   }
 
   /// throw [RequestException]
-  Future<LoginResponse> login(LoginRequest loginRequest) async {
-    final url = await bind.mainGetApiServer();
+  Future<LoginResponse> login(LoginRequest loginRequest,
+      {String? apiServer}) async {
+    final override =
+        (apiServer ?? '').trim().replaceFirst(RegExp(r'/+$'), '');
+    final url =
+        override.isNotEmpty ? override : await bind.mainGetApiServer();
     final resp = await http.post(Uri.parse('$url/api/login'),
         body: jsonEncode(loginRequest.toJson()));
 
@@ -237,8 +241,11 @@ class UserModel {
   /// Throws on network failures, non-success responses, and invalid response
   /// data. Returns an empty list when no API server is configured or a
   /// successful response contains no third-party login options.
-  static Future<List<dynamic>> queryOidcLoginOptions() async {
-    final url = await bind.mainGetApiServer();
+  static Future<List<dynamic>> queryOidcLoginOptions({String? apiServer}) async {
+    final override =
+        (apiServer ?? '').trim().replaceFirst(RegExp(r'/+$'), '');
+    final url =
+        override.isNotEmpty ? override : await bind.mainGetApiServer();
     if (url.trim().isEmpty) return [];
     final resp = await http.get(Uri.parse('$url/api/login-options'));
     const successStatusCodeStart = 200;

@@ -183,9 +183,15 @@ class LoginResponse {
   String? tfa_type;
   String? secret;
   UserPayload? user;
+  Map<String, dynamic>? server_config;
 
   LoginResponse(
-      {this.access_token, this.type, this.tfa_type, this.secret, this.user});
+      {this.access_token,
+      this.type,
+      this.tfa_type,
+      this.secret,
+      this.user,
+      this.server_config});
 
   LoginResponse.fromJson(Map<String, dynamic> json) {
     access_token = json['access_token'];
@@ -193,6 +199,9 @@ class LoginResponse {
     tfa_type = json['tfa_type'];
     secret = json['secret'];
     user = json['user'] != null ? UserPayload.fromJson(json['user']) : null;
+    server_config = json['server_config'] is Map
+        ? Map<String, dynamic>.from(json['server_config'])
+        : null;
   }
 }
 

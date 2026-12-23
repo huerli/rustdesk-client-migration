@@ -10,11 +10,22 @@ use hbb_common::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{sync::Mutex, time::Duration};
+use std::{
+    sync::Mutex,
+    time::{Duration, Instant},
+};
 
 const STATE: &str = "account-binding-v1";
+const NO_KEY_ERROR: &str = "Device public key not registered on hbbs yet";
 static STATE_LOCK: Mutex<()> = Mutex::new(());
 static ACTION: Mutex<String> = Mutex::new(String::new());
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ProvisionedServerConfig {
+    pub id_server: String,
+    pub relay_server: String,
+    pub key: String,
+}
 
 #[derive(Default, Serialize, Deserialize)]
 struct Binding {
@@ -216,6 +227,148 @@ pub async fn attach(lr: &mut LoginRequest, challenge: &str) -> Option<()> {
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub fn normalize_api_server(raw: &str) -> ResultType<String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        bail!("Configure a self-hosted API server first");
+    }
+    if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
+        bail!("API server must start with http:// or https://");
+    }
+    let parsed = url::Url::parse(trimmed).map_err(|_| anyhow!("Invalid API server URL"))?;
+    if parsed.host_str().is_none() {
+        bail!("Invalid API server URL");
+    }
+    if crate::is_public(trimmed) {
+        bail!("Configure a self-hosted API server first");
+    }
+    Ok(trimmed.to_owned())
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn normalize_enroll_credential(raw: &str) -> String {
+    let mut credential = raw.trim().to_owned();
+    if credential
+        .get(..3)
+        .is_some_and(|s| s.eq_ignore_ascii_case("RD-"))
+    {
+        credential.make_ascii_uppercase();
+    }
+    credential
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn normalize_host_endpoint(raw: &str) -> ResultType<String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed
+        .bytes()
+        .any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
+    {
+        bail!("Invalid server address");
+    }
+    Ok(trimmed.to_owned())
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[tokio::main(flavor = "current_thread")]
+pub async fn fetch_client_config(
+    api: &str,
+    credential: &str,
+) -> ResultType<ProvisionedServerConfig> {
+    let api = normalize_api_server(api)?;
+    let cred = credential.trim();
+    if cred.is_empty() {
+        bail!("Missing credential");
+    }
+    let (code, text) = timeout(
+        Duration::from_secs(10),
+        crate::common::post_request_with_status(
+            format!("{api}/api/client-config"),
+            "{}".to_owned(),
+            &format!("Authorization: Bearer {cred}"),
+        ),
+    )
+    .await??;
+    let v: Value = serde_json::from_str(&text)
+        .map_err(|_| anyhow!("Invalid response from API server (HTTP {code})"))?;
+    if code != 200 {
+        if let Some(err) = v["error"].as_str().filter(|s| !s.is_empty()) {
+            bail!("{err}");
+        }
+        bail!("Failed to fetch server config (HTTP {code})");
+    }
+    let id_server = normalize_host_endpoint(v["id_server"].as_str().unwrap_or_default())?;
+    let relay_server = normalize_host_endpoint(v["relay_server"].as_str().unwrap_or_default())?;
+    let key = v["key"].as_str().unwrap_or_default().trim().to_owned();
+    if id_server.is_empty() {
+        bail!("API server did not return id_server");
+    }
+    if crate::common::get_rs_pk(&key).is_none() {
+        bail!("API server returned an invalid server key");
+    }
+    Ok(ProvisionedServerConfig {
+        id_server,
+        relay_server,
+        key,
+    })
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub fn apply_server_config(api: &str, cfg: &ProvisionedServerConfig) -> ResultType<bool> {
+    let api = normalize_api_server(api)?;
+    let id_server = normalize_host_endpoint(&cfg.id_server)?;
+    let relay_server = normalize_host_endpoint(&cfg.relay_server)?;
+    let key = cfg.key.trim().to_owned();
+    if !key.is_empty() && crate::common::get_rs_pk(&key).is_none() {
+        bail!("Invalid server key");
+    }
+    let mut options = crate::ipc::get_options();
+    let cur_id = options
+        .get("custom-rendezvous-server")
+        .cloned()
+        .unwrap_or_default();
+    let cur_relay = options.get("relay-server").cloned().unwrap_or_default();
+    let cur_api = options.get("api-server").cloned().unwrap_or_default();
+    let cur_key = options.get("key").cloned().unwrap_or_default();
+
+    let next_id = if id_server.is_empty() {
+        cur_id.clone()
+    } else {
+        id_server
+    };
+    let next_key = if key.is_empty() && next_id == cur_id {
+        cur_key.clone()
+    } else {
+        key
+    };
+    let next_relay = if !relay_server.is_empty() {
+        relay_server
+    } else if next_id != cur_id {
+        String::new()
+    } else {
+        cur_relay.clone()
+    };
+
+    if next_id == cur_id && next_relay == cur_relay && api == cur_api && next_key == cur_key {
+        return Ok(false);
+    }
+
+    let set_or_remove = |map: &mut std::collections::HashMap<String, String>, k: &str, v: String| {
+        if v.is_empty() {
+            map.remove(k);
+        } else {
+            map.insert(k.to_owned(), v);
+        }
+    };
+    set_or_remove(&mut options, "custom-rendezvous-server", next_id);
+    set_or_remove(&mut options, "relay-server", next_relay);
+    set_or_remove(&mut options, "api-server", api);
+    set_or_remove(&mut options, "key", next_key);
+    crate::ui_interface::try_set_options(options)?;
+    Ok(true)
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 async fn host_key() -> ResultType<sign::SecretKey> {
     use crate::ipc::{self, Data};
     // Installed services can run under a different profile than the invoking user.
@@ -223,7 +376,7 @@ async fn host_key() -> ResultType<sign::SecretKey> {
         conn.send(&Data::ConfirmedKey(None)).await?;
         match conn.next_timeout(1000).await? {
             Some(Data::ConfirmedKey(Some(pair))) => pair,
-            _ => bail!("Device public key not registered on hbbs yet"),
+            _ => bail!("{NO_KEY_ERROR}"),
         }
     } else {
         Config::get_key_pair()
@@ -232,24 +385,40 @@ async fn host_key() -> ResultType<sign::SecretKey> {
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
+async fn host_key_wait(deadline: Option<Instant>) -> ResultType<sign::SecretKey> {
+    loop {
+        match host_key().await {
+            Ok(sk) => return Ok(sk),
+            Err(err) => {
+                let Some(end) = deadline else {
+                    return Err(err);
+                };
+                if Instant::now() >= end {
+                    return Err(err);
+                }
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub fn bind(api: String, body: Value, route: &str, credential: String) -> ResultType<Value> {
+    bind_with_wait(api, body, route, credential, false)
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 #[tokio::main(flavor = "current_thread")]
-pub async fn bind(
+pub async fn bind_with_wait(
     api: String,
     mut body: Value,
     route: &str,
     mut credential: String,
+    wait_for_registration: bool,
 ) -> ResultType<Value> {
-    if api.is_empty() || crate::is_public(&api) {
-        bail!("Configure a self-hosted API server first");
-    }
+    let api = normalize_api_server(&api)?;
     if route == "cli" {
-        credential = credential.trim().to_owned();
-        if credential
-            .get(..3)
-            .is_some_and(|s| s.eq_ignore_ascii_case("RD-"))
-        {
-            credential.make_ascii_uppercase();
-        }
+        credential = normalize_enroll_credential(&credential);
     }
     let header = if route == "unbind-self" {
         credential = "unbind".into();
@@ -260,8 +429,9 @@ pub async fn bind(
         }
         format!("Authorization: Bearer {credential}")
     };
+    let deadline = wait_for_registration.then(|| Instant::now() + Duration::from_secs(12));
     let source = identity();
-    let sk = host_key().await?;
+    let sk = host_key_wait(deadline).await?;
     let id = body["id"]
         .as_str()
         .ok_or_else(|| anyhow!("Missing device ID"))?
@@ -269,7 +439,8 @@ pub async fn bind(
     let uuid = crate::encode64(hbb_common::get_uuid());
     body["uuid"] = json!(uuid);
     let mut ts = now();
-    for attempt in 0..2 {
+    let mut clock_retried = false;
+    loop {
         body["timestamp"] = json!(ts);
         body["signature"] = json!(scope::binding_signature(&id, &uuid, &credential, ts, &sk));
         let (code, text) = timeout(
@@ -282,11 +453,21 @@ pub async fn bind(
         )
         .await??;
         let v: Value = serde_json::from_str(&text)?;
-        if code == 409 && attempt == 0 && v["error"] == "clock_skew" {
+        if code == 409 && !clock_retried && v["error"] == "clock_skew" {
             ts = v["server_time"]
                 .as_i64()
                 .ok_or_else(|| anyhow!("Missing server time"))?;
+            clock_retried = true;
             continue;
+        }
+        if code == 403 && v["error"] == NO_KEY_ERROR {
+            if let Some(end) = deadline {
+                if Instant::now() < end {
+                    tokio::time::sleep(Duration::from_millis(400)).await;
+                    ts = now();
+                    continue;
+                }
+            }
         }
         if code == 200 && v["accepted"] == true && v["peer_id"] == id {
             if api == self::api()
@@ -302,7 +483,31 @@ pub async fn bind(
         }
         return Ok(v);
     }
-    bail!("Server time not accepted")
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub fn provision_and_enroll(api: String, mut body: Value, token: String) -> ResultType<Value> {
+    let api = normalize_api_server(&api)?;
+    let cred = normalize_enroll_credential(&token);
+    if cred.is_empty() {
+        bail!("Missing credential");
+    }
+    let cfg = fetch_client_config(&api, &cred)?;
+    apply_server_config(&api, &cfg)?;
+    if body["id"].as_str().unwrap_or_default().is_empty() {
+        body["id"] = json!(crate::ipc::get_id());
+    }
+    if body["version"].as_str().unwrap_or_default().is_empty() {
+        body["version"] = json!(crate::VERSION);
+    }
+    let mut res = bind_with_wait(api.clone(), body, "cli", cred, true)?;
+    res["server_config"] = json!({
+        "api_server": api,
+        "id_server": cfg.id_server,
+        "relay_server": cfg.relay_server,
+        "key": cfg.key,
+    });
+    Ok(res)
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -311,6 +516,39 @@ pub fn run_action(input: &str) {
     let run = || -> ResultType<Value> {
         let request: Value = serde_json::from_str(input)?;
         let route = request["action"].as_str().unwrap_or_default();
+        if route == "apply-server-config" {
+            let api = request["api_server"].as_str().unwrap_or_default();
+            let cfg = ProvisionedServerConfig {
+                id_server: request["id_server"].as_str().unwrap_or_default().to_owned(),
+                relay_server: request["relay_server"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+                key: request["key"].as_str().unwrap_or_default().to_owned(),
+            };
+            let changed = apply_server_config(api, &cfg)?;
+            return Ok(json!({
+                "accepted": true,
+                "changed": changed,
+                "server_config": {
+                    "api_server": normalize_api_server(api)?,
+                    "id_server": cfg.id_server,
+                    "relay_server": cfg.relay_server,
+                    "key": cfg.key,
+                }
+            }));
+        }
+        if route == "enroll-token" {
+            let api = request["api_server"].as_str().unwrap_or_default().to_owned();
+            let token = request["token"].as_str().unwrap_or_default().to_owned();
+            let mut body = json!({"id": crate::ipc::get_id(), "version": crate::VERSION});
+            for key in ["alias", "tags"] {
+                if let Some(value) = request.get(key) {
+                    body[key] = value.clone();
+                }
+            }
+            return provision_and_enroll(api, body, token);
+        }
         if !matches!(route, "bind-self" | "unbind-self") {
             bail!("Invalid account action");
         }
@@ -320,8 +558,9 @@ pub fn run_action(input: &str) {
                 body[key] = value.clone();
             }
         }
+        let wait = request["wait_for_registration"].as_bool().unwrap_or(false);
         let api = crate::ui_interface::get_api_server();
-        bind(api, body, route, LocalConfig::get_option("access_token"))
+        bind_with_wait(api, body, route, LocalConfig::get_option("access_token"), wait)
     };
     *result = run()
         .unwrap_or_else(|e| json!({"error":e.to_string()}))

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:bot_toast/bot_toast.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common/hbbs/hbbs.dart';
@@ -704,43 +705,69 @@ const kAuthReqTypeOidc = 'oidc/';
 Future<bool?>? _activeLoginDialog;
 
 // call this directly
-Future<bool?> loginDialog() {
+Future<bool?> loginDialog({bool initialEnrollMode = false}) {
   final activeDialog = _activeLoginDialog;
   if (activeDialog != null) {
     return activeDialog;
   }
-  final dialog = _openLoginDialogOnce();
+  final dialog = _openLoginDialogOnce(initialEnrollMode: initialEnrollMode);
   _activeLoginDialog = dialog;
   return dialog;
 }
 
-Future<bool?> _openLoginDialogOnce() async {
+Future<bool?> _openLoginDialogOnce({bool initialEnrollMode = false}) async {
   try {
-    return await _openLoginDialog();
+    return await _openLoginDialog(initialEnrollMode: initialEnrollMode);
   } finally {
     _activeLoginDialog = null;
   }
 }
 
-Future<bool?> _openLoginDialog() async {
+String _formatAccountActionError(Object err) {
+  final msg = err.toString().trim();
+  switch (msg) {
+    case 'invalid_credentials':
+      return '部署码 / Key 无效、已过期或已达使用上限';
+    case 'rate_limited':
+      return '尝试过于频繁，请稍后重试';
+    case 'device_already_owned':
+      return '该设备已归属其他账户';
+    default:
+      return msg;
+  }
+}
+
+Future<bool?> _openLoginDialog({bool initialEnrollMode = false}) async {
   final ownership = isDesktop ? await localOwnership.refresh() : null;
-  final offerBinding = ownership?['bound_owner_id'] == '';
-  var bindAfterLogin = offerBinding;
+  final currentApiRaw = isDesktop ? await bind.mainGetApiServer() : '';
+  final initialSelfHostedApi =
+      !isPublicApiServer(currentApiRaw) ? trimTrailingSlash(currentApiRaw) : '';
+  final initiallyBound =
+      ownership != null && (ownership['bound_owner_id'] ?? '') != '';
+  var bindAfterLogin = isDesktop && !initiallyBound;
   final hideAccountPasswordLogin =
       bind.mainGetBuildinOption(key: kOptionHideAccountPasswordLogin) == 'Y';
+  final canEnrollWithKey = isDesktop && !hideAccountPasswordLogin;
+  var enrollMode = canEnrollWithKey && initialEnrollMode;
+  final apiServerCtrl = TextEditingController(text: initialSelfHostedApi);
+  final enrollTokenCtrl = TextEditingController();
   var username =
       TextEditingController(text: UserModel.getLocalUserInfo()?['name'] ?? '');
   var password = TextEditingController();
   final userFocusNode = FocusNode();
   Timer? focusTimer;
-  if (!hideAccountPasswordLogin) {
+  if (!hideAccountPasswordLogin && !enrollMode && initialSelfHostedApi.isNotEmpty) {
     userFocusNode.requestFocus();
     focusTimer = Timer(const Duration(milliseconds: 100), userFocusNode.requestFocus);
   }
 
+  String? apiServerMsg;
+  String? enrollTokenMsg;
   String? usernameMsg;
   String? passwordMsg;
   var isInProgress = false;
+  var provisionedServerChanged = false;
+  var enrolledWithKey = false;
   final oidcAuth = _OidcAuthController();
   final curOP = oidcAuth.curOP;
   // Track hover state for the close icon
@@ -752,7 +779,9 @@ Future<bool?> _openLoginDialog() async {
   fetchLoginOptions() async {
     loginOptionsInProgress.value = true;
     try {
-      loginOptions.value = await UserModel.queryOidcLoginOptions();
+      final apiOverride = trimTrailingSlash(apiServerCtrl.text);
+      loginOptions.value = await UserModel.queryOidcLoginOptions(
+          apiServer: apiOverride.isNotEmpty ? apiOverride : null);
       loginOptionsError.value = null;
     } catch (e) {
       debugPrint("queryOidcLoginOptions failed: $e");
@@ -762,12 +791,20 @@ Future<bool?> _openLoginDialog() async {
     }
   }
 
-  Future.delayed(Duration.zero, fetchLoginOptions);
+  if (hideAccountPasswordLogin || !isDesktop || initialSelfHostedApi.isNotEmpty) {
+    Future.delayed(Duration.zero, fetchLoginOptions);
+  }
 
   var listening = false;
   final res = await gFFI.dialogManager.show<bool>((setState, close, context) {
     if (!listening) {
       listening = true;
+      apiServerCtrl.addListener(() {
+        if (apiServerMsg != null) setState(() => apiServerMsg = null);
+      });
+      enrollTokenCtrl.addListener(() {
+        if (enrollTokenMsg != null) setState(() => enrollTokenMsg = null);
+      });
       username.addListener(() {
         if (usernameMsg != null) setState(() => usernameMsg = null);
       });
@@ -781,11 +818,77 @@ Future<bool?> _openLoginDialog() async {
       close(false);
     }
 
+    String? resolveApiInput({required bool requiredSelfHosted}) {
+      final raw = trimTrailingSlash(apiServerCtrl.text);
+      if (raw.isEmpty) {
+        if (requiredSelfHosted) {
+          setState(() => apiServerMsg = '请输入 API 服务器地址（如 https://域名 或 http://IP:21114）');
+          return null;
+        }
+        return '';
+      }
+      if (!raw.startsWith('http://') && !raw.startsWith('https://')) {
+        setState(() => apiServerMsg = 'API 服务器须以 http:// 或 https:// 开头');
+        return null;
+      }
+      final uri = Uri.tryParse(raw);
+      if (uri == null || uri.host.isEmpty) {
+        setState(() => apiServerMsg = 'API 服务器地址格式无效');
+        return null;
+      }
+      if (requiredSelfHosted && isPublicApiServer(raw)) {
+        setState(() => apiServerMsg = '请填写自建 API 服务器地址');
+        return null;
+      }
+      return raw;
+    }
+
+    Future<void> applyServerConfigAfterAuth(
+        String effectiveApi, String accessToken, Map<String, dynamic>? cfg) async {
+      if (!isDesktop || effectiveApi.isEmpty || isPublicApiServer(effectiveApi)) {
+        return;
+      }
+      var serverCfg = cfg;
+      if (serverCfg == null ||
+          (serverCfg['id_server'] ?? '').toString().trim().isEmpty ||
+          (serverCfg['key'] ?? '').toString().trim().isEmpty) {
+        serverCfg = await fetchClientServerConfig(effectiveApi, accessToken);
+      }
+      final idServer = (serverCfg?['id_server'] ?? '').toString().trim();
+      final relayServer = (serverCfg?['relay_server'] ?? '').toString().trim();
+      final key = (serverCfg?['key'] ?? '').toString().trim();
+      final result = await localOwnership.action({
+        'action': 'apply-server-config',
+        'api_server': effectiveApi,
+        'id_server': idServer,
+        'relay_server': relayServer,
+        'key': key,
+      });
+      if (result['accepted'] != true) {
+        throw result['error'] ?? '下发服务器配置失败';
+      }
+      if (result['changed'] == true) {
+        provisionedServerChanged = true;
+      }
+    }
+
     handleLoginResponse(LoginResponse resp, bool storeIfAccessToken,
-        void Function([dynamic])? close) async {
+        void Function([dynamic])? close,
+        {String? apiServerOverride}) async {
       switch (resp.type) {
         case HttpType.kAuthResTypeToken:
           if (resp.access_token != null) {
+            final effectiveApi = (apiServerOverride != null &&
+                    apiServerOverride.isNotEmpty)
+                ? apiServerOverride
+                : await bind.mainGetApiServer();
+            try {
+              await applyServerConfigAfterAuth(
+                  effectiveApi, resp.access_token!, resp.server_config);
+            } catch (e) {
+              debugPrint('applyServerConfigAfterAuth failed: $e');
+              BotToast.showText(text: '已登录，但同步服务器配置失败 · $e');
+            }
             if (storeIfAccessToken) {
               await bind.mainSetLocalOption(
                   key: 'access_token', value: resp.access_token!);
@@ -812,7 +915,8 @@ Future<bool?> _openLoginDialog() async {
             if (isMobile) {
               if (close != null) close(null);
               verificationCodeDialog(
-                  resp.user, resp.secret, isEmailVerification);
+                  resp.user, resp.secret, isEmailVerification,
+                  apiServer: apiServerOverride);
             } else {
               setState(() => isInProgress = false);
               // Workaround for web, close the dialog first, then show the verification code dialog.
@@ -820,7 +924,8 @@ Future<bool?> _openLoginDialog() async {
               // Not sure why this happens.
               if (isWeb && close != null) close(null);
               final res = await verificationCodeDialog(
-                  resp.user, resp.secret, isEmailVerification);
+                  resp.user, resp.secret, isEmailVerification,
+                  apiServer: apiServerOverride);
               if (res == true) {
                 if (!isWeb && close != null) close(true);
                 return;
@@ -838,6 +943,12 @@ Future<bool?> _openLoginDialog() async {
       if (curOP.value.isNotEmpty || isInProgress) {
         return;
       }
+      final targetApi = isDesktop
+          ? resolveApiInput(requiredSelfHosted: false)
+          : '';
+      if (targetApi == null) {
+        return;
+      }
       // validate
       if (username.text.isEmpty) {
         setState(() => usernameMsg = translate('Username missed'));
@@ -850,20 +961,65 @@ Future<bool?> _openLoginDialog() async {
       curOP.value = 'rustdesk';
       setState(() => isInProgress = true);
       try {
-        final resp = await gFFI.userModel.login(LoginRequest(
-            username: username.text,
-            password: password.text,
-            id: await bind.mainGetMyId(),
-            uuid: await bind.mainGetUuid(),
-            autoLogin: true,
-            type: HttpType.kAuthReqTypeAccount));
-        await handleLoginResponse(resp, true, close);
+        final resp = await gFFI.userModel.login(
+            LoginRequest(
+                username: username.text,
+                password: password.text,
+                id: await bind.mainGetMyId(),
+                uuid: await bind.mainGetUuid(),
+                autoLogin: true,
+                type: HttpType.kAuthReqTypeAccount),
+            apiServer: targetApi.isNotEmpty ? targetApi : null);
+        await handleLoginResponse(resp, true, close,
+            apiServerOverride: targetApi.isNotEmpty ? targetApi : null);
       } on RequestException catch (err) {
         passwordMsg = translate(err.cause);
       } catch (err) {
         passwordMsg = "Unknown Error: $err";
       }
       curOP.value = '';
+      setState(() => isInProgress = false);
+    }
+
+    onEnroll() async {
+      if (curOP.value.isNotEmpty || isInProgress) {
+        return;
+      }
+      final targetApi = resolveApiInput(requiredSelfHosted: true);
+      if (targetApi == null) {
+        return;
+      }
+      final rawToken = enrollTokenCtrl.text.trim();
+      if (rawToken.isEmpty) {
+        setState(() => enrollTokenMsg = '请输入 API 服务器分配的部署码或 Key');
+        return;
+      }
+      setState(() {
+        isInProgress = true;
+        enrollTokenMsg = null;
+      });
+      try {
+        final result = await localOwnership.action({
+          'action': 'enroll-token',
+          'api_server': targetApi,
+          'token': rawToken,
+        });
+        if (result['accepted'] != true) {
+          enrollTokenMsg =
+              _formatAccountActionError(result['error'] ?? '接入失败');
+        } else {
+          enrolledWithKey = true;
+          final ownerName = (result['owner_name'] ?? '').toString();
+          BotToast.showText(
+              text: ownerName.isNotEmpty
+                  ? '已获取服务器配置并绑定至 @$ownerName'
+                  : '已获取服务器配置并完成本机绑定');
+          close(true);
+          return;
+        }
+      } catch (err) {
+        enrollTokenMsg = _formatAccountActionError(err);
+      }
       setState(() => isInProgress = false);
     }
 
@@ -985,6 +1141,11 @@ Future<bool?> _openLoginDialog() async {
     );
     final titlePadding = EdgeInsets.fromLTRB(MyTheme.dialogPadding, 0, 0, 0);
 
+    final apiChanged = isDesktop &&
+        trimTrailingSlash(apiServerCtrl.text).isNotEmpty &&
+        trimTrailingSlash(apiServerCtrl.text) != initialSelfHostedApi;
+    final offerBinding = isDesktop && (!initiallyBound || apiChanged);
+
     return CustomAlertDialog(
       title: title,
       titlePadding: titlePadding,
@@ -992,51 +1153,139 @@ Future<bool?> _openLoginDialog() async {
       content: Column(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          const SizedBox(
-            height: 8.0,
-          ),
-          if (!hideAccountPasswordLogin)
-            LoginWidgetUserPass(
-              username: username,
-              pass: password,
-              usernameMsg: usernameMsg,
-              passMsg: passwordMsg,
-              isInProgress: isInProgress,
-              curOP: curOP,
-              onLogin: onLogin,
-              userFocusNode: userFocusNode,
+          if (canEnrollWithKey) ...[
+            const SizedBox(height: 8.0),
+            Row(
+              children: [
+                Expanded(
+                  child: ChoiceChip(
+                    label: const Center(child: Text('账户登录')),
+                    selected: !enrollMode,
+                    onSelected: isInProgress
+                        ? null
+                        : (_) => setState(() => enrollMode = false),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: ChoiceChip(
+                    label: const Center(child: Text('部署码 / Key 接入')),
+                    selected: enrollMode,
+                    onSelected: isInProgress
+                        ? null
+                        : (_) => setState(() => enrollMode = true),
+                  ),
+                ),
+              ],
             ),
-          if (offerBinding)
-            CheckboxListTile(
-              value: bindAfterLogin,
-              dense: true,
-              contentPadding: EdgeInsets.zero,
-              controlAffinity: ListTileControlAffinity.leading,
-              onChanged: isInProgress ? null : (value) =>
-                  setState(() => bindAfterLogin = value == true),
-              title: const Text('登录后同时将本机绑定到该账户'),
+          ],
+          if (isDesktop) ...[
+            const SizedBox(height: 8.0),
+            DialogTextField(
+              title: translate('API Server'),
+              controller: apiServerCtrl,
+              prefixIcon: const Icon(Icons.cloud_outlined),
+              hintText: 'http://服务器:21114 或 https://域名',
+              errorText: apiServerMsg,
             ),
-          thirdAuthWidget(),
+          ] else
+            const SizedBox(height: 8.0),
+          if (enrollMode) ...[
+            DialogTextField(
+              title: '部署码 / Key',
+              controller: enrollTokenCtrl,
+              prefixIcon: const Icon(Icons.vpn_key_outlined),
+              hintText: 'RD-XXXX-XXXX 或 rdt_...',
+              errorText: enrollTokenMsg,
+            ),
+            const Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                '将自动从 API 服务器获取 ID 服务器与公钥，并绑定本机到对应账户。',
+                style: TextStyle(fontSize: 12),
+              ),
+            ),
+            if (isInProgress) ...[
+              const SizedBox(height: 8.0),
+              const LinearProgressIndicator(),
+            ],
+            const SizedBox(height: 12.0),
+            FittedBox(
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  SizedBox(
+                    height: 38,
+                    width: 200,
+                    child: ElevatedButton(
+                      onPressed: isInProgress ? null : onEnroll,
+                      child: const Text(
+                        '接入并绑定',
+                        style: TextStyle(fontSize: 16),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ] else ...[
+            if (!hideAccountPasswordLogin)
+              LoginWidgetUserPass(
+                username: username,
+                pass: password,
+                usernameMsg: usernameMsg,
+                passMsg: passwordMsg,
+                isInProgress: isInProgress,
+                curOP: curOP,
+                onLogin: onLogin,
+                userFocusNode: userFocusNode,
+              ),
+            if (offerBinding)
+              CheckboxListTile(
+                value: bindAfterLogin,
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                onChanged: isInProgress
+                    ? null
+                    : (value) =>
+                        setState(() => bindAfterLogin = value == true),
+                title: const Text('登录后同时将本机绑定到该账户'),
+              ),
+            thirdAuthWidget(),
+          ],
         ],
       ),
       onCancel: onDialogCancel,
-      onSubmit: hideAccountPasswordLogin ? null : onLogin,
+      onSubmit: hideAccountPasswordLogin
+          ? null
+          : (enrollMode ? onEnroll : onLogin),
     );
   }).whenComplete(() async {
     focusTimer?.cancel();
     await oidcAuth.close();
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      apiServerCtrl.dispose();
+      enrollTokenCtrl.dispose();
       username.dispose();
       password.dispose();
       userFocusNode.dispose();
     });
   });
 
-  if (res == true && bindAfterLogin && gFFI.userModel.isLogin &&
+  if (res == true &&
+      !enrolledWithKey &&
+      bindAfterLogin &&
+      gFFI.userModel.isLogin &&
       Get.context != null) {
-    await changeOwnership(Get.context!);
+    await changeOwnership(Get.context!,
+        waitForRegistration: provisionedServerChanged ||
+            initialSelfHostedApi.isEmpty);
   }
-  if (res != null) {
+  if (res == true) {
+    await localOwnership.refresh();
+  }
+  if (res != null && !enrolledWithKey) {
     await UserModel.updateOtherModels();
   }
 
@@ -1044,7 +1293,8 @@ Future<bool?> _openLoginDialog() async {
 }
 
 Future<bool?> verificationCodeDialog(
-    UserPayload? user, String? secret, bool isEmailVerification) async {
+    UserPayload? user, String? secret, bool isEmailVerification,
+    {String? apiServer}) async {
   var autoLogin = true;
   var isInProgress = false;
   String? errorText;
@@ -1056,19 +1306,41 @@ Future<bool?> verificationCodeDialog(
       setState(() => isInProgress = true);
 
       try {
-        final resp = await gFFI.userModel.login(LoginRequest(
-            verificationCode: code.text,
-            tfaCode: isEmailVerification ? null : code.text,
-            secret: secret,
-            username: user?.name,
-            id: await bind.mainGetMyId(),
-            uuid: await bind.mainGetUuid(),
-            autoLogin: autoLogin,
-            type: HttpType.kAuthReqTypeEmailCode));
+        final resp = await gFFI.userModel.login(
+            LoginRequest(
+                verificationCode: code.text,
+                tfaCode: isEmailVerification ? null : code.text,
+                secret: secret,
+                username: user?.name,
+                id: await bind.mainGetMyId(),
+                uuid: await bind.mainGetUuid(),
+                autoLogin: autoLogin,
+                type: HttpType.kAuthReqTypeEmailCode),
+            apiServer: apiServer);
 
         switch (resp.type) {
           case HttpType.kAuthResTypeToken:
             if (resp.access_token != null) {
+              if (isDesktop &&
+                  apiServer != null &&
+                  apiServer.isNotEmpty &&
+                  !isPublicApiServer(apiServer)) {
+                final cfg = resp.server_config ??
+                    await fetchClientServerConfig(
+                        apiServer, resp.access_token!);
+                try {
+                  await localOwnership.action({
+                    'action': 'apply-server-config',
+                    'api_server': apiServer,
+                    'id_server': (cfg?['id_server'] ?? '').toString().trim(),
+                    'relay_server':
+                        (cfg?['relay_server'] ?? '').toString().trim(),
+                    'key': (cfg?['key'] ?? '').toString().trim(),
+                  });
+                } catch (e) {
+                  debugPrint('apply-server-config after 2fa failed: $e');
+                }
+              }
               await bind.mainSetLocalOption(
                   key: 'access_token', value: resp.access_token!);
               close(true);

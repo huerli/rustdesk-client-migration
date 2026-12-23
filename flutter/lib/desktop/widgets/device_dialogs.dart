@@ -231,9 +231,18 @@ class _ManagerState extends State<_Manager> {
             ]),
         if (issued != null) ...[
           const Divider(),
-          const Text('明文仅在本次生成后显示，请保密。在目标设备上以管理员身份运行命令。'),
+          const Text(
+              '明文仅在本次生成后显示，请保密。可在目标设备登录窗切换「部署码 / Key 接入」输入 API 地址与凭证，或以管理员身份运行下方命令。'),
+          if (localOwnership.api.value.isNotEmpty &&
+              !isPublicApiServer(localOwnership.api.value))
+            _copy(localOwnership.api.value, '复制 API 服务器地址'),
           _copy(issued!['token'], '复制凭证'),
-          _copy("rustdesk --assign --token ${issued!['token']}", '复制部署命令'),
+          _copy(
+              localOwnership.api.value.isNotEmpty &&
+                      !isPublicApiServer(localOwnership.api.value)
+                  ? "rustdesk --assign --api-server ${localOwnership.api.value} --token ${issued!['token']}"
+                  : "rustdesk --assign --token ${issued!['token']}",
+              '复制部署命令'),
         ],
       ];
 

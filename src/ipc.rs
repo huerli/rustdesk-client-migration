@@ -839,6 +839,7 @@ pub struct CheckIfRestart {
     disable_udp: String,
     allow_insecure_tls_fallback: String,
     api_server: String,
+    key: String,
 }
 
 impl CheckIfRestart {
@@ -854,6 +855,7 @@ impl CheckIfRestart {
                 keys::OPTION_ALLOW_INSECURE_TLS_FALLBACK,
             ),
             api_server: Config::get_option("api-server"),
+            key: Config::get_option("key"),
         }
     }
 }
@@ -864,9 +866,14 @@ impl Drop for CheckIfRestart {
         // and restarting mediator is safe even https proxy is not used.
         let allow_insecure_tls_fallback_changed = self.allow_insecure_tls_fallback
             != Config::get_option(keys::OPTION_ALLOW_INSECURE_TLS_FALLBACK);
+        let server_or_key_changed = self.rendezvous_servers != Config::get_rendezvous_servers()
+            || self.key != Config::get_option("key");
+        if server_or_key_changed {
+            Config::set_key_confirmed(false);
+        }
         if allow_insecure_tls_fallback_changed
             || self.stop_service != Config::get_option("stop-service")
-            || self.rendezvous_servers != Config::get_rendezvous_servers()
+            || server_or_key_changed
             || self.ws != Config::get_option(OPTION_ALLOW_WEBSOCKET)
             || self.disable_udp != Config::get_option(keys::OPTION_DISABLE_UDP)
             || self.api_server != Config::get_option("api-server")
@@ -2231,6 +2238,7 @@ pub async fn set_options(mut value: HashMap<String, String>) -> ResultType<()> {
         }
         cache_ipc_options(value);
     } else {
+        let _chk = CheckIfRestart::new();
         Config::set_options_preserving_keys(value, keys::IPC_PRESERVED_KEYS);
     }
     Ok(())

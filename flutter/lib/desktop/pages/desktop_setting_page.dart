@@ -478,6 +478,7 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
             keywords: const [
               'ID Server',
               'Relay Server',
+              'API Server',
               'Key',
               'Import server config',
               'Export Server Config',
@@ -485,6 +486,7 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
               'hbbr',
               'server',
               'relay',
+              'api',
               'key',
             ],
             builder: (_) => _NetworkServerCard(lockedRx: _networkLocked),
@@ -3478,18 +3480,23 @@ class _NetworkServerCard extends StatefulWidget {
 class _NetworkServerCardState extends State<_NetworkServerCard> {
   final TextEditingController _idServerCtrl = TextEditingController();
   final TextEditingController _relayServerCtrl = TextEditingController();
-  final TextEditingController _hiddenApiServerCtrl = TextEditingController();
+  final TextEditingController _apiServerCtrl = TextEditingController();
   final TextEditingController _keyCtrl = TextEditingController();
 
   final RxString _idErr = ''.obs;
   final RxString _relayErr = ''.obs;
   final RxString _apiErr = ''.obs;
   bool _saving = false;
+  Worker? _serverConfigWorker;
 
   @override
   void initState() {
     super.initState();
     _loadOptions();
+    _serverConfigWorker = ever(localOwnership.serverConfigVersion, (_) {
+      _networkServerConfigEpoch.value++;
+      _loadOptions();
+    });
   }
 
   Future<void> _loadOptions() async {
@@ -3500,7 +3507,7 @@ class _NetworkServerCardState extends State<_NetworkServerCard> {
       final cfg = ServerConfig.fromOptions(options);
       _idServerCtrl.text = cfg.idServer;
       _relayServerCtrl.text = cfg.relayServer;
-      _hiddenApiServerCtrl.text = cfg.apiServer;
+      _apiServerCtrl.text = cfg.apiServer;
       _keyCtrl.text = cfg.key;
     } catch (e) {
       debugPrint('Failed to load server options: $e');
@@ -3509,9 +3516,10 @@ class _NetworkServerCardState extends State<_NetworkServerCard> {
 
   @override
   void dispose() {
+    _serverConfigWorker?.dispose();
     _idServerCtrl.dispose();
     _relayServerCtrl.dispose();
-    _hiddenApiServerCtrl.dispose();
+    _apiServerCtrl.dispose();
     _keyCtrl.dispose();
     super.dispose();
   }
@@ -3519,7 +3527,7 @@ class _NetworkServerCardState extends State<_NetworkServerCard> {
   List<TextEditingController> get _controllers => [
         _idServerCtrl,
         _relayServerCtrl,
-        _hiddenApiServerCtrl,
+        _apiServerCtrl,
         _keyCtrl,
       ];
 
@@ -3540,7 +3548,7 @@ class _NetworkServerCardState extends State<_NetworkServerCard> {
     final text = ServerConfig(
       idServer: _idServerCtrl.text.trim(),
       relayServer: _relayServerCtrl.text.trim(),
-      apiServer: _hiddenApiServerCtrl.text.trim(),
+      apiServer: _apiServerCtrl.text.trim(),
       key: _keyCtrl.text.trim(),
     ).encode();
     Clipboard.setData(ClipboardData(text: text));
@@ -3559,7 +3567,7 @@ class _NetworkServerCardState extends State<_NetworkServerCard> {
       ServerConfig(
         idServer: _idServerCtrl.text.trim(),
         relayServer: _relayServerCtrl.text.trim(),
-        apiServer: _hiddenApiServerCtrl.text.trim(),
+        apiServer: _apiServerCtrl.text.trim(),
         key: _keyCtrl.text.trim(),
       ),
     );
@@ -3567,6 +3575,7 @@ class _NetworkServerCardState extends State<_NetworkServerCard> {
     setState(() => _saving = false);
     if (ok) {
       _networkServerConfigEpoch.value++;
+      await localOwnership.refresh();
       showToast(translate('Successful'));
     } else if (_apiErr.value.isNotEmpty) {
       showToast(_apiErr.value);
@@ -3687,6 +3696,21 @@ class _NetworkServerCardState extends State<_NetworkServerCard> {
               );
             },
           ),
+          const SizedBox(height: 10),
+          _buildFieldLabel(context, translate('API Server')),
+          Obx(() => TextField(
+                controller: _apiServerCtrl,
+                enabled: !locked && !_saving,
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  fontFamily: 'Consolas',
+                ),
+                decoration: _compactInputDecoration(
+                  context,
+                  hintText: 'http://服务器:21114 或 https://域名（登录后自动下发 ID 服务器与 Key）',
+                  errorText: _apiErr.value,
+                ),
+              ).workaroundFreezeLinuxMint()),
           const SizedBox(height: 10),
           _buildFieldLabel(context, 'Key'),
           Row(

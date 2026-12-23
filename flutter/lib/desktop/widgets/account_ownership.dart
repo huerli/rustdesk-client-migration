@@ -42,7 +42,7 @@ Future<bool> confirmAccountAction(
 }
 
 Future<void> changeOwnership(BuildContext context,
-    {bool unbind = false}) async {
+    {bool unbind = false, bool waitForRegistration = false}) async {
   final token = accountToken;
   final user = gFFI.userModel.userName.value;
   final model = localOwnership;
@@ -51,7 +51,10 @@ Future<void> changeOwnership(BuildContext context,
         !await confirmAccountAction(
             context, '解除本机绑定', '本机将从原账户及共享列表中移除，登录状态不变。')) return;
     if (!unbind && (token.isEmpty || token != accountToken)) return;
-    final request = {'action': unbind ? 'unbind-self' : 'bind-self'};
+    final request = <String, dynamic>{
+      'action': unbind ? 'unbind-self' : 'bind-self',
+      if (!unbind && waitForRegistration) 'wait_for_registration': true,
+    };
     var result = await model.action(request);
     if (!unbind && result['error'] == 'device_already_owned') {
       if (!context.mounted ||
@@ -203,7 +206,8 @@ class ControllerAccount extends StatelessWidget {
                     localOwnership.busy.value ? null : logOutConfirmDialog,
                 child: const Text('退出登录'))
           else
-            FilledButton(onPressed: loginDialog, child: const Text('登录')),
+            FilledButton(
+                onPressed: () => loginDialog(), child: const Text('登录')),
         ],
       ));
 }
@@ -238,6 +242,11 @@ class LocalAccount extends StatelessWidget {
               FilledButton(
                   onPressed: busy ? null : () => changeOwnership(context),
                   child: Text(bound ? '将本机转移至 @$user' : '将本机绑定至当前账户')),
+            if (!bound)
+              OutlinedButton(
+                  onPressed:
+                      busy ? null : () => loginDialog(initialEnrollMode: true),
+                  child: const Text('部署码 / Key 接入')),
             if (bound)
               OutlinedButton(
                   onPressed: busy
