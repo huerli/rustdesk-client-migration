@@ -257,12 +257,195 @@ pub(crate) fn ordered_interface_ipv4_nets(
     nets
 }
 
+#[cfg(windows)]
+pub(crate) fn get_interfaces() -> Vec<default_net::Interface> {
+    use default_net::{
+        gateway::Gateway,
+        interface::{Interface, InterfaceType},
+        ip::{Ipv4Net, Ipv6Net},
+        mac::MacAddr,
+    };
+    use std::{
+        ffi::CStr,
+        net::{IpAddr, Ipv4Addr, Ipv6Addr},
+    };
+    use windows::Win32::{
+        Foundation::{ERROR_BUFFER_OVERFLOW, NO_ERROR},
+        NetworkManagement::IpHelper::{
+            GetAdaptersAddresses, GAA_FLAG_INCLUDE_GATEWAYS, IP_ADAPTER_ADDRESSES_LH,
+        },
+        Networking::WinSock::{
+            AF_INET, AF_INET6, AF_UNSPEC, IFF_BROADCAST, IFF_LOOPBACK, IFF_MULTICAST,
+            IFF_POINTTOPOINT, IFF_UP, SOCKADDR_IN, SOCKADDR_IN6,
+        },
+    };
+
+    // netdev's Windows get_interfaces() calls blocking SendARP() for every adapter gateway,
+    // which stalls for 2-4s on virtual TUN or multi-subnet NICs and backs up LAN discovery.
+    let mut buf_len: u32 = 16 * 1024;
+    let mut storage: Vec<u64> = vec![0; (buf_len as usize).div_ceil(8)];
+    let mut ret = ERROR_BUFFER_OVERFLOW.0;
+    for _ in 0..4 {
+        let ptr = storage.as_mut_ptr().cast::<IP_ADAPTER_ADDRESSES_LH>();
+        ret = unsafe {
+            GetAdaptersAddresses(
+                u32::from(AF_UNSPEC.0),
+                GAA_FLAG_INCLUDE_GATEWAYS,
+                None,
+                Some(ptr),
+                &mut buf_len,
+            )
+        };
+        if ret != ERROR_BUFFER_OVERFLOW.0 {
+            break;
+        }
+        let needed = (buf_len as usize).max(16 * 1024);
+        storage.resize(needed.div_ceil(8), 0);
+        buf_len = (storage.len() * 8) as u32;
+    }
+    if ret != NO_ERROR.0 || buf_len == 0 {
+        return Vec::new();
+    }
+
+    let read_wide = |p: *const u16| -> Option<String> {
+        if p.is_null() {
+            return None;
+        }
+        let mut len = 0usize;
+        unsafe {
+            while *p.add(len) != 0 {
+                len += 1;
+            }
+            Some(String::from_utf16_lossy(std::slice::from_raw_parts(p, len)))
+        }
+    };
+
+    let mut interfaces = Vec::new();
+    let mut cur = storage.as_ptr().cast::<IP_ADAPTER_ADDRESSES_LH>();
+    while !cur.is_null() {
+        unsafe {
+            let adapter = &*cur;
+            cur = adapter.Next;
+            let Ok(if_type) = InterfaceType::try_from(adapter.IfType) else {
+                continue;
+            };
+            let index = adapter.Anonymous1.Anonymous.IfIndex;
+            let mut flags = 0u32;
+            if adapter.OperStatus.0 == 1 {
+                flags |= IFF_UP;
+            }
+            match if_type {
+                InterfaceType::Ethernet
+                | InterfaceType::TokenRing
+                | InterfaceType::Wireless80211
+                | InterfaceType::HighPerformanceSerialBus => {
+                    flags |= IFF_BROADCAST | IFF_MULTICAST;
+                }
+                InterfaceType::Ppp | InterfaceType::Tunnel => {
+                    flags |= IFF_POINTTOPOINT | IFF_MULTICAST;
+                }
+                InterfaceType::Loopback => {
+                    flags |= IFF_LOOPBACK | IFF_MULTICAST;
+                }
+                InterfaceType::Atm => {
+                    flags |= IFF_BROADCAST | IFF_POINTTOPOINT | IFF_MULTICAST;
+                }
+                _ => {}
+            }
+            let name = if adapter.AdapterName.0.is_null() {
+                String::new()
+            } else {
+                CStr::from_ptr(adapter.AdapterName.0.cast())
+                    .to_string_lossy()
+                    .into_owned()
+            };
+            let friendly_name = read_wide(adapter.FriendlyName.0);
+            let description = read_wide(adapter.Description.0);
+            let mac_octets: [u8; 6] = if adapter.PhysicalAddressLength >= 6 {
+                [
+                    adapter.PhysicalAddress[0],
+                    adapter.PhysicalAddress[1],
+                    adapter.PhysicalAddress[2],
+                    adapter.PhysicalAddress[3],
+                    adapter.PhysicalAddress[4],
+                    adapter.PhysicalAddress[5],
+                ]
+            } else {
+                [0; 6]
+            };
+
+            let mut ipv4 = Vec::new();
+            let mut ipv6 = Vec::new();
+            let mut cur_u = adapter.FirstUnicastAddress;
+            while !cur_u.is_null() {
+                let u = &*cur_u;
+                cur_u = u.Next;
+                if u.Address.lpSockaddr.is_null() {
+                    continue;
+                }
+                let family = (*u.Address.lpSockaddr).sa_family;
+                if family == AF_INET {
+                    let sa = &*u.Address.lpSockaddr.cast::<SOCKADDR_IN>();
+                    let ip = Ipv4Addr::from(sa.sin_addr.S_un.S_addr.to_ne_bytes());
+                    ipv4.push(Ipv4Net::new(ip, u.OnLinkPrefixLength));
+                } else if family == AF_INET6 {
+                    let sa = &*u.Address.lpSockaddr.cast::<SOCKADDR_IN6>();
+                    let ip = Ipv6Addr::from(sa.sin6_addr.u.Byte);
+                    ipv6.push(Ipv6Net::new(ip, u.OnLinkPrefixLength));
+                }
+            }
+
+            let mut gateway = None;
+            if !ipv4.is_empty() {
+                let mut cur_g = adapter.FirstGatewayAddress;
+                while !cur_g.is_null() {
+                    let g = &*cur_g;
+                    cur_g = g.Next;
+                    if g.Address.lpSockaddr.is_null() {
+                        continue;
+                    }
+                    if (*g.Address.lpSockaddr).sa_family == AF_INET {
+                        let sa = &*g.Address.lpSockaddr.cast::<SOCKADDR_IN>();
+                        let ip = Ipv4Addr::from(sa.sin_addr.S_un.S_addr.to_ne_bytes());
+                        gateway = Some(Gateway {
+                            mac_addr: MacAddr::zero(),
+                            ip_addr: IpAddr::V4(ip),
+                        });
+                        break;
+                    }
+                }
+            }
+
+            interfaces.push(Interface {
+                index,
+                name,
+                friendly_name,
+                description,
+                if_type,
+                mac_addr: Some(MacAddr::from_octets(mac_octets)),
+                ipv4,
+                ipv6,
+                flags,
+                transmit_speed: Some(adapter.TransmitLinkSpeed),
+                receive_speed: Some(adapter.ReceiveLinkSpeed),
+                gateway,
+            });
+        }
+    }
+    interfaces
+}
+
+#[cfg(not(windows))]
+pub(crate) fn get_interfaces() -> Vec<default_net::Interface> {
+    default_net::get_interfaces()
+}
+
 #[cfg(not(target_os = "ios"))]
 pub(crate) fn local_lan_ips() -> Vec<String> {
     let mut gw_private = Vec::new();
     let mut other_private = Vec::new();
     let mut public_ips = Vec::new();
-    for iface in default_net::get_interfaces() {
+    for iface in get_interfaces() {
         if !iface.is_up() || iface.is_loopback() || iface.is_tun() {
             continue;
         }
@@ -310,14 +493,30 @@ pub(crate) fn sync_known_peer_ip(peer_id: &str, ip: IpAddr) {
 }
 
 #[cfg(not(target_os = "ios"))]
+fn mac_for_ip(interfaces: &[default_net::Interface], ip: &IpAddr) -> String {
+    for interface in interfaces {
+        let matched = match ip {
+            IpAddr::V4(local_ipv4) => interface.ipv4.iter().any(|x| x.addr == *local_ipv4),
+            IpAddr::V6(local_ipv6) => interface.ipv6.iter().any(|x| x.addr == *local_ipv6),
+        };
+        if matched {
+            if let Some(mac_addr) = interface.mac_addr {
+                return mac_addr.address();
+            }
+        }
+    }
+    String::new()
+}
+
+#[cfg(not(target_os = "ios"))]
 fn resolve_reply_endpoint(
     peer_addr: &SocketAddr,
     pkt_ifindex: Option<u32>,
     pkt_dst: Option<Ipv4Addr>,
+    interfaces: &[default_net::Interface],
 ) -> Option<(IpAddr, String, Option<u32>)> {
     if let SocketAddr::V4(peer_v4) = peer_addr {
         let peer_ip = *peer_v4.ip();
-        let interfaces = default_net::get_interfaces();
         let routed_ip = if pkt_ifindex.unwrap_or(0) == 0 {
             get_ipaddr_by_peer(peer_addr)
         } else {
@@ -379,17 +578,19 @@ fn resolve_reply_endpoint(
         }
     }
     let self_addr = get_ipaddr_by_peer(peer_addr)?;
-    let mac = get_mac(&self_addr);
+    let mac = mac_for_ip(interfaces, &self_addr);
     Some((self_addr, mac, None))
 }
 
 #[cfg(not(target_os = "ios"))]
 pub(super) fn start_listening() -> ResultType<()> {
+    const IFACE_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(2);
     let addr = SocketAddr::from(([0, 0, 0, 0], get_broadcast_port()));
     let socket = std::net::UdpSocket::bind(addr)?;
     socket.set_read_timeout(Some(std::time::Duration::from_millis(1000)))?;
     #[cfg(target_os = "linux")]
     let pktinfo_enabled = linux_pktinfo::enable(&socket);
+    let mut cached_interfaces: Option<(std::time::Instant, Vec<default_net::Interface>)> = None;
     log::info!("lan discovery listener started");
     loop {
         let mut buf = [0; 2048];
@@ -427,8 +628,18 @@ pub(super) fn start_listening() -> ResultType<()> {
                             if p.id == id {
                                 continue;
                             }
+                            let interfaces = match &mut cached_interfaces {
+                                Some((at, cached)) if at.elapsed() < IFACE_CACHE_TTL => {
+                                    cached.as_slice()
+                                }
+                                slot => {
+                                    let (_, cached) =
+                                        slot.insert((std::time::Instant::now(), get_interfaces()));
+                                    cached.as_slice()
+                                }
+                            };
                             if let Some((self_addr, mac, reply_ifindex)) =
-                                resolve_reply_endpoint(&addr, pkt_ifindex, pkt_dst)
+                                resolve_reply_endpoint(&addr, pkt_ifindex, pkt_dst, interfaces)
                             {
                                 let mut msg_out = Message::new();
                                 let mut hostname = crate::whoami_hostname();
@@ -489,7 +700,7 @@ pub async fn discover() -> ResultType<()> {
 }
 
 pub fn send_wol(id: String) {
-    let interfaces = default_net::get_interfaces();
+    let interfaces = get_interfaces();
     for peer in &config::LanPeers::load().peers {
         if peer.id == id {
             for (_, mac) in peer.ip_mac.iter() {
@@ -514,6 +725,7 @@ fn get_broadcast_port() -> u16 {
     (RENDEZVOUS_PORT + 3) as _
 }
 
+#[cfg(any(target_os = "android", target_os = "ios"))]
 fn get_mac(_ip: &IpAddr) -> String {
     #[cfg(not(target_os = "ios"))]
     if let Ok(mac) = get_mac_by_ip(_ip) {
@@ -525,9 +737,9 @@ fn get_mac(_ip: &IpAddr) -> String {
     "".to_owned()
 }
 
-#[cfg(not(target_os = "ios"))]
+#[cfg(target_os = "android")]
 fn get_mac_by_ip(ip: &IpAddr) -> ResultType<String> {
-    for interface in default_net::get_interfaces() {
+    for interface in get_interfaces() {
         match ip {
             IpAddr::V4(local_ipv4) => {
                 if interface.ipv4.iter().any(|x| x.addr == *local_ipv4) {

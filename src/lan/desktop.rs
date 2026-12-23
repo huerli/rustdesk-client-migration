@@ -69,10 +69,11 @@ pub(crate) fn discover() -> ResultType<()> {
 struct Link {
     net: Ipv4Net,
     socket: UdpSocket,
+    send_global_broadcast: bool,
 }
 
 impl Link {
-    fn open(iface_index: u32, net: Ipv4Net) -> std::io::Result<Self> {
+    fn open(iface_index: u32, net: Ipv4Net, send_global_broadcast: bool) -> std::io::Result<Self> {
         let socket = UdpSocket::bind((net.addr, 0))?;
         #[cfg(windows)]
         if iface_index > 0 {
@@ -92,7 +93,11 @@ impl Link {
         socket.set_broadcast(true)?;
         socket.set_ttl(1)?;
         socket.set_nonblocking(true)?;
-        Ok(Self { net, socket })
+        Ok(Self {
+            net,
+            socket,
+            send_global_broadcast,
+        })
     }
 
     fn send(&self, packet: &[u8], ip: Ipv4Addr) {
@@ -107,20 +112,26 @@ impl Link {
 }
 
 fn search(manual: bool) -> ResultType<()> {
-    let interfaces = default_net::get_interfaces();
+    let interfaces = super::get_interfaces();
     let own_ips: HashSet<_> = interfaces
         .iter()
         .flat_map(|iface| iface.ipv4.iter().map(|net| net.addr))
         .collect();
     let own_macs: HashSet<_> = interfaces
         .iter()
-        .filter_map(|iface| iface.mac_addr.as_ref().map(|mac| mac.address()))
+        .filter_map(|iface| {
+            iface
+                .mac_addr
+                .as_ref()
+                .map(|mac| mac.address().to_ascii_lowercase())
+        })
         .filter(|mac| mac != "00:00:00:00:00:00")
         .collect();
     let own_id = Config::get_id_or(String::new());
     let mut links = Vec::new();
     let mut bound = HashSet::new();
     let mut bound_subnets = HashSet::new();
+    let mut global_broadcast_ifaces = HashSet::new();
     for iface in &interfaces {
         if !iface.is_up()
             || !iface.is_broadcast()
@@ -136,8 +147,15 @@ fn search(manual: bool) -> ResultType<()> {
             {
                 continue;
             }
-            match Link::open(iface.index, net) {
-                Ok(link) => links.push(link),
+            let send_global_broadcast =
+                iface.index == 0 || !global_broadcast_ifaces.contains(&iface.index);
+            match Link::open(iface.index, net, send_global_broadcast) {
+                Ok(link) => {
+                    if send_global_broadcast && iface.index > 0 {
+                        global_broadcast_ifaces.insert(iface.index);
+                    }
+                    links.push(link);
+                }
                 Err(err) => log::trace!("Cannot bind LAN discovery to {}: {err}", net.addr),
             }
         }
@@ -154,7 +172,9 @@ fn search(manual: bool) -> ResultType<()> {
     let mut total_enqueued = 0usize;
     let known = LanPeers::load();
     for (link_idx, link) in links.iter().enumerate() {
-        link.send(&packet, Ipv4Addr::BROADCAST);
+        if link.send_global_broadcast {
+            link.send(&packet, Ipv4Addr::BROADCAST);
+        }
         link.send(&packet, link.net.broadcast());
         if !link.net.addr.is_private() {
             continue;
@@ -195,7 +215,9 @@ fn search(manual: bool) -> ResultType<()> {
         if !rebroadcasted && elapsed >= Duration::from_millis(350) {
             rebroadcasted = true;
             for link in &links {
-                link.send(&packet, Ipv4Addr::BROADCAST);
+                if link.send_global_broadcast {
+                    link.send(&packet, Ipv4Addr::BROADCAST);
+                }
                 link.send(&packet, link.net.broadcast());
             }
         }

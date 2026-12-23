@@ -60,7 +60,7 @@ impl ChangeDetector {
 /// like a physical network change.
 fn sample_network() -> (Option<String>, bool) {
     let mut parts = BTreeSet::new();
-    let interfaces = default_net::get_interfaces();
+    let interfaces = crate::lan::get_interfaces();
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     let tun_changed = tun::refresh(&interfaces);
     #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]

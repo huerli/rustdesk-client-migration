@@ -150,7 +150,7 @@ class _PeerCardState extends State<_PeerCard>
                 : null,
         onDoubleTap: peerTabModel.multiSelectionMode
             ? null
-            : () => widget.connect(context, peer.id),
+            : () => widget.connect(context, _primaryConnectTarget(peer)),
         onTap: () {
           if (peerTabModel.multiSelectionMode) {
             peerTabModel.select(peer);
@@ -214,6 +214,13 @@ class _PeerCardState extends State<_PeerCard>
   }
 
   bool get _desktopLan => isDesktop && widget.tab == PeerTabIndex.lan;
+
+  String _primaryConnectTarget(Peer peer) {
+    if (_desktopLan && peer.online && peer.lanAddresses.isNotEmpty) {
+      return peer.lanAddresses.first;
+    }
+    return peer.id;
+  }
 
   String _firstIp(Peer peer) {
     if (peer.ipAddresses.isEmpty) return '';
@@ -579,6 +586,7 @@ class _PeerCardState extends State<_PeerCard>
         context,
         peer,
         widget.tab,
+        targetId: _primaryConnectTarget(peer),
         isFileTransfer: true,
       ),
     );
@@ -800,7 +808,8 @@ class _PeerCardState extends State<_PeerCard>
                               : 'Connect'),
                       height: 26,
                       isPrimary: peer.online,
-                      onTap: () => widget.connect(context, peer.id),
+                      onTap: () =>
+                          widget.connect(context, _primaryConnectTarget(peer)),
                     ),
                   ),
                   if (!narrowList &&
@@ -1025,7 +1034,8 @@ class _PeerCardState extends State<_PeerCard>
                     label: translate(isDirect ? 'Direct connect' : 'Connect'),
                     height: 30,
                     isPrimary: peer.online,
-                    onTap: () => widget.connect(context, peer.id),
+                    onTap: () =>
+                        widget.connect(context, _primaryConnectTarget(peer)),
                   ),
                 ),
                 if (peer is! AccountPeer || peer.permits(4)) ...[
@@ -1217,7 +1227,7 @@ abstract class BasePeerCard extends StatelessWidget {
       peer: peer,
       tab: tab,
       connect: (BuildContext context, String id) =>
-          connectInPeerTab(context, peer, tab),
+          connectInPeerTab(context, peer, tab, targetId: id),
       popupMenuEntryBuilder: _buildPopupMenuEntry,
     );
   }
@@ -2682,7 +2692,8 @@ class TagPainter extends CustomPainter {
 }
 
 void connectInPeerTab(BuildContext context, Peer peer, PeerTabIndex tab,
-    {bool isFileTransfer = false,
+    {String? targetId,
+    bool isFileTransfer = false,
     bool isViewCamera = false,
     bool isTcpTunneling = false,
     bool isRDP = false,
@@ -2735,7 +2746,7 @@ void connectInPeerTab(BuildContext context, Peer peer, PeerTabIndex tab,
       }
     }
   }
-  connect(context, peer.id,
+  connect(context, targetId ?? peer.id,
       loginMethod: loginMethod,
       password: password,
       isSharedPassword: isSharedPassword,
