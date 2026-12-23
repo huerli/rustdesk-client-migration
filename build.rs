@@ -57,6 +57,55 @@ fn build_android_ifaddrs() {
     println!("cargo:rerun-if-changed={}", file);
 }
 
+// Keep x86_64 glibc builds on Ubuntu 26.04+ (glibc 2.42/2.43) runnable on the
+// Ubuntu 24.04 (glibc 2.39) baseline declared in build.py.
+fn build_linux_glibc_compat() {
+    const WRAPPED_SYMBOLS: &[&str] = &[
+        "acosf",
+        "acoshf",
+        "asinf",
+        "atan2f",
+        "atanhf",
+        "coshf",
+        "j0f",
+        "j1f",
+        "jnf",
+        "lgammaf",
+        "lgammaf_r",
+        "log10f",
+        "remainder",
+        "remainderf",
+        "sinhf",
+        "sqrtf",
+        "tgammaf",
+        "y0f",
+        "y1f",
+        "ynf",
+        "cfgetispeed",
+        "cfgetospeed",
+        "cfsetispeed",
+        "cfsetospeed",
+        "cfsetspeed",
+    ];
+    let file = "src/platform/linux_glibc_compat.c";
+    let out_dir = std::env::var("OUT_DIR").unwrap();
+    cc::Build::new()
+        .file(file)
+        .flag("-ffunction-sections")
+        .flag("-fdata-sections")
+        .cargo_metadata(false)
+        .compile("linux_glibc_compat");
+    let archive = std::path::Path::new(&out_dir).join("liblinux_glibc_compat.a");
+    println!("cargo:rustc-link-arg=-Wl,--whole-archive");
+    println!("cargo:rustc-link-arg={}", archive.display());
+    println!("cargo:rustc-link-arg=-Wl,--no-whole-archive");
+    println!("cargo:rustc-link-arg=-lm");
+    for sym in WRAPPED_SYMBOLS {
+        println!("cargo:rustc-link-arg=-Wl,--wrap={sym}");
+    }
+    println!("cargo:rerun-if-changed={}", file);
+}
+
 fn install_android_deps() {
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap();
     if target_os != "android" {
@@ -105,6 +154,12 @@ fn main() {
     }
     if target_os == "android" {
         build_android_ifaddrs();
+    }
+    if target_os == "linux"
+        && std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86_64")
+        && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("gnu")
+    {
+        build_linux_glibc_compat();
     }
     println!("cargo:rerun-if-changed=build.rs");
 }

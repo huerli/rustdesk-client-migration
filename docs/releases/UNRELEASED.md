@@ -8,7 +8,7 @@
 
 ## 问题修复
 
-- （待补充）
+- 修复在 Ubuntu 26.04（glibc 2.43）等高版本系统构建的 Linux x64 客户端因 `librustdesk.so` 绑定 `acosf@GLIBC_2.43` 等新符号版本，导致在 Ubuntu 24.04（glibc 2.39）上无法启动的问题。
 
 ## 升级与使用说明
 
