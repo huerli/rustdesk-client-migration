@@ -819,6 +819,10 @@ impl RendezvousMediator {
                 socket = connect_tcp(&*self.host, CONNECT_TIMEOUT).await?;
             }
         }
+        if webrtc_sdp_answer.is_empty() {
+            // A signed hbbs expects its exchange before RelayResponse even without an SDP.
+            crate::secure_rendezvous_tcp_if_offered(&mut socket, &crate::get_key(true).await).await?;
+        }
 
         let mut msg_out = Message::new();
         let mut rr = RelayResponse {
@@ -1415,7 +1419,8 @@ impl RendezvousMediator {
         }
         log::debug!("Punch tcp hole to {:?}", peer_addr);
         let mut socket = {
-            let socket = connect_tcp(&*self.host, CONNECT_TIMEOUT).await?;
+            let mut socket = connect_tcp(&*self.host, CONNECT_TIMEOUT).await?;
+            crate::secure_rendezvous_tcp_if_offered(&mut socket, &crate::get_key(true).await).await?;
             let local_addr = socket.local_addr();
             // key important here for punch hole to tell my gateway incoming peer is safe.
             // Awaited rather than spawned so the mapping exists before `PunchHoleSent` goes out;

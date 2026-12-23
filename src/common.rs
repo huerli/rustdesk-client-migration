@@ -805,6 +805,9 @@ async fn test_nat_type_() -> ResultType<Option<(i32, String)>> {
             // reuse the local addr is required for nat test
             local_addr = Some(socket.local_addr());
             local_ip = socket.local_addr().ip().to_string();
+            // Only the main hbbs listener offers the exchange. Its NAT-test sibling
+            // waits for TestNatRequest first.
+            secure_rendezvous_tcp_if_offered(&mut socket, &get_key(true).await).await?;
         }
         socket.send(&msg_out).await?;
         if let Some(msg_in) = get_next_nonkeyexchange_msg(&mut socket, None).await {
