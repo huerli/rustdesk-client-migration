@@ -373,7 +373,7 @@ fn run_install(
                 "message": "安装包校验通过，正在静默安装并重启远端服务…",
             }),
         );
-        thread::sleep(Duration::from_millis(350));
+        thread::sleep(Duration::from_millis(500));
         let install_res = crate::platform::update_me_msi(&verified_path, &hash, true);
         drop(root);
         install_res.map_err(|e| format!("静默安装 MSI 失败：{e}"))?;
@@ -417,7 +417,7 @@ fn run_install(
                 "message": "安装包校验通过，正在静默安装并重启远端服务…",
             }),
         );
-        thread::sleep(Duration::from_millis(350));
+        thread::sleep(Duration::from_millis(500));
         Ok(())
     }
 }
@@ -506,11 +506,12 @@ pub(crate) fn install_as_root(
     let output = Command::new("/usr/bin/systemd-run")
         .arg(format!("--unit={unit_name}"))
         .arg("--collect")
+        .arg("--no-block")
         .arg("--property=Type=oneshot")
         .arg("--")
         .arg("/bin/sh")
         .arg("-c")
-        .arg("sleep 1; DEBIAN_FRONTEND=noninteractive /usr/bin/apt-get install --yes -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold -- \"$1\"; rc=$?; rm -rf -- \"$2\"; exit $rc")
+        .arg("sleep 2; DEBIAN_FRONTEND=noninteractive /usr/bin/apt-get install --yes -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold -- \"$1\"; rc=$?; rm -rf -- \"$2\"; exit $rc")
         .arg("_")
         .arg(&staged_deb)
         .arg(&staging_dir)
