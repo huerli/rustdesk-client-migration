@@ -15,6 +15,7 @@ import 'package:provider/provider.dart';
 import '../../common.dart';
 import '../../common/formatter/id_formatter.dart';
 import '../../desktop/widgets/device_dialogs.dart';
+import '../../desktop/widgets/remote_update_dialog.dart';
 import '../../models/account_devices.dart';
 import '../../models/peer_model.dart';
 import '../../models/platform_model.dart';
@@ -1368,6 +1369,9 @@ abstract class BasePeerCard extends StatelessWidget {
         peer.platform == kPeerPlatformWindows ||
         peer.platform == kPeerPlatformMacOS) {
       menuItems.add(MenuEntryDivider<String>());
+      if (_supportsRemoteUpdateMenu(peer)) {
+        menuItems.add(_remoteUpdateAction(context));
+      }
       menuItems.add(_powerAction(
         context,
         title: 'Restart remote device',
@@ -1625,6 +1629,59 @@ abstract class BasePeerCard extends StatelessWidget {
       },
       proc: () {
         connectInPeerTab(context, peer, tab, isRDP: true);
+      },
+      padding: menuPadding,
+      dismissOnClicked: true,
+    );
+  }
+
+  bool _supportsRemoteUpdateMenu(Peer p) =>
+      isDesktop &&
+      !isLocalPeerId(p.id) &&
+      (p.platform.isEmpty ||
+          p.platform == kPeerPlatformWindows ||
+          p.platform == kPeerPlatformLinux);
+
+  MenuEntryBase<String> _remoteUpdateAction(BuildContext context) {
+    return MenuEntryButton<String>(
+      childBuilder: (TextStyle? style) => _buildMenuItemRow(
+        context,
+        Icons.system_update_alt_rounded,
+        '升级远端客户端',
+        style: style,
+      ),
+      proc: () {
+        var password = '';
+        var isSharedPassword = false;
+        if (tab == PeerTabIndex.ab && !gFFI.abModel.current.isPersonal()) {
+          if (peer.password.isNotEmpty) {
+            password = peer.password;
+            isSharedPassword = true;
+          } else {
+            final abPassword = gFFI.abModel.getdefaultSharedPassword();
+            if (abPassword != null) {
+              password = abPassword;
+              isSharedPassword = true;
+            }
+          }
+        }
+        final connectTarget = (tab == PeerTabIndex.lan &&
+                peer.online &&
+                peer.lanAddresses.isNotEmpty)
+            ? peer.lanAddresses.first
+            : peer.id;
+        final peerName = peer.alias.isNotEmpty
+            ? peer.alias
+            : (peer.hostname.isNotEmpty ? peer.hostname : formatID(peer.id));
+        showHeadlessRemoteUpdateDialog(
+          id: peer.id,
+          connectTarget: connectTarget,
+          peerName: peerName,
+          platform: peer.platform,
+          password: password,
+          isSharedPassword: isSharedPassword,
+          dialogManager: gFFI.dialogManager,
+        );
       },
       padding: menuPadding,
       dismissOnClicked: true,
@@ -2313,6 +2370,8 @@ class AccountPeerCard extends BasePeerCard {
                 _tcpTunnelingAction(context),
               if (isWindows && windows) _rdpAction(context, device.id),
             ],
+            if (device.permits(2) && _supportsRemoteUpdateMenu(device))
+              _remoteUpdateAction(context),
           ];
     MenuEntryButton<String> manage(
             String title, IconData icon, VoidCallback action,

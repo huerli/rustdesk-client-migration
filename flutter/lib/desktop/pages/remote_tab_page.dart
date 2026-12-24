@@ -13,6 +13,7 @@ import 'package:flutter_hbb/models/model.dart';
 import 'package:flutter_hbb/models/state_model.dart';
 import 'package:flutter_hbb/desktop/pages/remote_page.dart';
 import 'package:flutter_hbb/desktop/widgets/remote_toolbar.dart';
+import 'package:flutter_hbb/desktop/widgets/remote_update_dialog.dart';
 import 'package:flutter_hbb/desktop/widgets/session_diagnostics.dart';
 import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';
 import 'package:flutter_hbb/desktop/widgets/material_mod_popup_menu.dart'
@@ -342,6 +343,23 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
         padding: padding,
       );
       menu.insert(1, splitAction);
+    }
+
+    if (isDesktop &&
+        perms['restart'] != false &&
+        (pi.platform == kPeerPlatformLinux ||
+            pi.platform == kPeerPlatformWindows)) {
+      menu.add(MenuEntryButton<String>(
+        childBuilder: (TextStyle? style) => menuItemRow(
+          Icons.system_update_alt_rounded,
+          '升级远端客户端',
+          style,
+        ),
+        proc: () => showSessionRemoteUpdateDialog(ffi, key),
+        padding: padding,
+        dismissOnClicked: true,
+        dismissCallback: cancelFunc,
+      ));
     }
 
     if (perms['restart'] != false &&

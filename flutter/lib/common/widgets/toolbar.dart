@@ -9,6 +9,7 @@ import 'package:flutter_hbb/common/widgets/dialog.dart';
 import 'package:flutter_hbb/common/widgets/login.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/widgets/remote_toolbar.dart';
+import 'package:flutter_hbb/desktop/widgets/remote_update_dialog.dart';
 import 'package:flutter_hbb/models/model.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/models/shortcut_model.dart';
@@ -662,6 +663,19 @@ List<TTextMenu> toolbarControls(BuildContext context, String id, FFI ffi) {
           child: Text('${translate("Insert Ctrl + Alt + Del")}'),
           onPressed: () => bind.sessionCtrlAltDel(sessionId: sessionId),
           actionId: kShortcutActionSendCtrlAltDel),
+    );
+  }
+  // remote update
+  if (isDefaultConn &&
+      isDesktop &&
+      perms['restart'] != false &&
+      (pi.platform == kPeerPlatformLinux ||
+          pi.platform == kPeerPlatformWindows)) {
+    v.add(
+      TTextMenu(
+        child: const Text('升级远端客户端'),
+        onPressed: () => showSessionRemoteUpdateDialog(ffi, id),
+      ),
     );
   }
   // restart

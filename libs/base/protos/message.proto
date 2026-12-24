@@ -901,6 +901,7 @@ message Misc {
     // by id again, so the shape just selected is always there to give.
     uint64 request_cursor_data = 39;
     bool shutdown_remote_device = 40;
+    string remote_update = 41;
   }
 }
 

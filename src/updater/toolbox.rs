@@ -6,6 +6,7 @@ use toolbox_updater as updater;
 mod dialog;
 #[cfg(windows)]
 mod downloads;
+pub(crate) mod remote;
 #[cfg(windows)]
 pub(crate) use downloads::clean_abandoned;
 #[cfg(windows)]

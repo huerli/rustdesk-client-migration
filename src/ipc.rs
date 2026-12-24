@@ -436,6 +436,14 @@ pub enum Data {
     SyncWinCpuUsage(Option<f64>),
     #[cfg(target_os = "linux")]
     RemotePowerAction(bool),
+    #[cfg(all(feature = "flutter", target_arch = "x86_64", target_os = "linux"))]
+    RemoteUpdate {
+        version: String,
+        root: String,
+        path: String,
+    },
+    #[cfg(all(feature = "flutter", target_arch = "x86_64", target_os = "linux"))]
+    RemoteUpdateResult(Result<String, String>),
     FileTransferLog((String, String)),
     #[cfg(windows)]
     ControlledSessionCount(usize),
@@ -686,10 +694,28 @@ pub(crate) async fn start_with_listener(postfix: &str, mut incoming: Incoming) {
                                     #[cfg(any(target_os = "linux", target_os = "macos"))]
                                     if postfix == crate::POSTFIX_SERVICE {
                                         #[cfg(target_os = "linux")]
-                                        let allowed = matches!(
-                                            &data,
-                                            Data::SyncConfig(_) | Data::RemotePowerAction(_)
-                                        );
+                                        let allowed = {
+                                            #[cfg(all(feature = "flutter", target_arch = "x86_64"))]
+                                            {
+                                                matches!(
+                                                    &data,
+                                                    Data::SyncConfig(_)
+                                                        | Data::RemotePowerAction(_)
+                                                        | Data::RemoteUpdate { .. }
+                                                )
+                                            }
+                                            #[cfg(not(all(
+                                                feature = "flutter",
+                                                target_arch = "x86_64"
+                                            )))]
+                                            {
+                                                matches!(
+                                                    &data,
+                                                    Data::SyncConfig(_)
+                                                        | Data::RemotePowerAction(_)
+                                                )
+                                            }
+                                        };
                                         #[cfg(target_os = "macos")]
                                         let allowed = matches!(&data, Data::SyncConfig(_));
                                         if allowed {
@@ -1257,6 +1283,36 @@ async fn handle(data: Data, stream: &mut Connection) {
                     }
                 }
             }
+        }
+        #[cfg(all(feature = "flutter", target_arch = "x86_64", target_os = "linux"))]
+        Data::RemoteUpdate {
+            version,
+            root,
+            path,
+        } => {
+            if !crate::server::Connection::is_permission_enabled_locally(
+                base::config::keys::OPTION_ENABLE_REMOTE_RESTART,
+            ) {
+                log::warn!("Rejected RemoteUpdate: disabled by local config");
+                allow_err!(
+                    stream
+                        .send(&Data::RemoteUpdateResult(Err(
+                            "远端已关闭远程重启/升级权限".into()
+                        )))
+                        .await
+                );
+                return;
+            }
+            let res = tokio::task::spawn_blocking(move || {
+                crate::updater::toolbox::remote::install_as_root(
+                    &version,
+                    std::path::Path::new(&root),
+                    std::path::Path::new(&path),
+                )
+            })
+            .await
+            .unwrap_or_else(|e| Err(format!("远程升级任务异常：{e}")));
+            allow_err!(stream.send(&Data::RemoteUpdateResult(res)).await);
         }
         #[cfg(windows)]
         Data::SyncWinCpuUsage(None) => {

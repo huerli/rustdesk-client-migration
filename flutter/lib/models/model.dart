@@ -116,6 +116,7 @@ class FfiModel with ChangeNotifier {
 
   var _inputBlocked = false;
   final _permissions = <String, bool>{};
+  final List<void Function(Map<String, dynamic>)> _remoteUpdateListeners = [];
   bool? _secure;
   bool? _direct;
   bool _touchMode = false;
@@ -147,6 +148,33 @@ class FfiModel with ChangeNotifier {
       _pi.tryGetDisplayIfNotAllDisplay()?.isOriginalResolution ?? false;
 
   Map<String, bool> get permissions => _permissions;
+
+  void addRemoteUpdateListener(void Function(Map<String, dynamic>) listener) {
+    if (!_remoteUpdateListeners.contains(listener)) {
+      _remoteUpdateListeners.add(listener);
+    }
+  }
+
+  void removeRemoteUpdateListener(
+      void Function(Map<String, dynamic>) listener) {
+    _remoteUpdateListeners.remove(listener);
+  }
+
+  void _handleRemoteUpdateEvent(Map<String, dynamic> evt) {
+    final raw = evt['data'];
+    if (raw is! String || raw.isEmpty) return;
+    try {
+      final parsed = json.decode(raw);
+      if (parsed is Map<String, dynamic>) {
+        for (final cb in List<void Function(Map<String, dynamic>)>.from(
+            _remoteUpdateListeners)) {
+          cb(parsed);
+        }
+      }
+    } catch (e) {
+      debugPrint('Failed to decode remote_update event: $e');
+    }
+  }
   setPermissions(Map<String, bool> permissions) {
     _permissions.clear();
     _permissions.addAll(permissions);
@@ -262,6 +290,7 @@ class FfiModel with ChangeNotifier {
     _androidDocumentPickerInterruptedConnection = false;
     resetRestartReconnectState();
     clearPermissions();
+    _remoteUpdateListeners.clear();
     waitForImageTimer?.cancel();
     timerScreenshot?.cancel();
   }
@@ -347,6 +376,8 @@ class FfiModel with ChangeNotifier {
         handleSyncPeerInfo(evt, sessionId, peerId);
       } else if (name == 'sync_platform_additions') {
         handlePlatformAdditions(evt, sessionId, peerId);
+      } else if (name == 'remote_update') {
+        _handleRemoteUpdateEvent(evt);
       } else if (name == 'connection_log') {
         parent.target?.connectionLogModel.add(evt['line'] ?? '');
       } else if (name == 'connection_ready') {
@@ -4624,6 +4655,14 @@ class PeerInfo with ChangeNotifier {
 
   bool get supportsSessionDisplay =>
       platformAdditions['session_virtual_display'] == true;
+
+  bool? get supportsRemoteUpdate =>
+      platformAdditions.containsKey('toolbox_remote_update')
+          ? platformAdditions['toolbox_remote_update'] == true
+          : null;
+
+  String get remoteUpdateUnsupportedReason =>
+      (platformAdditions['toolbox_remote_update_reason'] ?? '').toString();
 
   bool get isWayland => platformAdditions[kPlatformAdditionsIsWayland] == true;
   bool get isInstalled =>

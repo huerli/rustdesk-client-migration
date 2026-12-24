@@ -989,6 +989,10 @@ impl InvokeUiSession for FlutterHandler {
         )
     }
 
+    fn on_remote_update(&self, data: String) {
+        self.push_event("remote_update", &[("data", &data)], &[]);
+    }
+
     fn set_multiple_windows_session(&self, sessions: Vec<WindowsSession>) {
         let mut msg_vec = Vec::new();
         let mut sessions = sessions;

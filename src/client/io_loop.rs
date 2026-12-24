@@ -2555,6 +2555,9 @@ impl<T: InvokeUiSession> Remote<T> {
                             return false;
                         }
                     }
+                    Some(misc::Union::RemoteUpdate(payload)) => {
+                        self.handler.on_remote_update(payload);
+                    }
                     Some(misc::Union::Uac(uac)) => {
                         let keyboard = self.handler.server_keyboard_enabled.read().unwrap().clone();
                         #[cfg(feature = "flutter")]

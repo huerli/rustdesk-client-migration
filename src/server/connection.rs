@@ -507,6 +507,12 @@ pub struct Connection<'a> {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     terminal_user_token: Option<TerminalUserToken>,
     terminal_generic_service: Option<Box<GenericService>>,
+    #[cfg(all(
+        feature = "flutter",
+        target_arch = "x86_64",
+        any(windows, target_os = "linux")
+    ))]
+    remote_update: Option<crate::updater::toolbox::remote::RemoteUpdateHandle>,
 }
 
 impl ConnInner {
@@ -734,6 +740,12 @@ impl Connection<'_> {
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             terminal_user_token: None,
             terminal_generic_service: None,
+            #[cfg(all(
+                feature = "flutter",
+                target_arch = "x86_64",
+                any(windows, target_os = "linux")
+            ))]
+            remote_update: None,
             account_scopes: None,
             conn_audit_primary_auth: ConnAuditPrimaryAuth::None,
             conn_audit_two_factor: ConnAuditTwoFactor::None,
@@ -2138,6 +2150,35 @@ impl Connection<'_> {
         #[cfg(any(windows, target_os = "linux"))]
         if self.is_remote() && session_display::supported() {
             platform_additions.insert("session_virtual_display".into(), json!(true));
+        }
+        #[cfg(all(
+            feature = "flutter",
+            target_arch = "x86_64",
+            any(windows, target_os = "linux")
+        ))]
+        {
+            let (supported, reason) = crate::updater::toolbox::remote::capability();
+            platform_additions.insert("toolbox_remote_update".into(), json!(supported));
+            if !supported && !reason.is_empty() {
+                platform_additions.insert("toolbox_remote_update_reason".into(), json!(reason));
+            }
+        }
+        #[cfg(not(all(
+            feature = "flutter",
+            target_arch = "x86_64",
+            any(windows, target_os = "linux")
+        )))]
+        #[cfg(any(
+            target_os = "windows",
+            target_os = "linux",
+            target_os = "macos"
+        ))]
+        {
+            platform_additions.insert("toolbox_remote_update".into(), json!(false));
+            platform_additions.insert(
+                "toolbox_remote_update_reason".into(),
+                json!("当前远端平台暂不支持远程静默升级"),
+            );
         }
         #[cfg(target_os = "linux")]
         {
@@ -4348,6 +4389,41 @@ impl Connection<'_> {
                             }
                             #[cfg(target_os = "linux")]
                             Self::execute_linux_power_action(false).await;
+                        }
+                    }
+                    Some(misc::Union::RemoteUpdate(payload)) => {
+                        #[cfg(all(
+                            feature = "flutter",
+                            target_arch = "x86_64",
+                            any(windows, target_os = "linux")
+                        ))]
+                        {
+                            if self.authed_conn_type() == Some(AuthConnType::Remote)
+                                && self.restart
+                            {
+                                crate::updater::toolbox::remote::handle_request(
+                                    &payload,
+                                    self.inner.clone(),
+                                    &mut self.remote_update,
+                                );
+                            } else {
+                                let mut out = self.inner.clone();
+                                crate::updater::toolbox::remote::send_status(
+                                    &mut out,
+                                    json!({
+                                        "phase": "error",
+                                        "message": "远端权限不足（需要控制与远程重启权限）"
+                                    }),
+                                );
+                            }
+                        }
+                        #[cfg(not(all(
+                            feature = "flutter",
+                            target_arch = "x86_64",
+                            any(windows, target_os = "linux")
+                        )))]
+                        {
+                            let _ = payload;
                         }
                     }
                     #[cfg(windows)]

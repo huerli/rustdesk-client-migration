@@ -29,7 +29,8 @@ use base::message_proto::*;
 use scrap::camera;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use service::ServiceTmpl;
-use service::{EmptyExtraFieldService, GenericService, Service, Subscriber};
+use service::{EmptyExtraFieldService, GenericService, Service};
+pub(crate) use service::Subscriber;
 use video_service::VideoSource;
 
 use crate::ipc::Data;
