@@ -417,36 +417,57 @@ class MyTheme {
       shadowColor: Colors.transparent,
     ),
     dialogTheme: DialogTheme(
-      elevation: 18,
+      elevation: 16,
       backgroundColor: surfaceLight,
+      titleTextStyle: (isDesktop || isWebDesktop)
+          ? const TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+              color: Color(0xFF0F172A),
+            )
+          : null,
+      contentTextStyle: (isDesktop || isWebDesktop)
+          ? const TextStyle(
+              fontSize: 13,
+              color: Color(0xFF334155),
+              height: 1.45,
+            )
+          : null,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16.0),
+        borderRadius: BorderRadius.circular(
+            (isDesktop || isWebDesktop) ? 12.0 : 16.0),
         side: BorderSide(
           width: 1,
-          color: borderLight,
+          color: (isDesktop || isWebDesktop)
+              ? const Color(0xFFE2E8F0)
+              : borderLight,
         ),
       ),
     ),
     scrollbarTheme: scrollbarTheme,
     inputDecorationTheme: isDesktop
         ? InputDecorationTheme(
-            fillColor: Color(0xFFF7F9FC),
-            hintStyle: TextStyle(color: textMutedLight),
+            fillColor: const Color(0xFFF4F7FB),
+            hintStyle: const TextStyle(
+              fontSize: 12.5,
+              color: Color(0xFF94A3B8),
+            ),
             contentPadding:
-                EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
             filled: true,
             isDense: true,
             border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(10),
-              borderSide: BorderSide(color: borderLight),
+              borderRadius: BorderRadius.circular(7),
+              borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
             ),
             enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(10),
-              borderSide: BorderSide(color: borderLight),
+              borderRadius: BorderRadius.circular(7),
+              borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
             ),
             focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(10),
-              borderSide: BorderSide(color: accent, width: 1.5),
+              borderRadius: BorderRadius.circular(7),
+              borderSide:
+                  const BorderSide(color: Color(0xFF2563EB), width: 1.3),
             ),
           )
         : null,
@@ -501,33 +522,74 @@ class MyTheme {
         ? TextButtonThemeData(
             style: TextButton.styleFrom(
               splashFactory: NoSplash.splashFactory,
+              foregroundColor: const Color(0xFF334155),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              minimumSize: const Size(0, 32),
+              textStyle:
+                  const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(18.0),
+                borderRadius: BorderRadius.circular(7.0),
               ),
             ),
           )
         : mobileTextButtonTheme,
+    filledButtonTheme: (isDesktop || isWebDesktop)
+        ? FilledButtonThemeData(
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFF2563EB),
+              foregroundColor: Colors.white,
+              elevation: 0,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              minimumSize: const Size(0, 32),
+              textStyle:
+                  const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(7.0),
+              ),
+            ),
+          )
+        : null,
     elevatedButtonTheme: ElevatedButtonThemeData(
       style: ElevatedButton.styleFrom(
-        backgroundColor: MyTheme.accent,
+        backgroundColor: (isDesktop || isWebDesktop)
+            ? const Color(0xFF2563EB)
+            : MyTheme.accent,
         foregroundColor: Colors.white,
         elevation: 0,
-        padding: EdgeInsets.symmetric(horizontal: 18, vertical: 11),
-        textStyle: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+        padding: (isDesktop || isWebDesktop)
+            ? const EdgeInsets.symmetric(horizontal: 14, vertical: 8)
+            : const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
+        minimumSize: (isDesktop || isWebDesktop) ? const Size(0, 32) : null,
+        textStyle: TextStyle(
+            fontSize: (isDesktop || isWebDesktop) ? 12.5 : 14,
+            fontWeight: FontWeight.w600),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(10.0),
+          borderRadius: BorderRadius.circular(
+              (isDesktop || isWebDesktop) ? 7.0 : 10.0),
         ),
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
-        backgroundColor: grayBg,
-        foregroundColor: Colors.black87,
-        side: BorderSide(color: borderLight),
-        padding: EdgeInsets.symmetric(horizontal: 18, vertical: 11),
-        textStyle: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+        backgroundColor: (isDesktop || isWebDesktop) ? surfaceLight : grayBg,
+        foregroundColor: (isDesktop || isWebDesktop)
+            ? const Color(0xFF0F172A)
+            : Colors.black87,
+        side: BorderSide(
+          color: (isDesktop || isWebDesktop)
+              ? const Color(0xFFCBD5E1)
+              : borderLight,
+        ),
+        padding: (isDesktop || isWebDesktop)
+            ? const EdgeInsets.symmetric(horizontal: 13, vertical: 8)
+            : const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
+        minimumSize: (isDesktop || isWebDesktop) ? const Size(0, 32) : null,
+        textStyle: TextStyle(
+            fontSize: (isDesktop || isWebDesktop) ? 12.5 : 14,
+            fontWeight: FontWeight.w600),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(10.0),
+          borderRadius: BorderRadius.circular(
+              (isDesktop || isWebDesktop) ? 7.0 : 10.0),
         ),
       ),
     ),
@@ -574,35 +636,58 @@ class MyTheme {
     ),
     dialogTheme: DialogTheme(
       elevation: 18,
-      backgroundColor: surfaceDark,
+      backgroundColor: (isDesktop || isWebDesktop)
+          ? const Color(0xFF181E29)
+          : surfaceDark,
+      titleTextStyle: (isDesktop || isWebDesktop)
+          ? const TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+              color: Color(0xFFF1F5F9),
+            )
+          : null,
+      contentTextStyle: (isDesktop || isWebDesktop)
+          ? const TextStyle(
+              fontSize: 13,
+              color: Color(0xFFCBD5E1),
+              height: 1.45,
+            )
+          : null,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16.0),
+        borderRadius: BorderRadius.circular(
+            (isDesktop || isWebDesktop) ? 12.0 : 16.0),
         side: BorderSide(
           width: 1,
-          color: borderDark,
+          color: (isDesktop || isWebDesktop)
+              ? const Color(0xFF283040)
+              : borderDark,
         ),
       ),
     ),
     scrollbarTheme: scrollbarThemeDark,
     inputDecorationTheme: (isDesktop || isWebDesktop)
         ? InputDecorationTheme(
-            fillColor: Color(0xFF22262F),
-            hintStyle: TextStyle(color: textMutedDark),
+            fillColor: const Color(0xFF11151D),
+            hintStyle: const TextStyle(
+              fontSize: 12.5,
+              color: Color(0xFF64748B),
+            ),
             contentPadding:
-                EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
             filled: true,
             isDense: true,
             border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(10),
-              borderSide: BorderSide(color: borderDark),
+              borderRadius: BorderRadius.circular(7),
+              borderSide: const BorderSide(color: Color(0xFF374258)),
             ),
             enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(10),
-              borderSide: BorderSide(color: borderDark),
+              borderRadius: BorderRadius.circular(7),
+              borderSide: const BorderSide(color: Color(0xFF374258)),
             ),
             focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(10),
-              borderSide: BorderSide(color: accent, width: 1.5),
+              borderRadius: BorderRadius.circular(7),
+              borderSide:
+                  const BorderSide(color: Color(0xFF2563EB), width: 1.3),
             ),
           )
         : null,
@@ -652,38 +737,81 @@ class MyTheme {
         ? TextButtonThemeData(
             style: TextButton.styleFrom(
               splashFactory: NoSplash.splashFactory,
-              disabledForegroundColor: Colors.white70,
-              foregroundColor: Colors.white70,
+              disabledForegroundColor: Colors.white54,
+              foregroundColor: const Color(0xFFCBD5E1),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              minimumSize: const Size(0, 32),
+              textStyle:
+                  const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(18.0),
+                borderRadius: BorderRadius.circular(7.0),
               ),
             ),
           )
         : mobileTextButtonTheme,
+    filledButtonTheme: (isDesktop || isWebDesktop)
+        ? FilledButtonThemeData(
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFF2563EB),
+              foregroundColor: Colors.white,
+              elevation: 0,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              minimumSize: const Size(0, 32),
+              textStyle:
+                  const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(7.0),
+              ),
+            ),
+          )
+        : null,
     elevatedButtonTheme: ElevatedButtonThemeData(
       style: ElevatedButton.styleFrom(
-        backgroundColor: MyTheme.accent,
+        backgroundColor: (isDesktop || isWebDesktop)
+            ? const Color(0xFF2563EB)
+            : MyTheme.accent,
         foregroundColor: Colors.white,
         elevation: 0,
-        padding: EdgeInsets.symmetric(horizontal: 18, vertical: 11),
-        textStyle: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+        padding: (isDesktop || isWebDesktop)
+            ? const EdgeInsets.symmetric(horizontal: 14, vertical: 8)
+            : const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
+        minimumSize: (isDesktop || isWebDesktop) ? const Size(0, 32) : null,
+        textStyle: TextStyle(
+            fontSize: (isDesktop || isWebDesktop) ? 12.5 : 14,
+            fontWeight: FontWeight.w600),
         disabledForegroundColor: Colors.white70,
         disabledBackgroundColor: Colors.white10,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(10.0),
+          borderRadius: BorderRadius.circular(
+              (isDesktop || isWebDesktop) ? 7.0 : 10.0),
         ),
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
-        backgroundColor: Color(0xFF24252B),
-        side: BorderSide(color: borderDark, width: 1),
-        disabledForegroundColor: Colors.white70,
-        foregroundColor: Colors.white70,
-        padding: EdgeInsets.symmetric(horizontal: 18, vertical: 11),
-        textStyle: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+        backgroundColor: (isDesktop || isWebDesktop)
+            ? const Color(0xFF1E2533)
+            : const Color(0xFF24252B),
+        side: BorderSide(
+          color: (isDesktop || isWebDesktop)
+              ? const Color(0xFF374258)
+              : borderDark,
+          width: 1,
+        ),
+        disabledForegroundColor: Colors.white54,
+        foregroundColor: (isDesktop || isWebDesktop)
+            ? const Color(0xFFF1F5F9)
+            : Colors.white70,
+        padding: (isDesktop || isWebDesktop)
+            ? const EdgeInsets.symmetric(horizontal: 13, vertical: 8)
+            : const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
+        minimumSize: (isDesktop || isWebDesktop) ? const Size(0, 32) : null,
+        textStyle: TextStyle(
+            fontSize: (isDesktop || isWebDesktop) ? 12.5 : 14,
+            fontWeight: FontWeight.w600),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(10.0),
+          borderRadius: BorderRadius.circular(
+              (isDesktop || isWebDesktop) ? 7.0 : 10.0),
         ),
       ),
     ),
@@ -889,7 +1017,7 @@ Future<void> windowOnTop(int? id) async {
   }
 }
 
-typedef DialogBuilder = CustomAlertDialog Function(
+typedef DialogBuilder = Widget Function(
     StateSetter setState, void Function([dynamic]) close, BuildContext context);
 
 class Dialog<T> {
@@ -2776,6 +2904,11 @@ connect(BuildContext context, String id,
   final oldId = id;
   id = await bind.mainHandleRelayId(id: id);
   forceRelay = id != oldId || forceRelay;
+  final myId = trimID(await bind.mainGetMyId());
+  if (myId.isNotEmpty && trimID(id) == myId) {
+    showToast('当前设备不能连接自身');
+    return;
+  }
   assert(!(isFileTransfer && isTcpTunneling && isRDP),
       "more than one connect type");
 

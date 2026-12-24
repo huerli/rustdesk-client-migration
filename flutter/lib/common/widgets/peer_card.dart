@@ -136,34 +136,39 @@ class _PeerCardState extends State<_PeerCard>
   Widget gestureDetector({required Widget child}) {
     final PeerTabModel peerTabModel = Provider.of(context);
     final peer = super.widget.peer;
-    return GestureDetector(
-        // Web card actions have their own semantics; preserve pointer double-clicks.
-        excludeFromSemantics: isWebDesktop,
-        onSecondaryTapUp:
-            peer is AccountPeer && !peerTabModel.multiSelectionMode
-                ? (details) {
-                    final position = details.globalPosition;
-                    _menuPos = RelativeRect.fromLTRB(
-                        position.dx, position.dy, position.dx, position.dy);
-                    _showPeerMenu(peer.id);
-                  }
-                : null,
-        onDoubleTap: peerTabModel.multiSelectionMode
-            ? null
-            : () => widget.connect(context, _primaryConnectTarget(peer)),
-        onTap: () {
-          if (peerTabModel.multiSelectionMode) {
-            peerTabModel.select(peer);
-          } else {
-            if (isMobile) {
-              widget.connect(context, peer.id);
-            } else {
+    return Obx(() {
+      final isSelf = isLocalPeerId(peer.id);
+      return GestureDetector(
+          // Web card actions have their own semantics; preserve pointer double-clicks.
+          excludeFromSemantics: isWebDesktop,
+          onSecondaryTapUp:
+              peer is AccountPeer && !peerTabModel.multiSelectionMode
+                  ? (details) {
+                      final position = details.globalPosition;
+                      _menuPos = RelativeRect.fromLTRB(
+                          position.dx, position.dy, position.dx, position.dy);
+                      _showPeerMenu(peer.id);
+                    }
+                  : null,
+          onDoubleTap: (peerTabModel.multiSelectionMode || isSelf)
+              ? null
+              : () => widget.connect(context, _primaryConnectTarget(peer)),
+          onTap: () {
+            if (peerTabModel.multiSelectionMode) {
               peerTabModel.select(peer);
+            } else {
+              if (isMobile) {
+                if (!isSelf) {
+                  widget.connect(context, peer.id);
+                }
+              } else {
+                peerTabModel.select(peer);
+              }
             }
-          }
-        },
-        onLongPress: () => peerTabModel.select(peer),
-        child: child);
+          },
+          onLongPress: () => peerTabModel.select(peer),
+          child: child);
+    });
   }
 
   Widget _buildPortrait() {
@@ -592,6 +597,67 @@ class _PeerCardState extends State<_PeerCard>
     );
   }
 
+  Widget _buildSelfBadge(bool isDark) {
+    final bg = isDark ? const Color(0x2E2563EB) : const Color(0xFFEFF6FF);
+    final border = isDark ? const Color(0x663B82F6) : const Color(0xFFBFDBFE);
+    final fg = isDark ? const Color(0xFF93C5FD) : const Color(0xFF1D4ED8);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 5.5, vertical: 1),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(color: border, width: 1),
+      ),
+      child: Text(
+        '本机',
+        style: TextStyle(
+          fontSize: 10,
+          fontWeight: FontWeight.w700,
+          color: fg,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSelfDeviceIndicator(bool isDark, {double height = 30}) {
+    final bg = isDark ? const Color(0xFF131822) : const Color(0xFFF8FAFC);
+    final border = isDark ? const Color(0xFF283142) : const Color(0xFFE2E8F0);
+    final fg = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+    return Tooltip(
+      message: '当前设备不能连接自身',
+      child: Container(
+        height: height,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(7),
+          border: Border.all(color: border, width: 1),
+        ),
+        alignment: Alignment.center,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.laptop_windows_rounded, size: 13, color: fg),
+            const SizedBox(width: 5),
+            Flexible(
+              child: Text(
+                '当前设备',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: fg,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildDesktopTileOrList(BuildContext context, Peer peer) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
@@ -605,6 +671,7 @@ class _PeerCardState extends State<_PeerCard>
     final mutedColor =
         isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
 
+    final isSelf = isLocalPeerId(peer.id);
     final isList = peerCardUiType.value == PeerUiType.list;
     final firstIp = _firstIp(peer);
     final dotColor = peer.online
@@ -686,6 +753,10 @@ class _PeerCardState extends State<_PeerCard>
                             ),
                           ),
                         ),
+                        if (isSelf) ...[
+                          const SizedBox(width: 6),
+                          _buildSelfBadge(isDark),
+                        ],
                         if (peer is AccountPeer &&
                             subtitle != title &&
                             (!peer.mine ||
@@ -772,7 +843,9 @@ class _PeerCardState extends State<_PeerCard>
               ),
               if (isList && !hideListActions) ...[
                 const SizedBox(width: 8),
-                if (_desktopLan && !peer.online) ...[
+                if (isSelf)
+                  _buildSelfDeviceIndicator(isDark, height: 26)
+                else if (_desktopLan && !peer.online) ...[
                   ConstrainedBox(
                     constraints: BoxConstraints(
                       maxWidth: narrowList ? 84 : double.infinity,
@@ -846,6 +919,7 @@ class _PeerCardState extends State<_PeerCard>
     final onlineStatusColor =
         isDark ? const Color(0xFFE2E8F0) : const Color(0xFF334155);
 
+    final isSelf = isLocalPeerId(peer.id);
     final firstIp = _firstIp(peer);
     final dotColor = peer.online
         ? const Color(0xFF10B981)
@@ -860,7 +934,8 @@ class _PeerCardState extends State<_PeerCard>
             peer.hostname == title)
         ? peer.username
         : subtitle;
-    final isDirect = (_desktopLan || firstIp.isNotEmpty) && peer.online;
+    final isDirect =
+        !isSelf && (_desktopLan || firstIp.isNotEmpty) && peer.online;
     final cardBorderColor = _hover
         ? (isDirect ? primary : hoverBorderColor)
         : (isDirect ? directBorderColor : borderColor);
@@ -907,19 +982,29 @@ class _PeerCardState extends State<_PeerCard>
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Tooltip(
-                      message: title,
-                      waitDuration: const Duration(seconds: 1),
-                      child: Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          color: titleColor,
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Tooltip(
+                            message: title,
+                            waitDuration: const Duration(seconds: 1),
+                            child: Text(
+                              title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: titleColor,
+                              ),
+                            ),
+                          ),
                         ),
-                      ),
+                        if (isSelf) ...[
+                          const SizedBox(width: 6),
+                          _buildSelfBadge(isDark),
+                        ],
+                      ],
                     ),
                     const SizedBox(height: 1.5),
                     Tooltip(
@@ -1007,7 +1092,11 @@ class _PeerCardState extends State<_PeerCard>
           ),
           Row(
             children: [
-              if (_desktopLan && !peer.online) ...[
+              if (isSelf)
+                Expanded(
+                  child: _buildSelfDeviceIndicator(isDark, height: 30),
+                )
+              else if (_desktopLan && !peer.online) ...[
                 Expanded(
                   child: _PeerActionButton(
                     label: 'WOL',
@@ -1250,6 +1339,9 @@ abstract class BasePeerCard extends StatelessWidget {
   @protected
   Future<List<MenuEntryBase<String>>> _buildConnectionMenuItems(
       BuildContext context) async {
+    if (isLocalPeerId(peer.id)) {
+      return [];
+    }
     final List<MenuEntryBase<String>> menuItems = [
       _connectAction(context),
       _transferFileAction(context),
@@ -1884,10 +1976,13 @@ class RecentPeerCard extends BasePeerCard {
   Future<List<MenuEntryBase<String>>> _buildMenuItems(
       BuildContext context) async {
     final List favs = (await bind.mainGetFav()).toList();
+    final isSelf = isLocalPeerId(peer.id);
 
     final menuItems = await _buildConnectionMenuItems(context);
-    menuItems.add(MenuEntryDivider());
-    if (isWindows) {
+    if (menuItems.isNotEmpty) {
+      menuItems.add(MenuEntryDivider());
+    }
+    if (isWindows && !isSelf) {
       menuItems.add(_createShortCutAction(peer.id));
     }
     if (isMobile || isDesktop || isWebDesktop) {
@@ -1898,7 +1993,9 @@ class RecentPeerCard extends BasePeerCard {
     }
 
     if (!favs.contains(peer.id)) {
-      menuItems.add(_addFavAction(peer.id));
+      if (!isSelf) {
+        menuItems.add(_addFavAction(peer.id));
+      }
     } else {
       menuItems.add(_rmFavAction(peer.id, () async {}));
     }
@@ -1924,9 +2021,12 @@ class FavoritePeerCard extends BasePeerCard {
   @override
   Future<List<MenuEntryBase<String>>> _buildMenuItems(
       BuildContext context) async {
+    final isSelf = isLocalPeerId(peer.id);
     final menuItems = await _buildConnectionMenuItems(context);
-    menuItems.add(MenuEntryDivider());
-    if (isWindows) {
+    if (menuItems.isNotEmpty) {
+      menuItems.add(MenuEntryDivider());
+    }
+    if (isWindows && !isSelf) {
       menuItems.add(_createShortCutAction(peer.id));
     }
     if (isMobile || isDesktop || isWebDesktop) {
@@ -1961,9 +2061,14 @@ class DiscoveredPeerCard extends BasePeerCard {
   Future<List<MenuEntryBase<String>>> _buildMenuItems(
       BuildContext context) async {
     final List favs = (await bind.mainGetFav()).toList();
+    final isSelf = isLocalPeerId(peer.id);
 
     final menuItems = await _buildConnectionMenuItems(context);
-    if (isDesktop && peer.online && peer.lanAddresses.isNotEmpty) {
+    if (!isSelf &&
+        isDesktop &&
+        peer.online &&
+        peer.lanAddresses.isNotEmpty &&
+        menuItems.isNotEmpty) {
       final isDark = Theme.of(context).brightness == Brightness.dark;
       menuItems.insert(
         1,
@@ -1982,7 +2087,9 @@ class DiscoveredPeerCard extends BasePeerCard {
         ),
       );
     }
-    menuItems.add(MenuEntryDivider());
+    if (menuItems.isNotEmpty) {
+      menuItems.add(MenuEntryDivider());
+    }
     if (isDesktop && peer.lanAddresses.isNotEmpty) {
       menuItems.add(MenuEntryButton<String>(
         childBuilder: (TextStyle? style) => _buildMenuItemRow(
@@ -2000,13 +2107,17 @@ class DiscoveredPeerCard extends BasePeerCard {
         dismissOnClicked: true,
       ));
     }
-    menuItems.add(_wolAction(peer.id));
-    if (isWindows) {
+    if (!isSelf) {
+      menuItems.add(_wolAction(peer.id));
+    }
+    if (isWindows && !isSelf) {
       menuItems.add(_createShortCutAction(peer.id));
     }
 
     if (!favs.contains(peer.id)) {
-      menuItems.add(_addFavAction(peer.id));
+      if (!isSelf) {
+        menuItems.add(_addFavAction(peer.id));
+      }
     } else {
       menuItems.add(_rmFavAction(peer.id, () async {}));
     }
@@ -2032,9 +2143,12 @@ class AddressBookPeerCard extends BasePeerCard {
   @override
   Future<List<MenuEntryBase<String>>> _buildMenuItems(
       BuildContext context) async {
+    final isSelf = isLocalPeerId(peer.id);
     final menuItems = await _buildConnectionMenuItems(context);
-    menuItems.add(MenuEntryDivider());
-    if (isWindows) {
+    if (menuItems.isNotEmpty) {
+      menuItems.add(MenuEntryDivider());
+    }
+    if (isWindows && !isSelf) {
       menuItems.add(_createShortCutAction(peer.id));
     }
     if (gFFI.abModel.current.canWrite()) {
@@ -2181,22 +2295,25 @@ class AccountPeerCard extends BasePeerCard {
   Future<List<MenuEntryBase<String>>> _buildMenuItems(
       BuildContext context) async {
     final device = peer as AccountPeer;
+    final isSelf = isLocalPeerId(device.id);
     final favorites = await bind.mainGetFav();
     if (!context.mounted) return [];
     final windows = device.platform == kPeerPlatformWindows;
-    final items = <MenuEntryBase<String>>[
-      if (device.permits(1)) _connectAction(context),
-      if (device.permits(4)) _transferFileAction(context),
-      if (device.permits(8) && !isTerminalMenuHidden()) ...[
-        _terminalAction(context),
-        if (windows) _terminalRunAsAdminAction(context),
-      ],
-      if (device.permits(16) && !isTcpTunnelingMenuHidden()) ...[
-        if (device.platform != kPeerPlatformAndroid)
-          _tcpTunnelingAction(context),
-        if (isWindows && windows) _rdpAction(context, device.id),
-      ],
-    ];
+    final items = isSelf
+        ? <MenuEntryBase<String>>[]
+        : <MenuEntryBase<String>>[
+            if (device.permits(1)) _connectAction(context),
+            if (device.permits(4)) _transferFileAction(context),
+            if (device.permits(8) && !isTerminalMenuHidden()) ...[
+              _terminalAction(context),
+              if (windows) _terminalRunAsAdminAction(context),
+            ],
+            if (device.permits(16) && !isTcpTunnelingMenuHidden()) ...[
+              if (device.platform != kPeerPlatformAndroid)
+                _tcpTunnelingAction(context),
+              if (isWindows && windows) _rdpAction(context, device.id),
+            ],
+          ];
     MenuEntryButton<String> manage(
             String title, IconData icon, VoidCallback action,
             {bool destructive = false}) =>
@@ -2210,10 +2327,15 @@ class AccountPeerCard extends BasePeerCard {
             if (context.mounted) action();
           },
         );
-    return [
+    final hasManage = device.mine;
+    final showShortcut = isWindows && !isSelf;
+    final isFav = favorites.contains(device.id);
+    final showFav = !isSelf || isFav;
+    final menu = <MenuEntryBase<String>>[
       ...items,
-      if (items.isNotEmpty) MenuEntryDivider<String>(),
-      if (device.mine) ...[
+      if (items.isNotEmpty && (hasManage || showShortcut || showFav))
+        MenuEntryDivider<String>(),
+      if (hasManage) ...[
         manage('修改别名与标签', Icons.sell_outlined,
             () => deviceDialog(context, peer: device, edit: true)),
         manage('共享设置', Icons.share_outlined,
@@ -2221,13 +2343,21 @@ class AccountPeerCard extends BasePeerCard {
         manage('远程解绑', Icons.link_off_rounded,
             () => unbindAccountDevice(context, device),
             destructive: true),
-        MenuEntryDivider<String>(),
+        if (showShortcut || showFav) MenuEntryDivider<String>(),
       ],
-      if (isWindows) _createShortCutAction(device.id),
-      favorites.contains(device.id)
-          ? _rmFavAction(device.id, () async {})
-          : _addFavAction(device.id),
+      if (showShortcut) _createShortCutAction(device.id),
+      if (showFav)
+        isFav
+            ? _rmFavAction(device.id, () async {})
+            : _addFavAction(device.id),
     ];
+    if (menu.isEmpty) {
+      menu.add(manage('复制设备 ID', Icons.copy_rounded, () async {
+        await Clipboard.setData(ClipboardData(text: device.id));
+        showToast(translate('Copied'));
+      }));
+    }
+    return menu;
   }
 
   @override
@@ -2245,11 +2375,13 @@ class MyGroupPeerCard extends BasePeerCard {
   @override
   Future<List<MenuEntryBase<String>>> _buildMenuItems(
       BuildContext context) async {
+    final isSelf = isLocalPeerId(peer.id);
     final menuItems = await _buildConnectionMenuItems(context);
-    if (isWindows || gFFI.userModel.userName.isNotEmpty) {
+    if (menuItems.isNotEmpty &&
+        ((isWindows && !isSelf) || gFFI.userModel.userName.isNotEmpty)) {
       menuItems.add(MenuEntryDivider());
     }
-    if (isWindows) {
+    if (isWindows && !isSelf) {
       menuItems.add(_createShortCutAction(peer.id));
     }
     // menuItems.add(MenuEntryDivider());
@@ -2699,6 +2831,11 @@ void connectInPeerTab(BuildContext context, Peer peer, PeerTabIndex tab,
     bool isRDP = false,
     bool isTerminal = false,
     String loginMethod = ''}) async {
+  if (isLocalPeerId(peer.id) ||
+      (targetId != null && isLocalPeerId(targetId))) {
+    BotToast.showText(text: '当前设备不能连接自身');
+    return;
+  }
   if (peer is AccountPeer) {
     final scope = isFileTransfer
         ? 4

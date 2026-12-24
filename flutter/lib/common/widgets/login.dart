@@ -9,6 +9,7 @@ import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/models/user_model.dart';
 import 'package:flutter_hbb/models/account_devices.dart';
 import 'package:flutter_hbb/desktop/widgets/account_ownership.dart';
+import 'package:flutter_hbb/desktop/widgets/account_ui_kit.dart';
 import 'package:get/get.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -765,12 +766,13 @@ Future<bool?> _openLoginDialog({bool initialEnrollMode = false}) async {
   String? enrollTokenMsg;
   String? usernameMsg;
   String? passwordMsg;
+  var passwordVisible = false;
   var isInProgress = false;
   var provisionedServerChanged = false;
   var enrolledWithKey = false;
   final oidcAuth = _OidcAuthController();
   final curOP = oidcAuth.curOP;
-  // Track hover state for the close icon
+  // Track hover state for the close icon (mobile / non-desktop fallback)
   bool isCloseHovered = false;
 
   final loginOptions = [].obs;
@@ -1146,6 +1148,198 @@ Future<bool?> _openLoginDialog({bool initialEnrollMode = false}) async {
         trimTrailingSlash(apiServerCtrl.text) != initialSelfHostedApi;
     final offerBinding = isDesktop && (!initiallyBound || apiChanged);
 
+    if (isDesktop) {
+      final p = DesktopUiPalette.of(context);
+      return DesktopDialogShell(
+        icon: enrollMode ? Icons.vpn_key_outlined : Icons.person_outline_rounded,
+        title: enrollMode ? '部署码 / Key 接入' : translate('Login'),
+        subtitle: enrollMode
+            ? '通过 API 服务器分配的短码或批量令牌自动配置并绑定本机'
+            : '登录账户以同步设备列表，或自动获取自建服务器配置',
+        width: 430,
+        loading: isInProgress,
+        onClose: onDialogCancel,
+        body: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (canEnrollWithKey) ...[
+              DesktopSegmentedTabs<bool>(
+                value: enrollMode,
+                expand: true,
+                enabled: !isInProgress,
+                options: const [
+                  DesktopSegmentOption(
+                    false,
+                    '账户登录',
+                    icon: Icons.person_outline_rounded,
+                  ),
+                  DesktopSegmentOption(
+                    true,
+                    '部署码 / Key 接入',
+                    icon: Icons.vpn_key_outlined,
+                  ),
+                ],
+                onChanged: (next) => setState(() => enrollMode = next),
+              ),
+              const SizedBox(height: 14),
+            ],
+            DesktopFieldLabel(translate('API Server')),
+            TextField(
+              controller: apiServerCtrl,
+              enabled: !isInProgress,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontFamily: 'Consolas',
+                color: p.title,
+              ),
+              decoration: desktopInputDecoration(
+                context,
+                hintText: 'http://服务器:21114 或 https://域名',
+                errorText: apiServerMsg,
+                prefixIcon:
+                    Icon(Icons.cloud_outlined, size: 16, color: p.muted),
+              ),
+            ).workaroundFreezeLinuxMint(),
+            const SizedBox(height: 11),
+            if (enrollMode) ...[
+              const DesktopFieldLabel('部署码 / Key'),
+              TextField(
+                controller: enrollTokenCtrl,
+                enabled: !isInProgress,
+                autofocus: initialSelfHostedApi.isNotEmpty,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontFamily: 'Consolas',
+                  color: p.title,
+                ),
+                onSubmitted: (_) => onEnroll(),
+                decoration: desktopInputDecoration(
+                  context,
+                  hintText: 'RD-XXXX-XXXX 或 rdt_...',
+                  errorText: enrollTokenMsg,
+                  prefixIcon:
+                      Icon(Icons.vpn_key_outlined, size: 16, color: p.muted),
+                ),
+              ).workaroundFreezeLinuxMint(),
+              const SizedBox(height: 10),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+                decoration: BoxDecoration(
+                  color: p.primaryBg,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: p.primaryBorder, width: 1),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(top: 1),
+                      child: Icon(Icons.info_outline_rounded,
+                          size: 14.5, color: p.primaryFg),
+                    ),
+                    const SizedBox(width: 7),
+                    Expanded(
+                      child: Text(
+                        '接入后将自动从 API 服务器获取 ID 服务器与公钥，并完成本机归属绑定。',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: p.body,
+                          height: 1.4,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              DesktopButton(
+                label: '接入并绑定',
+                icon: Icons.check_circle_outline_rounded,
+                variant: DesktopButtonVariant.primary,
+                height: 36,
+                expand: true,
+                onPressed: isInProgress ? null : onEnroll,
+              ),
+            ] else ...[
+              if (!hideAccountPasswordLogin) ...[
+                DesktopFieldLabel(translate(DialogTextField.kUsernameTitle)),
+                TextField(
+                  controller: username,
+                  focusNode: userFocusNode,
+                  enabled: !isInProgress,
+                  style: TextStyle(fontSize: 13, color: p.title),
+                  onSubmitted: (_) => onLogin(),
+                  decoration: desktopInputDecoration(
+                    context,
+                    hintText: translate(DialogTextField.kUsernameTitle),
+                    errorText: usernameMsg,
+                    prefixIcon: Icon(Icons.account_circle_outlined,
+                        size: 16, color: p.muted),
+                  ),
+                ).workaroundFreezeLinuxMint(),
+                const SizedBox(height: 11),
+                DesktopFieldLabel(translate(DialogTextField.kPasswordTitle)),
+                TextField(
+                  controller: password,
+                  enabled: !isInProgress,
+                  obscureText: !passwordVisible,
+                  style: TextStyle(fontSize: 13, color: p.title),
+                  onSubmitted: (_) => onLogin(),
+                  decoration: desktopInputDecoration(
+                    context,
+                    hintText: translate('Enter your password'),
+                    errorText: passwordMsg,
+                    prefixIcon:
+                        Icon(Icons.lock_outline_rounded, size: 16, color: p.muted),
+                    suffixIcon: IconButton(
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(
+                        minWidth: 32,
+                        minHeight: 32,
+                      ),
+                      icon: Icon(
+                        passwordVisible
+                            ? Icons.visibility_outlined
+                            : Icons.visibility_off_outlined,
+                        size: 16,
+                        color: p.muted,
+                      ),
+                      onPressed: () =>
+                          setState(() => passwordVisible = !passwordVisible),
+                    ),
+                  ),
+                ).workaroundFreezeLinuxMint(),
+                if (offerBinding) ...[
+                  const SizedBox(height: 11),
+                  DesktopCheckboxRow(
+                    value: bindAfterLogin,
+                    label: '登录后同时将本机绑定到该账户',
+                    onChanged: isInProgress
+                        ? null
+                        : (value) => setState(() => bindAfterLogin = value),
+                  ),
+                ],
+                const SizedBox(height: 14),
+                Obx(() => DesktopButton(
+                      label: translate('Login'),
+                      icon: Icons.login_rounded,
+                      variant: DesktopButtonVariant.primary,
+                      height: 36,
+                      expand: true,
+                      onPressed: curOP.value.isEmpty && !isInProgress
+                          ? onLogin
+                          : null,
+                    )),
+              ],
+              thirdAuthWidget(),
+            ],
+          ],
+        ),
+      );
+    }
+
     return CustomAlertDialog(
       title: title,
       titlePadding: titlePadding,
@@ -1300,6 +1494,7 @@ Future<bool?> verificationCodeDialog(
   String? errorText;
 
   final code = TextEditingController();
+  final emailCtrl = TextEditingController(text: user?.email ?? '');
 
   final res = await gFFI.dialogManager.show<bool>((setState, close, context) {
     void onVerify() async {
@@ -1387,7 +1582,7 @@ Future<bool?> verificationCodeDialog(
                   decoration: InputDecoration(
                       labelText: "Email", prefixIcon: Icon(Icons.email)),
                   readOnly: true,
-                  controller: TextEditingController(text: user?.email),
+                  controller: emailCtrl,
                 ).workaroundFreezeLinuxMint()),
             isEmailVerification ? const SizedBox(height: 8) : const Offstage(),
             codeField,
@@ -1416,6 +1611,11 @@ Future<bool?> verificationCodeDialog(
           dialogButton("Cancel", onPressed: close, isOutline: true),
           dialogButton("Verify", onPressed: getOnSubmit()),
         ]);
+  }).whenComplete(() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      code.dispose();
+      emailCtrl.dispose();
+    });
   });
   // For verification code, desktop update other models in login dialog, mobile need to close login dialog first,
   // otherwise the soft keyboard will jump out on each key press, so mobile update in verification code dialog.
@@ -1431,6 +1631,33 @@ void logOutConfirmDialog() {
     submit() {
       close();
       gFFI.userModel.logOut();
+    }
+
+    if (isDesktop) {
+      final p = DesktopUiPalette.of(context);
+      return DesktopDialogShell(
+        icon: Icons.logout_rounded,
+        title: translate('Logout'),
+        destructiveHeader: true,
+        width: 400,
+        onClose: close,
+        body: Text(
+          translate('logout_tip'),
+          style: TextStyle(fontSize: 13, color: p.body, height: 1.5),
+        ),
+        actions: [
+          DesktopButton(
+            label: translate('Cancel'),
+            variant: DesktopButtonVariant.secondary,
+            onPressed: close,
+          ),
+          DesktopButton(
+            label: translate('OK'),
+            variant: DesktopButtonVariant.danger,
+            onPressed: submit,
+          ),
+        ],
+      );
     }
 
     return CustomAlertDialog(

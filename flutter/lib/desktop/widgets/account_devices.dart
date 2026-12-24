@@ -14,6 +14,7 @@ import '../../models/account_devices.dart';
 import '../../models/peer_model.dart';
 import '../../models/peer_tab_model.dart';
 import '../../models/platform_model.dart';
+import 'account_ui_kit.dart';
 import 'device_dialogs.dart';
 
 class AccountDevices extends StatelessWidget {
@@ -398,23 +399,65 @@ Widget _onlinePill(int count, bool dark) {
 }
 
 Widget _emptyPanel(BuildContext context, String message, {bool login = false}) {
-  final theme = Theme.of(context);
-  final dark = theme.brightness == Brightness.dark;
-  final muted = dark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+  final p = DesktopUiPalette.of(context);
   return Container(
       alignment: Alignment.center,
+      padding: const EdgeInsets.all(24),
       decoration: BoxDecoration(
-          color: dark ? const Color(0xFF131822) : const Color(0xFFF8FAFC),
+          color: p.subtleSurface,
           borderRadius: BorderRadius.circular(10),
-          border: Border.all(
-              color: dark ? const Color(0xFF262F40) : const Color(0xFFE2E8F0))),
+          border: Border.all(color: p.border)),
       child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Icon(login ? Icons.person_outline : Icons.devices_outlined,
-            size: 28, color: muted),
-        const SizedBox(height: 8),
-        if (login)
-          OutlinedButton(onPressed: loginDialog, child: Text(message))
-        else
-          Text(message, style: TextStyle(color: muted, fontSize: 13)),
+        Container(
+          width: 44,
+          height: 44,
+          decoration: BoxDecoration(
+            color: p.primaryBg,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: p.primaryBorder),
+          ),
+          alignment: Alignment.center,
+          child: Icon(
+            login ? Icons.person_outline_rounded : Icons.devices_outlined,
+            size: 22,
+            color: p.primaryFg,
+          ),
+        ),
+        const SizedBox(height: 10),
+        Text(
+          message,
+          style: TextStyle(
+            color: p.title,
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        if (login) ...[
+          const SizedBox(height: 4),
+          Text(
+            '支持通过账户密码或自建 API 分配的部署码 / Key 快速接入',
+            style: TextStyle(color: p.muted, fontSize: 12),
+          ),
+          const SizedBox(height: 14),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            alignment: WrapAlignment.center,
+            children: [
+              DesktopButton(
+                label: '登录账户',
+                icon: Icons.login_rounded,
+                variant: DesktopButtonVariant.primary,
+                onPressed: () => loginDialog(),
+              ),
+              DesktopButton(
+                label: '部署码 / Key 接入',
+                icon: Icons.vpn_key_outlined,
+                variant: DesktopButtonVariant.softPrimary,
+                onPressed: () => loginDialog(initialEnrollMode: true),
+              ),
+            ],
+          ),
+        ],
       ]));
 }

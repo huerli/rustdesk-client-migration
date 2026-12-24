@@ -47,6 +47,32 @@ class AccountPeer extends Peer {
 
 String get accountToken => bind.mainGetLocalOption(key: 'access_token');
 
+String normalizePeerId(String id) {
+  var cleaned = id.replaceAll(RegExp(r'\s'), '');
+  if (cleaned.endsWith('/r') || cleaned.endsWith(r'\r')) {
+    cleaned = cleaned.substring(0, cleaned.length - 2);
+  }
+  return cleaned;
+}
+
+String currentLocalPeerId() {
+  final fromOwnership = normalizePeerId(localOwnership.id.value);
+  if (fromOwnership.isNotEmpty) return fromOwnership;
+  final fromServer = normalizePeerId(gFFI.serverModel.serverId.text);
+  final placeholder = normalizePeerId(translate('Generating ...'));
+  if (fromServer.isNotEmpty && fromServer != placeholder) {
+    return fromServer;
+  }
+  return '';
+}
+
+bool isLocalPeerId(String peerId) {
+  final target = normalizePeerId(peerId);
+  if (target.isEmpty) return false;
+  final local = currentLocalPeerId();
+  return local.isNotEmpty && target == local;
+}
+
 String trimTrailingSlash(String url) =>
     url.trim().replaceFirst(RegExp(r'/+$'), '');
 
