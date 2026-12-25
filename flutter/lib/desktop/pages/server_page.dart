@@ -35,6 +35,8 @@ import '../../models/server_model.dart';
 const MethodChannel _kLinuxHostChannel =
     MethodChannel('org.rustdesk.rustdesk/host');
 
+bool get _supportsCmStatusBar => isLinux || isWindows;
+
 Future<void> _startCmWindowDragging() async {
   markCmWindowMovedByUser();
   if (isLinux) {
@@ -200,7 +202,7 @@ class _DesktopServerPageState extends State<DesktopServerPage>
 
   @override
   void onWindowClose() {
-    if (isLinux) {
+    if (_supportsCmStatusBar) {
       _kLinuxHostChannel.invokeMethod('clearCmStatusBar').catchError((_) {});
     }
     // Other platforms keep the old behaviour exactly: the ambiguity this guards against is a
@@ -308,7 +310,7 @@ class ConnectionManagerState extends State<ConnectionManager>
         if (!mounted) return;
         client.unreadChatMessageCount.value = 0;
         gFFI.chatModel.showChatPage(MessageKey(client.peerId, client.id));
-        if (isLinux) {
+        if (_supportsCmStatusBar) {
           _pushLinuxTopBarState();
         }
       });
@@ -334,7 +336,7 @@ class ConnectionManagerState extends State<ConnectionManager>
     gFFI.serverModel.updateClientState();
     WidgetsBinding.instance.addObserver(this);
 
-    if (isLinux) {
+    if (_supportsCmStatusBar) {
       _kLinuxHostChannel.setMethodCallHandler(_handleLinuxHostChannelCall);
       gFFI.serverModel.addListener(_onModelChangedForTopBar);
       gFFI.chatModel.addListener(_onModelChangedForTopBar);
@@ -350,10 +352,10 @@ class ConnectionManagerState extends State<ConnectionManager>
       final hasAuthorizedActive =
           gFFI.serverModel.clients.any((c) => c.authorized && !c.disconnected);
       if (hasAuthorizedActive) {
-        if (isLinux) {
+        if (_supportsCmStatusBar) {
           _pushLinuxTopBarState();
         }
-        if (!isLinux || gFFI.serverModel.shouldShowCmWindow) {
+        if (!_supportsCmStatusBar || gFFI.serverModel.shouldShowCmWindow) {
           setState(() {});
         }
       }
@@ -373,7 +375,7 @@ class ConnectionManagerState extends State<ConnectionManager>
 
   @override
   void dispose() {
-    if (isLinux) {
+    if (_supportsCmStatusBar) {
       _kLinuxHostChannel.setMethodCallHandler(null);
       gFFI.serverModel.removeListener(_onModelChangedForTopBar);
       gFFI.chatModel.removeListener(_onModelChangedForTopBar);
@@ -550,7 +552,7 @@ class ConnectionManagerState extends State<ConnectionManager>
   }
 
   void _onModelChangedForTopBar() {
-    if (!mounted || !isLinux) return;
+    if (!mounted || !_supportsCmStatusBar) return;
     _pushLinuxTopBarState();
   }
 
@@ -662,7 +664,9 @@ class ConnectionManagerState extends State<ConnectionManager>
       final available = call.arguments == true;
       final serverModel = gFFI.serverModel;
       serverModel.setCmDockedInTopBar(available);
-      setCmWindowTopRightAnchor(available);
+      if (isLinux) {
+        setCmWindowTopRightAnchor(available);
+      }
       if (available) {
         if (!serverModel.shouldShowCmWindow) {
           await hideCmWindow();
@@ -1021,7 +1025,7 @@ class ConnectionManagerState extends State<ConnectionManager>
   }
 
   void _pushLinuxTopBarState() {
-    if (!isLinux || !mounted) return;
+    if (!_supportsCmStatusBar || !mounted) return;
     if (_topBarPushInFlight) {
       _topBarPushPending = true;
       return;
@@ -1862,7 +1866,7 @@ class ConnectionManagerState extends State<ConnectionManager>
                     _CmIconButton(
                       size: 26,
                       borderRadius: 6,
-                      icon: gFFI.serverModel.cmDockedInTopBar
+                      icon: gFFI.serverModel.cmDockedInTopBar && !isWindows
                           ? Icons.keyboard_arrow_up_rounded
                           : Icons.keyboard_arrow_down_rounded,
                       iconSize: 16,
@@ -2111,7 +2115,7 @@ class ConnectionManagerState extends State<ConnectionManager>
                       setState(() {
                         item.setEnabled(next);
                       });
-                      if (isLinux) {
+                      if (_supportsCmStatusBar) {
                         _pushLinuxTopBarState();
                       }
                     }

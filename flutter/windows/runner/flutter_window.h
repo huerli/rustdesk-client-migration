@@ -2,17 +2,21 @@
 #define RUNNER_FLUTTER_WINDOW_H_
 
 #include <flutter/dart_project.h>
+#include <flutter/encodable_value.h>
 #include <flutter/flutter_view_controller.h>
+#include <flutter/method_channel.h>
 
 #include <memory>
 
+#include "cm_status_bar.h"
 #include "win32_window.h"
 
 // A window that does nothing but host a Flutter view.
 class FlutterWindow : public Win32Window {
  public:
   // Creates a new FlutterWindow hosting a Flutter view running |project|.
-  explicit FlutterWindow(const flutter::DartProject& project);
+  explicit FlutterWindow(const flutter::DartProject& project,
+                         bool is_cm_page = false);
   virtual ~FlutterWindow();
 
  protected:
@@ -28,6 +32,10 @@ class FlutterWindow : public Win32Window {
 
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
+
+  bool is_cm_page_ = false;
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> host_channel_;
+  std::unique_ptr<CmStatusBar> cm_status_bar_;
 
   // Whether the engine has generated its first frame. Note that a generated
   // frame is not necessarily presented: the resize synchronization may reject

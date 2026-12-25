@@ -82,8 +82,9 @@ void ForceChildRefresh(HWND child) {
 
 }  // namespace
 
-FlutterWindow::FlutterWindow(const flutter::DartProject& project)
-    : project_(project) {}
+FlutterWindow::FlutterWindow(const flutter::DartProject& project,
+                             bool is_cm_page)
+    : project_(project), is_cm_page_(is_cm_page) {}
 
 FlutterWindow::~FlutterWindow() {}
 
@@ -104,19 +105,27 @@ bool FlutterWindow::OnCreate() {
   }
   RegisterPlugins(flutter_controller_->engine());
 
-  flutter::MethodChannel<> channel(
-    flutter_controller_->engine()->messenger(),
-    "org.rustdesk.rustdesk/host",
-    &flutter::StandardMethodCodec::GetInstance());
+  host_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(),
+          "org.rustdesk.rustdesk/host",
+          &flutter::StandardMethodCodec::GetInstance());
 
-  channel.SetMethodCallHandler(
-    [](const flutter::MethodCall<>& call, std::unique_ptr<flutter::MethodResult<>> result) {
+  if (is_cm_page_) {
+    cm_status_bar_ =
+        std::make_unique<CmStatusBar>(GetHandle(), host_channel_.get());
+  }
+
+  host_channel_->SetMethodCallHandler(
+    [this](const flutter::MethodCall<flutter::EncodableValue>& call,
+           std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
       if (call.method_name() == "bumpMouse") {
         auto arguments = call.arguments();
 
         int dx = 0, dy = 0;
 
-        if (std::holds_alternative<flutter::EncodableMap>(*arguments)) {
+        if (arguments != nullptr &&
+            std::holds_alternative<flutter::EncodableMap>(*arguments)) {
           auto argsMap = std::get<flutter::EncodableMap>(*arguments);
 
           auto dxIt = argsMap.find(flutter::EncodableValue("dx"));
@@ -128,7 +137,8 @@ bool FlutterWindow::OnCreate() {
           if ((dyIt != argsMap.end()) && std::holds_alternative<int>(dyIt->second)) {
             dy = std::get<int>(dyIt->second);
           }
-        } else if (std::holds_alternative<flutter::EncodableList>(*arguments)) {
+        } else if (arguments != nullptr &&
+                   std::holds_alternative<flutter::EncodableList>(*arguments)) {
           auto argsList = std::get<flutter::EncodableList>(*arguments);
 
           if ((argsList.size() >= 1) && std::holds_alternative<int>(argsList[0])) {
@@ -142,6 +152,26 @@ bool FlutterWindow::OnCreate() {
         bool succeeded = Win32Desktop::BumpMouse(dx, dy);
 
         result->Success(succeeded);
+      } else if (call.method_name() == "initCmStatusBar") {
+        if (cm_status_bar_) {
+          cm_status_bar_->HandleInit(std::move(result));
+        } else {
+          result->Success(flutter::EncodableValue(false));
+        }
+      } else if (call.method_name() == "updateCmStatusBar") {
+        if (cm_status_bar_) {
+          cm_status_bar_->HandleUpdate(call.arguments(), std::move(result));
+        } else {
+          result->Success(flutter::EncodableValue(false));
+        }
+      } else if (call.method_name() == "clearCmStatusBar") {
+        if (cm_status_bar_) {
+          cm_status_bar_->HandleClear(std::move(result));
+        } else {
+          result->Success(flutter::EncodableValue(true));
+        }
+      } else {
+        result->NotImplemented();
       }
     });
 
@@ -166,6 +196,11 @@ bool FlutterWindow::OnCreate() {
 
 void FlutterWindow::OnDestroy() {
   KillTimer(GetHandle(), kForceRedrawTimerId);
+  cm_status_bar_.reset();
+  if (host_channel_) {
+    host_channel_->SetMethodCallHandler(nullptr);
+    host_channel_.reset();
+  }
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -185,6 +220,11 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     if (result) {
       return *result;
     }
+  }
+
+  if (cm_status_bar_ &&
+      cm_status_bar_->HandleWindowMessage(hwnd, message, wparam, lparam)) {
+    return 0;
   }
 
   switch (message) {

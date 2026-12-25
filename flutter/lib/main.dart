@@ -295,10 +295,12 @@ void runConnectionManagerScreen() async {
   );
   final hide = (await bind.cmGetConfig(name: "hide_cm")) == 'true';
   gFFI.serverModel.hideCm = hide;
-  if (isLinux) {
+  if (isLinux || isWindows) {
     final docked = await initLinuxCmStatusBar();
     gFFI.serverModel.setCmDockedInTopBar(docked);
-    setCmWindowTopRightAnchor(docked);
+    if (isLinux) {
+      setCmWindowTopRightAnchor(docked);
+    }
   }
   if (!gFFI.serverModel.shouldShowCmWindow) {
     await hideCmWindow(isStartup: true);
@@ -311,7 +313,7 @@ void runConnectionManagerScreen() async {
 }
 
 Future<bool> initLinuxCmStatusBar() async {
-  if (!isLinux) return false;
+  if (!isLinux && !isWindows) return false;
   try {
     const channel = MethodChannel('org.rustdesk.rustdesk/host');
     return await channel.invokeMethod<bool>('initCmStatusBar') == true;
@@ -326,25 +328,32 @@ bool _isCmReadyToShow = false;
 showCmWindow({bool isStartup = false, bool forceRestore = false}) async {
   if (isStartup) {
     final targetSize = currentCmTargetWindowSize;
-    WindowOptions windowOptions =
-        getHiddenTitleBarWindowOptions(size: targetSize, alwaysOnTop: true);
+    WindowOptions windowOptions = getHiddenTitleBarWindowOptions(
+        size: targetSize, alwaysOnTop: true, skipTaskbar: true);
     await windowManager.waitUntilReadyToShow(windowOptions, null);
     await windowManager.setMinimumSize(const Size(180, 36));
     bind.mainHideDock();
     await applyCmWindowBounds(targetSize);
     await Future.wait([windowManager.show(), windowManager.setOpacity(1)]);
+    if (isWindows) {
+      await windowManager.setSkipTaskbar(true);
+    }
     windowOnTop(null);
     _isCmReadyToShow = true;
   } else if (_isCmReadyToShow) {
     final hiddenByOpacity = await windowManager.getOpacity() != 1;
-    final hiddenByVisibility =
-        isLinux && gFFI.serverModel.cmDockedInTopBar && !(await windowManager.isVisible());
+    final hiddenByVisibility = (isLinux || isWindows) &&
+        gFFI.serverModel.cmDockedInTopBar &&
+        !(await windowManager.isVisible());
     final minimized = forceRestore ? await windowManager.isMinimized() : false;
     if (hiddenByOpacity || hiddenByVisibility || minimized) {
       if (minimized || await windowManager.isMinimized()) {
         await windowManager.restore();
       }
       await windowManager.show();
+      if (isWindows) {
+        await windowManager.setSkipTaskbar(true);
+      }
       await applyCmWindowBounds(currentCmTargetWindowSize);
       await windowManager.setOpacity(1);
       if (forceRestore) {
@@ -356,10 +365,11 @@ showCmWindow({bool isStartup = false, bool forceRestore = false}) async {
 }
 
 hideCmWindow({bool isStartup = false}) async {
-  final dockHidden = isLinux && gFFI.serverModel.cmDockedInTopBar;
+  final dockHidden =
+      (isLinux || isWindows) && gFFI.serverModel.cmDockedInTopBar;
   if (isStartup) {
     WindowOptions windowOptions = getHiddenTitleBarWindowOptions(
-        size: currentCmTargetWindowSize, alwaysOnTop: true);
+        size: currentCmTargetWindowSize, alwaysOnTop: true, skipTaskbar: true);
     windowManager.setOpacity(0);
     await windowManager.waitUntilReadyToShow(windowOptions, null);
     await windowManager.setMinimumSize(const Size(180, 36));
@@ -434,7 +444,8 @@ WindowOptions getHiddenTitleBarWindowOptions(
     {bool isMainWindow = false,
     Size? size,
     bool center = false,
-    bool? alwaysOnTop}) {
+    bool? alwaysOnTop,
+    bool skipTaskbar = false}) {
   var defaultTitleBarStyle = TitleBarStyle.hidden;
   // we do not hide titlebar on win7 because of the frame overflow.
   if (kUseCompatibleUiMode) {
@@ -444,7 +455,7 @@ WindowOptions getHiddenTitleBarWindowOptions(
     size: size,
     center: center,
     backgroundColor: (isMacOS && isMainWindow) ? null : Colors.transparent,
-    skipTaskbar: false,
+    skipTaskbar: skipTaskbar,
     titleBarStyle: defaultTitleBarStyle,
     alwaysOnTop: alwaysOnTop,
   );
