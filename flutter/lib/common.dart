@@ -2231,7 +2231,9 @@ String translate(String name) {
 // sciter: Does not have the function, but it should be kept the same.
 bool option2bool(String option, String value) {
   bool res;
-  if (option.startsWith("enable-")) {
+  if (option == kOptionEnableTcpPunch) {
+    res = value == "Y";
+  } else if (option.startsWith("enable-")) {
     res = value != "N";
   } else if (option.startsWith("allow-") ||
       option == kOptionStopService ||
@@ -2248,6 +2250,7 @@ bool option2bool(String option, String value) {
 String bool2option(String option, bool b) {
   String res;
   if (option.startsWith('enable-') &&
+      option != kOptionEnableTcpPunch &&
       option != kOptionEnableUdpPunch &&
       option != kOptionEnableIpv4SymPunch &&
       option != kOptionEnableIpv6Punch &&

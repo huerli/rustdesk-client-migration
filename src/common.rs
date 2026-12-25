@@ -1405,10 +1405,7 @@ pub fn is_relay_disabled_by_empty_config() -> bool {
 }
 
 pub fn get_tcp_punch_enabled() -> bool {
-    config::option2bool(
-        keys::OPTION_ENABLE_TCP_PUNCH,
-        &get_local_option(keys::OPTION_ENABLE_TCP_PUNCH),
-    )
+    get_local_option(keys::OPTION_ENABLE_TCP_PUNCH) == "Y"
 }
 
 pub fn get_udp_punch_enabled() -> bool {
