@@ -1,4 +1,6 @@
-platform :osx, '10.14'
+deploy_target = ENV['MACOSX_DEPLOYMENT_TARGET']
+deploy_target = '10.14' if deploy_target.nil? || deploy_target.empty?
+platform :osx, deploy_target
 
 # CocoaPods analytics sends network stats synchronously affecting flutter build latency.
 ENV['COCOAPODS_DISABLE_STATS'] = 'true'
@@ -36,5 +38,10 @@ end
 post_install do |installer|
   installer.pods_project.targets.each do |target|
     flutter_additional_macos_build_settings(target)
+    if ENV['MACOSX_DEPLOYMENT_TARGET'] && !ENV['MACOSX_DEPLOYMENT_TARGET'].empty?
+      target.build_configurations.each do |config|
+        config.build_settings['MACOSX_DEPLOYMENT_TARGET'] = ENV['MACOSX_DEPLOYMENT_TARGET']
+      end
+    end
   end
 end

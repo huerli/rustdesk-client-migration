@@ -2776,7 +2776,10 @@ pub fn main_get_printer_names() -> SyncReturn<String> {
 }
 
 pub fn main_get_common(key: String) -> String {
-    #[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
+    #[cfg(any(
+        all(target_arch = "x86_64", any(windows, target_os = "linux")),
+        all(target_os = "macos", any(target_arch = "aarch64", target_arch = "x86_64"))
+    ))]
     if let Some(result) = crate::updater::toolbox::get(&key) {
         return result;
     }

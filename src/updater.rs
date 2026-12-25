@@ -1,6 +1,12 @@
 mod artifact;
 mod download;
-#[cfg(all(feature = "flutter", target_arch = "x86_64", any(windows, target_os = "linux")))]
+#[cfg(all(
+    feature = "flutter",
+    any(
+        all(target_arch = "x86_64", any(windows, target_os = "linux")),
+        all(target_os = "macos", any(target_arch = "aarch64", target_arch = "x86_64"))
+    )
+))]
 pub(crate) mod toolbox;
 
 use crate::common::do_check_software_update;
@@ -567,6 +573,20 @@ pub fn check_update_as_root() -> ResultType<bool> {
             }
         }
     }
+    #[cfg(all(
+        feature = "flutter",
+        target_os = "macos",
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ))]
+    {
+        return toolbox::automatic_as_root().map_err(hbb_common::anyhow::Error::msg);
+    }
+    #[cfg(not(all(
+        feature = "flutter",
+        target_os = "macos",
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    )))]
+    {
     if let Err(e) = do_check_software_update() {
         bail!("[root-update] Failed to check for software update: {}", e);
     }
@@ -643,4 +663,5 @@ pub fn check_update_as_root() -> ResultType<bool> {
         );
     }
     result.map(|_| true)
+    }
 }

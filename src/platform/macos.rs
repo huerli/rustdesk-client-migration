@@ -1125,15 +1125,24 @@ pub fn update_from_dmg(dmg_path: &str) -> ResultType<()> {
     Ok(())
 }
 
-pub fn update_to_verified_dmg(
+pub fn install_verified_dmg(
     file: &str,
     expected_sha256: &str,
     expected_size: Option<u64>,
 ) -> ResultType<()> {
     let verified_dmg = copy_and_verify_dmg_file(file, expected_sha256, expected_size)?;
     update_from_verified_dmg(&verified_dmg)?;
-    // Remove the private DMG copy before this process exits.
+    // Remove the private DMG copy before the caller quits the GUI.
     drop(verified_dmg);
+    Ok(())
+}
+
+pub fn update_to_verified_dmg(
+    file: &str,
+    expected_sha256: &str,
+    expected_size: Option<u64>,
+) -> ResultType<()> {
+    install_verified_dmg(file, expected_sha256, expected_size)?;
     quit_gui();
     Ok(())
 }

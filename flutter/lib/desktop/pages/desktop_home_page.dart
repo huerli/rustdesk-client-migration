@@ -150,7 +150,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     final borderColor =
         isDark ? const Color(0xFF283040) : const Color(0xFFE2E8F0);
     final hasUpdater = !isWeb &&
-        (isWindows || isLinux) &&
+        (isWindows || isLinux || isMacOS) &&
         !bind.isCustomClient() &&
         bind.mainGetCommonSync(key: 'toolbox-updater') == 'true';
 
@@ -315,7 +315,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     final titleColor =
         isDark ? const Color(0xFFF1F5F9) : const Color(0xFF0F172A);
     final hasUpdater = !isWeb &&
-        (isWindows || isLinux) &&
+        (isWindows || isLinux || isMacOS) &&
         !bind.isCustomClient() &&
         bind.mainGetCommonSync(key: 'toolbox-updater') == 'true';
 

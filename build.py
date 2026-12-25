@@ -892,10 +892,13 @@ def package_local_macos_app(app, identity, version, arch):
 
 def build_flutter_dmg(version, features):
     identity = local_macos_identity()
+    # ScreenCaptureKit requires macOS 12.3+; keep 10.14 otherwise unless overridden.
+    feature_set = set(f.strip() for f in features.split(',') if f.strip())
+    default_target = '12.3' if 'screencapturekit' in feature_set else '10.14'
+    deploy_target = os.environ.get('MACOSX_DEPLOYMENT_TARGET') or default_target
     if not skip_cargo:
-        # set minimum osx build target, now is 10.14, which is the same as the flutter xcode project
         system2(
-            f'MACOSX_DEPLOYMENT_TARGET=10.14 cargo build --locked --features {features} --release')
+            f'MACOSX_DEPLOYMENT_TARGET={deploy_target} cargo build --locked --features {features} --release')
     # copy dylib
     system2(
         "cp target/release/liblibrustdesk.dylib target/release/librustdesk.dylib")
@@ -905,6 +908,7 @@ def build_flutter_dmg(version, features):
     # FLUTTER_XCODE_* env vars are forwarded to xcodebuild as build settings.
     mac_arch = 'arm64' if platform.machine().lower() in ('arm64', 'aarch64') else 'x86_64'
     system2(
+        f'MACOSX_DEPLOYMENT_TARGET={deploy_target} FLUTTER_XCODE_MACOSX_DEPLOYMENT_TARGET={deploy_target} '
         f'FLUTTER_XCODE_ARCHS={mac_arch} FLUTTER_XCODE_ONLY_ACTIVE_ARCH=YES flutter build macos --release')
     system2('cp -rf ../target/release/service ./build/macos/Build/Products/Release/RustDesk.app/Contents/MacOS/')
     os.chdir("..")

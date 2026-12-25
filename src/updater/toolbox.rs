@@ -6,12 +6,13 @@ use toolbox_updater as updater;
 mod dialog;
 #[cfg(windows)]
 mod downloads;
+#[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
 pub(crate) mod remote;
 #[cfg(windows)]
 pub(crate) use downloads::clean_abandoned;
 #[cfg(windows)]
 use downloads::DownloadRoot;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use tempfile::TempDir as DownloadRoot;
 
 const CONFIG: updater::UpdaterConfig = updater::UpdaterConfig {
@@ -222,6 +223,56 @@ fn install(
         let _ = verified;
         updater::launch_installer(&CONFIG, Path::new(path))
     }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = automatic;
+        let hash = verified["sha256"].as_str().ok_or("Missing SHA-256")?;
+        let size = verified["size"].as_u64().ok_or("Missing installer size")?;
+        crate::platform::install_verified_dmg(path, hash, Some(size))
+            .map(|_| updater::InstallOutcome::ExitApp)
+            .map_err(|e| {
+                let msg = e.to_string();
+                if msg.contains("User canceled") || msg.contains("(-128)") {
+                    "已取消系统安装授权".to_owned()
+                } else {
+                    msg
+                }
+            })
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub fn automatic_as_root() -> Result<bool> {
+    let (info, url) = latest(&|| Ok(()))?;
+    if url.is_empty() {
+        return Ok(false);
+    }
+    let version = info["latest_version"]
+        .as_str()
+        .ok_or("Invalid release version")?;
+    let root = DownloadRoot::new().map_err(|e| e.to_string())?;
+    let cancel = || {
+        if hbb_common::config::Config::get_bool_option(
+            base::config::keys::OPTION_ALLOW_AUTO_UPDATE,
+        ) && super::has_no_active_conns_ipc()
+        {
+            Ok(())
+        } else {
+            Err("Automatic update deferred".into())
+        }
+    };
+    let package = updater::download_update(&CONFIG, root.path(), version, &cancel, &|_| {})?;
+    cancel()?;
+    let path = package["installer_path"]
+        .as_str()
+        .ok_or("Missing installer")?;
+    let verified =
+        updater::verify_downloaded(&CONFIG, root.path(), version, Path::new(path), &cancel)?;
+    cancel()?;
+    let verified_path = verified["installer_path"].as_str().unwrap_or(path);
+    crate::platform::update_from_dmg_as_root(verified_path, version)
+        .map(|_| true)
+        .map_err(|e| e.to_string())
 }
 
 #[cfg(windows)]

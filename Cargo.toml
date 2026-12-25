@@ -183,7 +183,7 @@ image = "0.24"
 [target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
 keepawake = { git = "https://github.com/rustdesk-org/keepawake-rs" }
 
-[target.'cfg(all(target_arch = "x86_64", any(target_os = "windows", target_os = "linux")))'.dependencies]
+[target.'cfg(any(all(target_arch = "x86_64", any(target_os = "windows", target_os = "linux")), all(target_os = "macos", any(target_arch = "aarch64", target_arch = "x86_64"))))'.dependencies]
 toolbox-updater = { path = "../shared/toolbox-updater" }
 tempfile = "3"
 wry = { version = "0.57.4", default-features = false, features = ["os-webview"], optional = true }

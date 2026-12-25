@@ -4853,7 +4853,7 @@ class _AboutCardState extends State<_AboutCard> {
   @override
   Widget build(BuildContext context) {
     final showUpdater = !isWeb &&
-        (isWindows || isLinux) &&
+        (isWindows || isLinux || isMacOS) &&
         !bind.isCustomClient() &&
         bind.mainGetCommonSync(key: 'toolbox-updater') == 'true';
 

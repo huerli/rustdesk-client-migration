@@ -14,6 +14,8 @@ use wry::{WebView, WebViewBuilder};
 
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
 #[cfg(windows)]
 mod windows;
 
@@ -34,6 +36,8 @@ pub(super) fn open(dark: bool) -> Result<()> {
         windows::focus_existing();
         #[cfg(target_os = "linux")]
         gtk::glib::idle_add_once(linux::focus_existing);
+        #[cfg(target_os = "macos")]
+        dispatch::Queue::main().exec_async(macos::focus_existing);
         return Ok(());
     }
     let guard = OpenGuard;
@@ -55,6 +59,11 @@ pub(super) fn open(dark: bool) -> Result<()> {
         let result = linux::show(dark, guard);
         let _ = ready.send(result);
     });
+    #[cfg(target_os = "macos")]
+    dispatch::Queue::main().exec_async(move || {
+        let result = macos::show(dark, guard);
+        let _ = ready.send(result);
+    });
     started
         .recv_timeout(Duration::from_secs(20))
         .map_err(|_| "无法启动升级窗口，请重试。")?
@@ -72,7 +81,7 @@ enum Event {
     Run(Action),
     Cancel,
     Close,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     Closed,
     Progress(Value),
     Done(Result<Value>),
@@ -91,14 +100,16 @@ fn view<'a>(
             "$hint",
             if cfg!(windows) {
                 "安装会断开远程会话，Windows 可能会请求管理员授权。"
+            } else if cfg!(target_os = "macos") {
+                "安装会断开远程会话。macOS 可能会请求管理员授权，安装完成后会自动重启 RustDesk。"
             } else {
                 "安装会断开远程会话。请按系统提示授权，安装完成后会自动重启 RustDesk。"
             },
         )
         .replace("$styles", updater::UPDATER_DIALOG_CSS)
         .replace("$script", updater::UPDATER_DIALOG_JS);
-    // WebKitGTK loads inline HTML as about:blank. WebView2 reports the
-    // entire NavigateToString document as a data URI on navigation start.
+    // WebKitGTK and WKWebView load inline HTML as about:blank. WebView2 reports
+    // the entire NavigateToString document as a data URI on navigation start.
     #[cfg(windows)]
     let builder = {
         use hbb_common::base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -108,7 +119,7 @@ fn view<'a>(
         );
         builder.with_navigation_handler(move |url| url == inline || url == "about:blank")
     };
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     let builder = builder.with_navigation_handler(|url| url == "about:blank");
     builder
         .with_html(html)
@@ -176,7 +187,7 @@ impl Session {
     // states as Escape and the shared dialog's buttons.
     fn handle(&mut self, event: Event, webview: &WebView, confirm: impl FnOnce() -> bool) -> bool {
         let message = match event {
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             Event::Closed => return true,
             Event::Close => {
                 return !matches!(self.active, Some(Action::Download | Action::Install))
@@ -268,6 +279,8 @@ impl Transfer {
                 windows::reveal(dir)?;
                 #[cfg(target_os = "linux")]
                 linux::reveal(dir)?;
+                #[cfg(target_os = "macos")]
+                macos::reveal(dir)?;
                 Ok(Value::Null)
             }
             Action::Install => {
@@ -282,6 +295,12 @@ impl Transfer {
                 if outcome == updater::InstallOutcome::RestartApp {
                     return Ok(
                         json!({"status":"installed","restart":true,"message":"更新已安装，请重新启动 RustDesk。"}),
+                    );
+                }
+                #[cfg(target_os = "macos")]
+                if outcome == updater::InstallOutcome::ExitApp {
+                    return Ok(
+                        json!({"status":"installed","exit":true,"message":"已启动安装程序，RustDesk 将自动重启完成更新。"}),
                     );
                 }
                 #[cfg(windows)]
