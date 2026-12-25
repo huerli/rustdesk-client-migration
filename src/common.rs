@@ -3221,6 +3221,8 @@ pub fn expand_punch_targets(
 /// answer, which already cross the rendezvous server end to end and are ignored field-by-field by
 /// older peers, so the legacy punch gains a candidate list without a protocol change.
 const PUNCH_PORTS_KEY: &str = "punch_ports";
+const LAN_UDP_PORT_KEY: &str = "lan_udp_port";
+const LAN_UDP_PREFIX: &str = "lan-udp://";
 
 /// Port spraying with a candidate list is opt-out, like the multiport sweep it complements.
 pub fn punch_candidates_enabled() -> bool {
@@ -3295,6 +3297,60 @@ pub fn endpoint_punch_ports(endpoint: &str) -> Vec<u16> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+pub fn is_lan_udp_only_endpoint(endpoint: &str) -> bool {
+    endpoint.starts_with(LAN_UDP_PREFIX)
+}
+
+pub fn endpoint_with_lan_udp_port(endpoint: &str, port: u16) -> String {
+    if port == 0 {
+        return endpoint.to_owned();
+    }
+    if endpoint.is_empty() {
+        return format!("{LAN_UDP_PREFIX}{port}");
+    }
+    let Some(encoded) = endpoint.strip_prefix("webrtc://") else {
+        return endpoint.to_owned();
+    };
+    #[allow(deprecated)]
+    let Ok(decoded) = base64::decode(encoded) else {
+        return endpoint.to_owned();
+    };
+    let Ok(mut value) = serde_json::from_slice::<serde_json::Value>(&decoded) else {
+        return endpoint.to_owned();
+    };
+    let Some(object) = value.as_object_mut() else {
+        return endpoint.to_owned();
+    };
+    object.insert(LAN_UDP_PORT_KEY.to_owned(), serde_json::Value::from(port));
+    let Ok(bytes) = serde_json::to_vec(&value) else {
+        return endpoint.to_owned();
+    };
+    #[allow(deprecated)]
+    let encoded = base64::encode(bytes);
+    format!("webrtc://{encoded}")
+}
+
+pub fn endpoint_lan_udp_port(endpoint: &str) -> u16 {
+    if let Some(rest) = endpoint.strip_prefix(LAN_UDP_PREFIX) {
+        return rest.trim().parse::<u16>().unwrap_or(0);
+    }
+    let Some(encoded) = endpoint.strip_prefix("webrtc://") else {
+        return 0;
+    };
+    #[allow(deprecated)]
+    let Ok(decoded) = base64::decode(encoded) else {
+        return 0;
+    };
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&decoded) else {
+        return 0;
+    };
+    value
+        .get(LAN_UDP_PORT_KEY)
+        .and_then(|port| port.as_u64())
+        .and_then(|port| u16::try_from(port).ok())
+        .unwrap_or(0)
 }
 
 /// Learn the public port each of `sockets` got toward the rendezvous server, so the peer can be

@@ -1,9 +1,9 @@
 use std::{
     collections::{hash_map::RandomState, HashMap, VecDeque},
     hash::BuildHasher,
-    net::SocketAddr,
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     sync::{
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         Arc, RwLock,
     },
     time::{Duration, Instant},
@@ -14,6 +14,7 @@ use uuid::Uuid;
 use hbb_common::{
     allow_err,
     anyhow::{self, bail},
+    bytes::BytesMut,
     config::{self, option2bool, use_ws, Config, CONNECT_TIMEOUT, REG_INTERVAL, RENDEZVOUS_PORT},
     futures::future::join_all,
     log,
@@ -35,8 +36,9 @@ use base::config::keys::*;
 use crate::{
     check_port,
     common::{
-        bind_multiport_udp_sockets, endpoint_punch_ports, ipv4_punch, multiport_punch_config,
-        punch_candidate_sockets, punch_candidates_enabled, punch_udp_multiport, MultiportPunchConfig,
+        bind_multiport_udp_sockets, endpoint_punch_ports, endpoint_with_lan_udp_port, ipv4_punch,
+        multiport_punch_config, punch_candidate_sockets, punch_candidates_enabled,
+        punch_udp_multiport, MultiportPunchConfig,
     },
     server::{check_zombie, new as new_server, ConnectionMeta, ServerPtr},
 };
@@ -358,6 +360,10 @@ impl RendezvousMediator {
         let server_cloned = server.clone();
         tokio::spawn(async move {
             direct_server(server_cloned).await;
+        });
+        let server_udp_cloned = server.clone();
+        tokio::spawn(async move {
+            direct_udp_server(server_udp_cloned).await;
         });
         #[cfg(target_os = "android")]
         let start_lan_listening = true;
@@ -903,7 +909,8 @@ impl RendezvousMediator {
         }
         let can_listen_lan_tcp =
             is_ipv4(&self.addr) && !local_proxy && !config::is_disable_tcp_listen();
-        if !relay && (can_listen_lan_tcp || !webrtc_sdp_answer.is_empty()) {
+        let can_listen_lan_udp = !local_proxy && !crate::is_udp_disabled();
+        if !relay && (can_listen_lan_tcp || can_listen_lan_udp || !webrtc_sdp_answer.is_empty()) {
             if let Err(err) = self
                 .handle_intranet_(
                     fla.clone(),
@@ -911,6 +918,8 @@ impl RendezvousMediator {
                     relay_server.clone(),
                     socket_addr_v6.clone(),
                     webrtc_sdp_answer.clone(),
+                    can_listen_lan_tcp,
+                    can_listen_lan_udp,
                     meta.clone(),
                 )
                 .await
@@ -960,18 +969,55 @@ impl RendezvousMediator {
         relay_server: String,
         socket_addr_v6: bytes::Bytes,
         webrtc_sdp_answer: String,
+        can_listen_lan_tcp: bool,
+        can_listen_lan_udp: bool,
         meta: ConnectionMeta,
     ) -> ResultType<()> {
         let peer_addr = AddrMangle::decode(&fla.socket_addr);
         log::debug!("Handle intranet from {:?}", peer_addr);
-        if !webrtc_sdp_answer.is_empty() {
+        let has_real_webrtc = !webrtc_sdp_answer.is_empty();
+        let mut socket = connect_tcp(&*self.host, CONNECT_TIMEOUT).await?;
+        let local_addr = socket.local_addr();
+        // we saw invalid local_addr while using proxy, local_addr.ip() == "::1"
+        let local_addr: SocketAddr =
+            format!("{}:{}", local_addr.ip(), local_addr.port()).parse()?;
+        let mut lan_udp_listener: Option<(Arc<tokio::net::UdpSocket>, PunchSlot)> = None;
+        let mut lan_udp_port = 0u16;
+        if can_listen_lan_udp {
+            if let Some(udp_slot) = UDP_PUNCHES.take() {
+                match tokio::net::UdpSocket::bind(Config::get_any_listen_addr(
+                    local_addr.is_ipv4(),
+                ))
+                .await
+                {
+                    Ok(udp_socket) => {
+                        if let Ok(bound_addr) = udp_socket.local_addr() {
+                            lan_udp_port = bound_addr.port();
+                            lan_udp_listener = Some((Arc::new(udp_socket), udp_slot));
+                        }
+                    }
+                    Err(err) => {
+                        log::warn!("Failed to bind LAN UDP listener: {}", err);
+                    }
+                }
+            } else {
+                hbb_common::throttled_log!(
+                    PUNCH_LOG_INTERVAL,
+                    warn,
+                    "declined a LAN UDP listen: {} UDP punches already in flight",
+                    UDP_PUNCHES.max
+                );
+            }
+        }
+        let webrtc_sdp_answer = if lan_udp_port > 0 {
+            endpoint_with_lan_udp_port(&webrtc_sdp_answer, lan_udp_port)
+        } else {
+            webrtc_sdp_answer
+        };
+        if has_real_webrtc {
             // Mirror handle_punch_hole: send the WebRTC answer only on an encrypted channel and
             // skip opening a LAN TCP listener (the controller's parallel plain-TCP leg still gets
             // the legacy listener on its own offer-less FetchLocalAddr).
-            let mut socket = connect_tcp(&*self.host, CONNECT_TIMEOUT).await?;
-            let local_addr = socket.local_addr();
-            let local_addr: SocketAddr =
-                format!("{}:{}", local_addr.ip(), local_addr.port()).parse()?;
             crate::secure_tcp_required(&mut socket, &crate::get_key(true).await).await?;
             let mut msg_out = Message::new();
             msg_out.set_local_addr(LocalAddr {
@@ -985,24 +1031,34 @@ impl RendezvousMediator {
                 ..Default::default()
             });
             socket.send(&msg_out).await?;
+            if let Some((udp_socket, udp_slot)) = lan_udp_listener {
+                let server = server.clone();
+                let meta = meta.clone();
+                tokio::spawn(async move {
+                    allow_err!(lan_udp_accept(udp_socket, server, meta, udp_slot).await);
+                });
+            }
             return Ok(());
         }
         // The listen this opens waits for the peer like a TCP punch and is declined like one; the
         // caller then relays, as it does when the listen fails for any other reason.
-        let Some(slot) = TCP_PUNCHES.take() else {
-            hbb_common::throttled_log!(
-                PUNCH_LOG_INTERVAL,
-                warn,
-                "declined a LAN listen: {} TCP punches already in flight",
-                TCP_PUNCHES.max
-            );
-            bail!("no place among the punches in flight");
+        let tcp_slot = if can_listen_lan_tcp {
+            let slot = TCP_PUNCHES.take();
+            if slot.is_none() {
+                hbb_common::throttled_log!(
+                    PUNCH_LOG_INTERVAL,
+                    warn,
+                    "declined a LAN listen: {} TCP punches already in flight",
+                    TCP_PUNCHES.max
+                );
+            }
+            slot
+        } else {
+            None
         };
-        let mut socket = connect_tcp(&*self.host, CONNECT_TIMEOUT).await?;
-        let local_addr = socket.local_addr();
-        // we saw invalid local_addr while using proxy, local_addr.ip() == "::1"
-        let local_addr: SocketAddr =
-            format!("{}:{}", local_addr.ip(), local_addr.port()).parse()?;
+        if tcp_slot.is_none() && lan_udp_listener.is_none() {
+            bail!("no place among the punches in flight");
+        }
         crate::secure_rendezvous_tcp_if_offered(&mut socket, &crate::get_key(true).await).await?;
         let mut msg_out = Message::new();
         msg_out.set_local_addr(LocalAddr {
@@ -1012,11 +1068,21 @@ impl RendezvousMediator {
             relay_server,
             version: crate::VERSION.to_owned(),
             socket_addr_v6,
+            webrtc_sdp_answer,
             ..Default::default()
         });
         let bytes = msg_out.write_to_bytes()?;
         socket.send_raw(bytes).await?;
-        crate::accept_connection(server.clone(), socket, peer_addr, true, meta, slot).await;
+        if let Some((udp_socket, udp_slot)) = lan_udp_listener {
+            let server = server.clone();
+            let meta = meta.clone();
+            tokio::spawn(async move {
+                allow_err!(lan_udp_accept(udp_socket, server, meta, udp_slot).await);
+            });
+        }
+        if let Some(slot) = tcp_slot {
+            crate::accept_connection(server.clone(), socket, peer_addr, true, meta, slot).await;
+        }
         Ok(())
     }
 
@@ -1723,6 +1789,259 @@ async fn direct_server(server: ServerPtr) {
             sleep(1.).await;
         }
     }
+}
+
+const MAX_DIRECT_UDP_PEERS: usize = 64;
+const DIRECT_UDP_PEER_CHANNEL_CAP: usize = 256;
+
+struct DirectUdpPeer {
+    tx: mpsc::Sender<BytesMut>,
+    gen_id: u64,
+}
+
+struct DirectUdpPeerGuard {
+    peers: Arc<std::sync::Mutex<HashMap<SocketAddr, DirectUdpPeer>>>,
+    peer_addr: SocketAddr,
+    gen_id: u64,
+}
+
+impl Drop for DirectUdpPeerGuard {
+    fn drop(&mut self) {
+        let mut map = self.peers.lock().unwrap();
+        if map
+            .get(&self.peer_addr)
+            .is_some_and(|entry| entry.gen_id == self.gen_id)
+        {
+            map.remove(&self.peer_addr);
+        }
+    }
+}
+
+async fn bind_direct_udp_any(port: u16) -> ResultType<tokio::net::UdpSocket> {
+    if let Ok(FramedSocket::Direct(framed)) = FramedSocket::new(SocketAddr::new(
+        IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+        port,
+    ))
+    .await
+    {
+        return Ok(framed.into_inner());
+    }
+    Ok(
+        tokio::net::UdpSocket::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port))
+            .await?,
+    )
+}
+
+async fn direct_udp_server(server: ServerPtr) {
+    let mut socket: Option<Arc<tokio::net::UdpSocket>> = None;
+    let mut peers: Arc<std::sync::Mutex<HashMap<SocketAddr, DirectUdpPeer>>> =
+        Arc::new(std::sync::Mutex::new(HashMap::new()));
+    let mut port = 0;
+    let next_gen = AtomicU64::new(1);
+    let mut buf = vec![0u8; 2048];
+    loop {
+        let disabled = !option2bool(
+            OPTION_DIRECT_SERVER,
+            &Config::get_option(OPTION_DIRECT_SERVER),
+        ) || option2bool("stop-service", &Config::get_option("stop-service"))
+            || crate::is_udp_disabled();
+        if !disabled && socket.is_none() {
+            port = get_direct_port();
+            match bind_direct_udp_any(port as u16).await {
+                Ok(sock) => {
+                    log::info!(
+                        "Direct UDP/KCP server listening on: {:?}",
+                        sock.local_addr()
+                    );
+                    socket = Some(Arc::new(sock));
+                    peers = Arc::new(std::sync::Mutex::new(HashMap::new()));
+                }
+                Err(err) => {
+                    log::error!(
+                        "Failed to start direct UDP/KCP server on port: {}, error: {}",
+                        port,
+                        err
+                    );
+                    loop {
+                        if port != get_direct_port()
+                            || !option2bool(
+                                OPTION_DIRECT_SERVER,
+                                &Config::get_option(OPTION_DIRECT_SERVER),
+                            )
+                            || option2bool("stop-service", &Config::get_option("stop-service"))
+                            || crate::is_udp_disabled()
+                        {
+                            break;
+                        }
+                        sleep(1.).await;
+                    }
+                }
+            }
+        }
+        if let Some(sock) = socket.as_ref() {
+            if disabled || port != get_direct_port() {
+                log::info!("Exit direct UDP/KCP access listen");
+                peers.lock().unwrap().clear();
+                socket = None;
+                continue;
+            }
+            match hbb_common::timeout(1000, sock.recv_from(&mut buf)).await {
+                Ok(Ok((size, peer_addr))) => {
+                    let data = &buf[..size];
+                    let maybe_existing = {
+                        let map = peers.lock().unwrap();
+                        map.get(&peer_addr)
+                            .filter(|entry| !entry.tx.is_closed())
+                            .map(|entry| entry.tx.clone())
+                    };
+                    if let Some(tx) = maybe_existing {
+                        let _ = tx.try_send(BytesMut::from(data));
+                        continue;
+                    }
+                    if !crate::kcp_stream::KcpStream::is_syn_packet(data) {
+                        continue;
+                    }
+                    let Some(slot) = UDP_PUNCHES.take() else {
+                        hbb_common::throttled_log!(
+                            PUNCH_LOG_INTERVAL,
+                            warn,
+                            "declined a direct UDP/KCP connect: {} UDP punches already in flight",
+                            UDP_PUNCHES.max
+                        );
+                        continue;
+                    };
+                    let (tx, rx) = mpsc::channel(DIRECT_UDP_PEER_CHANNEL_CAP);
+                    let gen_id = next_gen.fetch_add(1, Ordering::Relaxed);
+                    {
+                        let mut map = peers.lock().unwrap();
+                        map.retain(|_, entry| !entry.tx.is_closed());
+                        if map.len() >= MAX_DIRECT_UDP_PEERS {
+                            hbb_common::throttled_log!(
+                                PUNCH_LOG_INTERVAL,
+                                warn,
+                                "declined a direct UDP/KCP connect: {} active peers",
+                                MAX_DIRECT_UDP_PEERS
+                            );
+                            continue;
+                        }
+                        map.insert(
+                            peer_addr,
+                            DirectUdpPeer {
+                                tx: tx.clone(),
+                                gen_id,
+                            },
+                        );
+                    }
+                    if tx.try_send(BytesMut::from(data)).is_err() {
+                        peers.lock().unwrap().remove(&peer_addr);
+                        continue;
+                    }
+                    log::info!("direct UDP/KCP access from {}", peer_addr);
+                    let sock = sock.clone();
+                    let server = server.clone();
+                    let peers_ref = peers.clone();
+                    tokio::spawn(async move {
+                        let _guard = DirectUdpPeerGuard {
+                            peers: peers_ref,
+                            peer_addr,
+                            gen_id,
+                        };
+                        match crate::kcp_stream::KcpStream::accept_demuxed(
+                            sock,
+                            peer_addr,
+                            rx,
+                            Duration::from_millis(CONNECT_TIMEOUT as _),
+                        )
+                        .await
+                        {
+                            Ok((kcp, stream)) => {
+                                drop(slot);
+                                allow_err!(
+                                    crate::server::create_tcp_connection(
+                                        server,
+                                        stream,
+                                        peer_addr,
+                                        false,
+                                        ConnectionMeta {
+                                            is_kcp: true,
+                                            #[cfg(windows)]
+                                            direct_ip: true,
+                                            ..Default::default()
+                                        },
+                                    )
+                                    .await
+                                );
+                                drop(kcp);
+                            }
+                            Err(err) => {
+                                log::debug!(
+                                    "direct UDP/KCP handshake from {} failed: {}",
+                                    peer_addr,
+                                    err
+                                );
+                            }
+                        }
+                    });
+                }
+                Ok(Err(err)) => {
+                    if err.kind() != std::io::ErrorKind::ConnectionReset {
+                        hbb_common::throttled_log!(
+                            PUNCH_LOG_INTERVAL,
+                            debug,
+                            "direct UDP/KCP recv error: {}",
+                            err
+                        );
+                        sleep(0.01).await;
+                    }
+                }
+                Err(_) => {}
+            }
+        } else {
+            sleep(1.).await;
+        }
+    }
+}
+
+async fn lan_udp_accept(
+    socket: Arc<tokio::net::UdpSocket>,
+    server: ServerPtr,
+    mut meta: ConnectionMeta,
+    slot: PunchSlot,
+) -> ResultType<()> {
+    let deadline = Instant::now() + Duration::from_millis(CONNECT_TIMEOUT as _);
+    let mut buf = vec![0u8; 2048];
+    let (peer_addr, init_packet) = loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            bail!("LAN UDP/KCP accept timed out");
+        }
+        match tokio::time::timeout(remaining, socket.recv_from(&mut buf)).await {
+            Ok(Ok((size, src_addr))) => {
+                if crate::kcp_stream::KcpStream::is_syn_packet(&buf[..size]) {
+                    break (src_addr, BytesMut::from(&buf[..size]));
+                }
+            }
+            Ok(Err(err)) => {
+                if err.kind() != std::io::ErrorKind::ConnectionReset {
+                    return Err(err.into());
+                }
+            }
+            Err(_) => bail!("LAN UDP/KCP accept timed out"),
+        }
+    };
+    socket.connect(peer_addr).await?;
+    let (kcp, stream) = crate::kcp_stream::KcpStream::accept(
+        socket,
+        Duration::from_millis(CONNECT_TIMEOUT as _),
+        Some(init_packet),
+    )
+    .await?;
+    drop(slot);
+    meta.is_kcp = true;
+    log::info!("LAN UDP/KCP connection accepted from {}", peer_addr);
+    crate::server::create_tcp_connection(server, stream, peer_addr, true, meta).await?;
+    drop(kcp);
+    Ok(())
 }
 
 enum Sink<'a> {

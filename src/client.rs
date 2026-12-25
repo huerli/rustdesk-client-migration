@@ -542,6 +542,13 @@ fn tcp_punch_allowed() -> bool {
             || crate::get_webrtc_enabled())
 }
 
+fn lan_udp_enabled() -> bool {
+    crate::get_udp_punch_enabled()
+        && !crate::is_udp_disabled()
+        && !Config::is_proxy()
+        && Config::get_socks().is_none()
+}
+
 impl Client {
     const CLIENT_CLIPBOARD_NAME: &'static str = "client-clipboard";
 
@@ -613,32 +620,14 @@ impl Client {
         }
         // to-do: remember the port for each peer, so that we can retry easier
         if hbb_common::is_ip_str(peer) {
-            return Ok((
-                (
-                    connect_tcp_local(check_port(peer, RELAY_PORT + 1), None, CONNECT_TIMEOUT)
-                        .await?,
-                    true,
-                    None,
-                    None,
-                    "TCP",
-                ),
-                (0, "".to_owned()),
-                false,
-            ));
+            let target = check_port(peer, RELAY_PORT + 1);
+            let (conn, kcp, typ) = Self::connect_direct_target(&target, CONNECT_TIMEOUT).await?;
+            return Ok(((conn, true, None, kcp, typ), (0, "".to_owned()), false));
         }
         // Allow connect to {domain}:{port}
         if hbb_common::is_domain_port_str(peer) {
-            return Ok((
-                (
-                    connect_tcp_local(peer, None, CONNECT_TIMEOUT).await?,
-                    true,
-                    None,
-                    None,
-                    "TCP",
-                ),
-                (0, "".to_owned()),
-                false,
-            ));
+            let (conn, kcp, typ) = Self::connect_direct_target(peer, CONNECT_TIMEOUT).await?;
+            return Ok(((conn, true, None, kcp, typ), (0, "".to_owned()), false));
         }
 
         let other_server = interface.get_lch().read().unwrap().other_server.clone();
@@ -779,6 +768,33 @@ impl Client {
 
     fn is_expected_webrtc_ice_candidate(ice: &IceCandidate, session_key: &str) -> bool {
         !session_key.is_empty() && ice.session_key == session_key && !ice.candidate.is_empty()
+    }
+
+    async fn connect_direct_target(
+        target: &str,
+        ms_timeout: u64,
+    ) -> ResultType<(Stream, Option<KcpStream>, &'static str)> {
+        let use_udp = lan_udp_enabled();
+        let use_tcp = crate::get_tcp_punch_enabled() || !use_udp;
+        match (use_udp, use_tcp) {
+            (true, false) => connect_direct_udp(target, ms_timeout).await,
+            (false, _) => {
+                let conn = connect_tcp_local(target, None, ms_timeout).await?;
+                Ok((conn, None, "TCP"))
+            }
+            (true, true) => {
+                let target_udp = target.to_owned();
+                let target_tcp = target.to_owned();
+                let udp_fut = async move { connect_direct_udp(&target_udp, ms_timeout).await }
+                    .boxed();
+                let tcp_fut = async move {
+                    let conn = connect_tcp_local(target_tcp, None, ms_timeout).await?;
+                    Ok((conn, None, "TCP"))
+                }
+                .boxed();
+                select_ok(vec![udp_fut, tcp_fut]).await.map(|res| res.0)
+            }
+        }
     }
 
     /// Whether to build a WebRTC offerer for this connection.
@@ -1617,9 +1633,16 @@ impl Client {
                 }
             }
         }
+        let lan_udp_port = if is_local {
+            crate::common::endpoint_lan_udp_port(&webrtc_sdp_answer)
+        } else {
+            0
+        };
         let mut webrtc_bridge_stop = None;
         let mut webrtc_for_connect = None;
-        if !webrtc_sdp_answer.is_empty() {
+        if !webrtc_sdp_answer.is_empty()
+            && !crate::common::is_lan_udp_only_endpoint(&webrtc_sdp_answer)
+        {
             if let Some(guard) = webrtc_offerer.take() {
                 // Run the awaited setup on the guard's borrowed stream so a cancellation during
                 // these awaits still closes the pc via the guard's drop; take ownership only at
@@ -1704,6 +1727,7 @@ impl Client {
                 interface,
                 udp.0,
                 ipv6.0,
+                lan_udp_port,
                 candidate_sockets,
                 peer_punch_ports,
                 webrtc_for_connect,
@@ -1735,6 +1759,7 @@ impl Client {
         interface: impl Interface,
         udp_socket_nat: Option<Arc<UdpSocket>>,
         udp_socket_v6: Option<Arc<UdpSocket>>,
+        lan_udp_port: u16,
         udp_candidates: Option<Candidates>,
         peer_punch_ports: Vec<u16>,
         webrtc_offerer: Option<WebRTCStream>,
@@ -1889,7 +1914,25 @@ impl Client {
         // Each attempt carries whether its path is direct (4th field). TCP/UDP/IPv6 punch are
         // always direct; WebRTC is direct only when ICE nominated a non-TURN pair.
         let mut direct_futures = Vec::new();
-        if allow_tcp_punch {
+        let allow_lan_udp =
+            is_local && lan_udp_port > 0 && lan_udp_enabled() && !interface.is_force_relay();
+        let allow_tcp = allow_tcp_punch
+            || (is_local
+                && !lan_udp_enabled()
+                && webrtc_guard.is_none()
+                && udp_socket_v6.is_none());
+        if allow_lan_udp {
+            let target = SocketAddr::new(peer.ip(), lan_udp_port);
+            interface.connection_log(&format!("LAN UDP/KCP target {target}"));
+            direct_futures.push(
+                async move {
+                    let (conn, kcp, typ) = connect_direct_udp_addr(target, direct_timeout).await?;
+                    Ok((conn, kcp, typ, true))
+                }
+                .boxed(),
+            );
+        }
+        if allow_tcp {
             let fut = connect_tcp_local(peer, Some(local_addr), direct_timeout);
             direct_futures.push(
                 async move {
@@ -6304,6 +6347,66 @@ async fn udp_nat_connect(
             anyhow!(err)
         })?;
     Ok((res.1, Some(res.0), typ))
+}
+
+fn is_public_direct_ip(ip: std::net::IpAddr) -> bool {
+    let ip = ip.to_canonical();
+    if hbb_common::socket_client::is_fake_proxy_ip(ip) || ip.is_loopback() || ip.is_unspecified() {
+        return false;
+    }
+    let local = match ip {
+        std::net::IpAddr::V4(v) => {
+            v.is_private()
+                || v.is_link_local()
+                || matches!(v.octets(), [100, 64..=127, _, _])
+        }
+        std::net::IpAddr::V6(v) => {
+            v.segments()[0] & 0xfe00 == 0xfc00 || v.is_unicast_link_local()
+        }
+    };
+    !local
+}
+
+async fn connect_direct_udp_addr(
+    target: SocketAddr,
+    ms_timeout: u64,
+) -> ResultType<(Stream, Option<KcpStream>, &'static str)> {
+    let local_addr = Config::get_any_listen_addr(target.is_ipv4());
+    let socket = UdpSocket::bind(local_addr).await?;
+    let target_ip = target.ip().to_canonical();
+    let is_public = is_public_direct_ip(target_ip);
+    if is_public {
+        hbb_common::socket_client::configure_udp(&socket);
+    }
+    socket.connect(target).await?;
+    if !is_public
+        && !target_ip.is_loopback()
+        && !hbb_common::socket_client::is_fake_proxy_ip(target_ip)
+    {
+        hbb_common::socket_client::configure_udp(&socket);
+    }
+    let (kcp, stream) = KcpStream::connect(Arc::new(socket), Duration::from_millis(ms_timeout))
+        .await
+        .with_context(|| format!("Failed to connect direct UDP/KCP to {target}"))?;
+    Ok((stream, Some(kcp), "UDP"))
+}
+
+async fn connect_direct_udp(
+    target: &str,
+    ms_timeout: u64,
+) -> ResultType<(Stream, Option<KcpStream>, &'static str)> {
+    if let Ok(addr) = target.parse::<SocketAddr>() {
+        return connect_direct_udp_addr(addr, ms_timeout).await;
+    }
+    let addrs = lookup_host_direct(target).await?;
+    let mut futs = Vec::new();
+    for addr in addrs.into_iter().take(4) {
+        futs.push(async move { connect_direct_udp_addr(addr, ms_timeout).await }.boxed());
+    }
+    if futs.is_empty() {
+        bail!("Failed to resolve direct UDP target: {target}");
+    }
+    select_ok(futs).await.map(|res| res.0)
 }
 
 async fn udp_multiport_connect(

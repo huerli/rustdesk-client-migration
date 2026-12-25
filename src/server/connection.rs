@@ -650,7 +650,11 @@ impl Connection<'_> {
             // with the primary index returned with the refreshed display snapshot.
             display_idx: 0,
             #[cfg(windows)]
-            lan_media: crate::lan_media::Host::new(direct_ip, stream.local_addr(), addr),
+            lan_media: crate::lan_media::Host::new(
+                direct_ip && !is_kcp,
+                stream.local_addr(),
+                addr,
+            ),
             stream,
             server,
             hash,

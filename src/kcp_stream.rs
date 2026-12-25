@@ -27,6 +27,15 @@ static KCP_RECV_ERR_LOG: hbb_common::log_throttle::LogThrottle =
     hbb_common::log_throttle::LogThrottle::new(KCP_IO_ERR_LOG_INTERVAL);
 
 impl KcpStream {
+    pub fn is_syn_packet(data: &[u8]) -> bool {
+        if data.len() < std::mem::size_of::<KcpPacketHeader>() {
+            return false;
+        }
+        let packet = KcpPacket::from(BytesMut::from(data));
+        let header = packet.header();
+        header.is_syn() && !header.is_ack()
+    }
+
     // Opt in to KCP's built-in congestion window (nc=0) instead of the pure turbo profile
     // (nc=1) that has always shipped; see `get_kcp_cc_enabled` for why this is not the default.
     // Sender-side only, so no wire negotiation is needed and either peer may run either profile.
@@ -81,6 +90,47 @@ impl KcpStream {
             }
         }
         Self::kcp_io(udp_socket.clone(), input, output, stop_receiver).await;
+
+        let conn_id = tokio::time::timeout(timeout, endpoint.accept()).await??;
+        if let Some(stream) = stream::KcpStream::new(&endpoint, conn_id) {
+            Ok((
+                Self {
+                    endpoint,
+                    conn_id,
+                    stop_sender: Some(stop_sender),
+                },
+                Self::create_framed(stream, udp_socket.local_addr().ok()),
+            ))
+        } else {
+            Err(anyhow::anyhow!("Failed to create KcpStream"))
+        }
+    }
+
+    pub async fn accept_demuxed(
+        udp_socket: Arc<UdpSocket>,
+        peer_addr: SocketAddr,
+        incoming_rx: mpsc::Receiver<BytesMut>,
+        timeout: std::time::Duration,
+    ) -> ResultType<(Self, Stream)> {
+        let mut endpoint = KcpEndpoint::new();
+        Self::apply_kcp_config(&mut endpoint);
+        endpoint.run().await;
+
+        let (input, output) = (
+            endpoint.input_sender(),
+            endpoint
+                .output_receiver()
+                .ok_or_else(|| anyhow::anyhow!("Failed to get output receiver"))?,
+        );
+        let (stop_sender, stop_receiver) = oneshot::channel();
+        Self::kcp_io_demuxed(
+            udp_socket.clone(),
+            peer_addr,
+            incoming_rx,
+            input,
+            output,
+            stop_receiver,
+        );
 
         let conn_id = tokio::time::timeout(timeout, endpoint.accept()).await??;
         if let Some(stream) = stream::KcpStream::new(&endpoint, conn_id) {
@@ -176,6 +226,54 @@ impl KcpStream {
                     }
                     else => {
                         log::debug!("KCP endpoint input closed");
+                        break;
+                    }
+                }
+            }
+        });
+    }
+
+    fn kcp_io_demuxed(
+        udp_socket: Arc<UdpSocket>,
+        peer_addr: SocketAddr,
+        mut incoming_rx: mpsc::Receiver<BytesMut>,
+        input: mpsc::Sender<KcpPacket>,
+        mut output: mpsc::Receiver<KcpPacket>,
+        mut stop_receiver: oneshot::Receiver<()>,
+    ) {
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = &mut stop_receiver => {
+                        log::debug!("Demuxed KCP io loop received stop signal");
+                        break;
+                    }
+                    Some(data) = output.recv() => {
+                        if let Err(e) = udp_socket.send_to(&data.inner(), peer_addr).await {
+                            if let Some(n) = KCP_SEND_ERR_LOG.due() {
+                                log::debug!("Demuxed KCP send error x{n} (treated as loss), last: {e}");
+                            }
+                            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                        }
+                    }
+                    pkt = incoming_rx.recv() => {
+                        match pkt {
+                            Some(pkt) => {
+                                if pkt.len() < std::mem::size_of::<KcpPacketHeader>() {
+                                    continue;
+                                }
+                                if input.send(pkt.into()).await.is_err() {
+                                    break;
+                                }
+                            }
+                            None => {
+                                log::debug!("Demuxed KCP incoming channel closed");
+                                break;
+                            }
+                        }
+                    }
+                    else => {
+                        log::debug!("Demuxed KCP endpoint output closed");
                         break;
                     }
                 }
