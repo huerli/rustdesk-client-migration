@@ -548,29 +548,37 @@ class _ConnectionPageState extends State<ConnectionPage>
                       ).workaroundFreezeLinuxMint(),
                     ),
                     if (value.text.isNotEmpty)
-                      SizedBox(
-                        width: 28,
-                        height: 28,
-                        child: IconButton(
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(
-                            minWidth: 28,
-                            minHeight: 28,
+                      Padding(
+                        padding: const EdgeInsets.only(right: 4),
+                        child: SizedBox(
+                          width: 26,
+                          height: 26,
+                          child: Material(
+                            color: Colors.transparent,
+                            borderRadius: BorderRadius.circular(6),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(6),
+                              hoverColor: isDark
+                                  ? const Color(0xFF252E3F)
+                                  : const Color(0xFFEEF2F7),
+                              onTap: () {
+                                setState(() {
+                                  _idController.id = '';
+                                  fieldTextEditingController.clear();
+                                });
+                              },
+                              child: Tooltip(
+                                message: translate('Clear'),
+                                child: Center(
+                                  child: Icon(
+                                    Icons.close_rounded,
+                                    size: 14.5,
+                                    color: theme.hintColor,
+                                  ),
+                                ),
+                              ),
+                            ),
                           ),
-                          visualDensity: VisualDensity.compact,
-                          splashRadius: 13,
-                          tooltip: translate('Clear'),
-                          icon: Icon(
-                            Icons.close_rounded,
-                            size: 15,
-                            color: theme.hintColor,
-                          ),
-                          onPressed: () {
-                            setState(() {
-                              _idController.id = '';
-                              fieldTextEditingController.clear();
-                            });
-                          },
                         ),
                       ),
                   ],
@@ -912,7 +920,7 @@ class _ConnectionPageState extends State<ConnectionPage>
                   ],
                 )
               : buildInputCard(
-                  height: 40,
+                  height: 42,
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
@@ -921,8 +929,8 @@ class _ConnectionPageState extends State<ConnectionPage>
                       const SizedBox(width: 4),
                       buildSplitConnectButton(
                         expandPrimary: false,
-                        buttonHeight: 30,
-                        margin: const EdgeInsets.only(right: 4),
+                        buttonHeight: 32,
+                        margin: const EdgeInsets.only(right: 5),
                       ),
                     ],
                   ),

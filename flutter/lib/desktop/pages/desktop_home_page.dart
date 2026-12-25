@@ -564,7 +564,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     }
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+      padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -584,14 +584,16 @@ class _DesktopHomePageState extends State<DesktopHomePage>
               ),
               _SidebarIconButton(
                 icon: Icons.copy_rounded,
-                size: 15,
+                size: 13.5,
+                boxed: true,
                 tooltip: translate('Copy to clipboard'),
                 onTap: copyId,
               ),
-              const SizedBox(width: 2),
+              const SizedBox(width: 4),
               _SidebarIconButton(
                 icon: Icons.more_horiz_rounded,
-                size: 16,
+                size: 15,
+                boxed: true,
                 tooltip: translate('Settings'),
                 onTap: DesktopTabPage.onAddSetting,
               ),
@@ -666,10 +668,11 @@ class _DesktopHomePageState extends State<DesktopHomePage>
           IconData? icon,
         }) {
           return Container(
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+            height: 25,
+            padding: const EdgeInsets.symmetric(horizontal: 8),
             decoration: BoxDecoration(
               color: bg,
-              borderRadius: BorderRadius.circular(999),
+              borderRadius: BorderRadius.circular(6),
               border:
                   border != null ? Border.all(color: border, width: 1) : null,
             ),
@@ -678,7 +681,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
               children: [
                 if (icon != null) ...[
                   Icon(icon, size: 11.5, color: fg),
-                  const SizedBox(width: 3.5),
+                  const SizedBox(width: 4),
                 ],
                 Flexible(
                   child: Text(
@@ -702,7 +705,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
               ? 'Accept sessions via click'
               : 'Permanent password');
           return Padding(
-            padding: const EdgeInsets.fromLTRB(12, 9, 8, 9),
+            padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -727,17 +730,19 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                           child: buildPill(
                             icon: Icons.lock_outline_rounded,
                             text: modeLabel,
-                            bg: primary.withOpacity(isDark ? 0.20 : 0.10),
-                            fg: isDark ? const Color(0xFF60A5FA) : primary,
+                            bg: primary.withOpacity(isDark ? 0.18 : 0.08),
+                            fg: isDark ? const Color(0xFF93C5FD) : primary,
+                            border: primary.withOpacity(isDark ? 0.40 : 0.22),
                           ),
                         ),
                       ),
                     ),
                     if (!bind.isDisableSettings()) ...[
-                      const SizedBox(width: 2),
+                      const SizedBox(width: 5),
                       _SidebarIconButton(
                         icon: Icons.edit_outlined,
-                        size: 14,
+                        size: 13.5,
+                        boxed: true,
                         tooltip: translate('Change Password'),
                         onTap: () => DesktopSettingPage.switch2page(
                             SettingsTabKey.safety),
@@ -760,7 +765,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
         }
 
         return Padding(
-          padding: const EdgeInsets.fromLTRB(12, 9, 8, 9),
+          padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -780,33 +785,47 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                   ),
                   _SidebarIconButton(
                     icon: Icons.copy_rounded,
-                    size: 14,
+                    size: 13.5,
+                    boxed: true,
                     tooltip: translate('Copy to clipboard'),
                     onTap: copyOtp,
                   ),
-                  const SizedBox(width: 2),
+                  const SizedBox(width: 4),
                   AnimatedRotationWidget(
                     onPressed: () => bind.mainUpdateTemporaryPassword(),
                     child: Tooltip(
                       message: translate('Refresh Password'),
-                      child: SizedBox(
-                        width: 24,
-                        height: 24,
+                      child: Container(
+                        width: 25,
+                        height: 25,
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? const Color(0xFF1B2230)
+                              : const Color(0xFFF8FAFC),
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(
+                            color: isDark
+                                ? const Color(0xFF283040)
+                                : const Color(0xFFE2E8F0),
+                            width: 1,
+                          ),
+                        ),
                         child: Center(
                           child: Icon(
                             Icons.refresh_rounded,
                             color: mutedColor,
-                            size: 15.5,
+                            size: 14.5,
                           ),
                         ),
                       ),
                     ),
                   ),
                   if (!bind.isDisableSettings()) ...[
-                    const SizedBox(width: 2),
+                    const SizedBox(width: 4),
                     _SidebarIconButton(
                       icon: Icons.edit_outlined,
-                      size: 14,
+                      size: 13.5,
+                      boxed: true,
                       tooltip: translate('Change Password'),
                       onTap: () =>
                           DesktopSettingPage.switch2page(SettingsTabKey.safety),
@@ -877,7 +896,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     final ipColor = isDark ? const Color(0xFFF1F5F9) : const Color(0xFF0F172A);
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 9, 8, 9),
+      padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -923,11 +942,10 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                   ),
                 ],
               ),
-              const SizedBox(width: 4),
             ],
           ),
           if (_localLanIp.isNotEmpty) ...[
-            const SizedBox(height: 4),
+            const SizedBox(height: 5),
             Row(
               children: [
                 Expanded(
@@ -945,7 +963,8 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                 ),
                 _SidebarIconButton(
                   icon: Icons.copy_rounded,
-                  size: 13.5,
+                  size: 13,
+                  boxed: true,
                   tooltip: translate('Copy IP address'),
                   onTap: () {
                     Clipboard.setData(ClipboardData(text: _localLanIp));
@@ -1728,12 +1747,14 @@ class _SidebarIconButton extends StatefulWidget {
   final double size;
   final String tooltip;
   final VoidCallback onTap;
+  final bool boxed;
 
   const _SidebarIconButton({
     required this.icon,
     required this.size,
     required this.tooltip,
     required this.onTap,
+    this.boxed = false,
   });
 
   @override
@@ -1750,28 +1771,53 @@ class _SidebarIconButtonState extends State<_SidebarIconButton> {
     final primary = theme.colorScheme.primary;
     final mutedColor =
         isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569);
+    final dim = widget.boxed ? 25.0 : 24.0;
+    final bgColor = widget.boxed
+        ? (_hover
+            ? (isDark ? const Color(0xFF263144) : const Color(0xFFEEF2F7))
+            : (isDark ? const Color(0xFF1B2230) : const Color(0xFFF8FAFC)))
+        : (_hover ? primary.withOpacity(0.12) : Colors.transparent);
+    final borderColor = widget.boxed
+        ? (_hover
+            ? (isDark ? const Color(0xFF394760) : const Color(0xFFCBD5E1))
+            : (isDark ? const Color(0xFF283040) : const Color(0xFFE2E8F0)))
+        : null;
+    final iconColor = _hover
+        ? (widget.boxed
+            ? (isDark ? const Color(0xFFF1F5F9) : const Color(0xFF0F172A))
+            : primary)
+        : mutedColor;
+
     return Tooltip(
       message: widget.tooltip,
       child: MouseRegion(
+        cursor: SystemMouseCursors.click,
         onEnter: (_) => setState(() => _hover = true),
         onExit: (_) => setState(() => _hover = false),
-        child: Material(
-          color: _hover ? primary.withOpacity(0.12) : Colors.transparent,
-          borderRadius: BorderRadius.circular(6),
-          child: InkWell(
+        child: Container(
+          width: dim,
+          height: dim,
+          decoration: BoxDecoration(
+            color: bgColor,
             borderRadius: BorderRadius.circular(6),
-            hoverColor: Colors.transparent,
-            highlightColor: Colors.transparent,
-            splashColor: Colors.transparent,
-            onTap: widget.onTap,
-            child: SizedBox(
-              width: 24,
-              height: 24,
+            border: borderColor != null
+                ? Border.all(color: borderColor, width: 1)
+                : null,
+          ),
+          child: Material(
+            color: Colors.transparent,
+            borderRadius: BorderRadius.circular(6),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(6),
+              hoverColor: Colors.transparent,
+              highlightColor: Colors.transparent,
+              splashColor: Colors.transparent,
+              onTap: widget.onTap,
               child: Center(
                 child: Icon(
                   widget.icon,
                   size: widget.size,
-                  color: _hover ? primary : mutedColor,
+                  color: iconColor,
                 ),
               ),
             ),
@@ -1852,16 +1898,61 @@ void setPasswordDialog({VoidCallback? notEmptyCallback}) async {
       close();
     }
 
+    final cancelButton = dialogButton(
+      "Cancel",
+      icon: (isDesktop || isWebDesktop) ? null : Icon(Icons.close_rounded),
+      onPressed: close,
+      isOutline: true,
+    );
+    final removeButton = dialogButton(
+      "Remove",
+      icon: (isDesktop || isWebDesktop)
+          ? null
+          : Icon(Icons.delete_outline_rounded),
+      isDangerOutline: isDesktop || isWebDesktop,
+      onPressed: () async {
+        setState(() {
+          errMsg0 = "";
+          errMsg1 = "";
+        });
+        final ok =
+            await bind.mainSetPermanentPasswordWithResult(password: "");
+        if (!ok) {
+          setState(() {
+            errMsg0 = '${translate('Prompt')}: ${translate("Failed")}';
+          });
+          return;
+        }
+        close();
+      },
+      buttonStyle: (isDesktop || isWebDesktop)
+          ? null
+          : const ButtonStyle(
+              backgroundColor: WidgetStatePropertyAll(Colors.red),
+            ),
+    );
+    final okButton = dialogButton(
+      "OK",
+      icon: (isDesktop || isWebDesktop) ? null : Icon(Icons.done_rounded),
+      onPressed: canSubmit ? submit : null,
+    );
+
     return CustomAlertDialog(
-      title: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(Icons.key, color: MyTheme.accent),
-          Text(translate("Set Password")).paddingOnly(left: 10),
-        ],
-      ),
+      headerIcon: (isDesktop || isWebDesktop) ? Icons.lock_outline_rounded : null,
+      dialogWidth: (isDesktop || isWebDesktop) ? 460 : null,
+      title: (isDesktop || isWebDesktop)
+          ? Text(translate("Set Password"))
+          : Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(Icons.key, color: MyTheme.accent),
+                Text(translate("Set Password")).paddingOnly(left: 10),
+              ],
+            ),
       content: ConstrainedBox(
-        constraints: const BoxConstraints(minWidth: 500),
+        constraints: BoxConstraints(
+          minWidth: (isDesktop || isWebDesktop) ? 0 : 500,
+        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -1954,39 +2045,10 @@ void setPasswordDialog({VoidCallback? notEmptyCallback}) async {
           ],
         ),
       ),
+      leadingActions: (isDesktop || isWebDesktop) && localPasswordSet
+          ? [removeButton]
+          : null,
       actions: (() {
-        final cancelButton = dialogButton(
-          "Cancel",
-          icon: Icon(Icons.close_rounded),
-          onPressed: close,
-          isOutline: true,
-        );
-        final removeButton = dialogButton(
-          "Remove",
-          icon: Icon(Icons.delete_outline_rounded),
-          onPressed: () async {
-            setState(() {
-              errMsg0 = "";
-              errMsg1 = "";
-            });
-            final ok =
-                await bind.mainSetPermanentPasswordWithResult(password: "");
-            if (!ok) {
-              setState(() {
-                errMsg0 = '${translate('Prompt')}: ${translate("Failed")}';
-              });
-              return;
-            }
-            close();
-          },
-          buttonStyle: ButtonStyle(
-              backgroundColor: MaterialStatePropertyAll(Colors.red)),
-        );
-        final okButton = dialogButton(
-          "OK",
-          icon: Icon(Icons.done_rounded),
-          onPressed: canSubmit ? submit : null,
-        );
         if (!isDesktop && !isWebDesktop && localPasswordSet) {
           return [
             Align(
@@ -2010,7 +2072,7 @@ void setPasswordDialog({VoidCallback? notEmptyCallback}) async {
         }
         return [
           cancelButton,
-          if (localPasswordSet) removeButton,
+          if (!(isDesktop || isWebDesktop) && localPasswordSet) removeButton,
           okButton,
         ];
       })(),

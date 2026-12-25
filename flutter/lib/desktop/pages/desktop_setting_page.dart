@@ -4421,9 +4421,10 @@ class _WaylandCardState extends State<WaylandCard> {
           'Confirmation',
           Text(translate('confirm_clear_Wayland_screen_selection_tip')),
           [
-            dialogButton('OK', onPressed: onConfirm),
             dialogButton('Cancel',
+                isOutline: true,
                 onPressed: () => gFFI.dialogManager.dismissAll()),
+            dialogButton('Clear', isDanger: true, onPressed: onConfirm),
           ],
         );
 
@@ -4454,9 +4455,10 @@ class _WaylandCardState extends State<WaylandCard> {
           'Confirmation',
           Text(translate('confirm-clear-shortcuts-inhibitor-permission-tip')),
           [
-            dialogButton('OK', onPressed: onConfirm),
             dialogButton('Cancel',
+                isOutline: true,
                 onPressed: () => gFFI.dialogManager.dismissAll()),
+            dialogButton('Clear', isDanger: true, onPressed: onConfirm),
           ],
         );
 

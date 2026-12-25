@@ -1134,9 +1134,13 @@ class OverlayDialogManager {
             innerClicked = false;
           },
           child: Container(
-              color: Theme.of(context).brightness == Brightness.light
-                  ? Colors.black12
-                  : Colors.black45,
+              color: (isDesktop || isWebDesktop)
+                  ? (Theme.of(context).brightness == Brightness.light
+                      ? const Color(0x520F172A)
+                      : const Color(0x9402060E))
+                  : (Theme.of(context).brightness == Brightness.light
+                      ? Colors.black12
+                      : Colors.black45),
               child: StatefulBuilder(builder: (context, setState) {
                 return Listener(
                   onPointerUp: (_) => innerClicked = true,
@@ -1325,79 +1329,405 @@ void showToast(String text,
   });
 }
 
-// TODO
-// - Remove argument "contentPadding", no need for it, all should look the same.
-// - Remove "required" for argument "content". See simple confirm dialog "delete peer", only title and actions are used. No need to "content: SizedBox.shrink()".
-// - Make dead code alive, transform arguments "onSubmit" and "onCancel" into correspondenting buttons "ConfirmOkButton", "CancelButton".
-class CustomAlertDialog extends StatelessWidget {
-  const CustomAlertDialog(
-      {Key? key,
-      this.title,
-      this.titlePadding,
-      required this.content,
-      this.actions,
-      this.contentPadding,
-      this.contentBoxConstraints = const BoxConstraints(maxWidth: 500),
-      this.onSubmit,
-      this.onCancel})
-      : super(key: key);
+class CustomAlertDialog extends StatefulWidget {
+  const CustomAlertDialog({
+    Key? key,
+    this.title,
+    this.titlePadding,
+    required this.content,
+    this.actions,
+    this.leadingActions,
+    this.headerIcon,
+    this.headerSubtitle,
+    this.destructiveHeader = false,
+    this.showCloseButton,
+    this.dialogWidth,
+    this.onClose,
+    this.contentPadding,
+    this.contentBoxConstraints = const BoxConstraints(maxWidth: 500),
+    this.onSubmit,
+    this.onCancel,
+  }) : super(key: key);
 
   final Widget? title;
   final EdgeInsetsGeometry? titlePadding;
   final Widget content;
   final List<Widget>? actions;
+  final List<Widget>? leadingActions;
+  final IconData? headerIcon;
+  final String? headerSubtitle;
+  final bool destructiveHeader;
+  final bool? showCloseButton;
+  final double? dialogWidth;
+  final VoidCallback? onClose;
   final double? contentPadding;
   final BoxConstraints contentBoxConstraints;
   final Function()? onSubmit;
   final Function()? onCancel;
 
   @override
-  Widget build(BuildContext context) {
-    // request focus
-    FocusScopeNode scopeNode = FocusScopeNode();
-    Future.delayed(Duration.zero, () {
-      if (!scopeNode.hasFocus) scopeNode.requestFocus();
-    });
-    bool tabTapped = false;
-    if (isAndroid) gFFI.invokeMethod("enable_soft_keyboard", true);
+  State<CustomAlertDialog> createState() => _CustomAlertDialogState();
+}
 
-    return FocusScope(
-      node: scopeNode,
-      autofocus: true,
-      onKey: (node, key) {
-        if (key.logicalKey == LogicalKeyboardKey.escape) {
-          if (key is RawKeyDownEvent) {
-            onCancel?.call();
+class _CustomAlertDialogState extends State<CustomAlertDialog> {
+  late final FocusScopeNode _scopeNode = FocusScopeNode();
+  bool _tabTapped = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !_scopeNode.hasFocus) {
+        _scopeNode.requestFocus();
+      }
+    });
+    if (isAndroid) {
+      gFFI.invokeMethod("enable_soft_keyboard", true);
+    }
+  }
+
+  @override
+  void dispose() {
+    _scopeNode.dispose();
+    super.dispose();
+  }
+
+  bool _isEmptyContent(Widget w) {
+    if (w is Offstage && w.offstage) return true;
+    if (w is SizedBox &&
+        w.child == null &&
+        (w.width == null || w.width == 0) &&
+        (w.height == null || w.height == 0)) {
+      return true;
+    }
+    return false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    Widget wrapFocusScope(Widget child) {
+      return FocusScope(
+        node: _scopeNode,
+        autofocus: true,
+        onKey: (node, key) {
+          if (key.logicalKey == LogicalKeyboardKey.escape) {
+            if (key is RawKeyDownEvent) {
+              (widget.onCancel ?? widget.onClose)?.call();
+            }
+            return KeyEventResult.handled;
+          } else if (!_tabTapped &&
+              widget.onSubmit != null &&
+              (key.logicalKey == LogicalKeyboardKey.enter ||
+                  key.logicalKey == LogicalKeyboardKey.numpadEnter)) {
+            if (key is RawKeyDownEvent) widget.onSubmit?.call();
+            return KeyEventResult.handled;
+          } else if (key.logicalKey == LogicalKeyboardKey.tab) {
+            if (key is RawKeyDownEvent) {
+              _scopeNode.nextFocus();
+              _tabTapped = true;
+            }
+            return KeyEventResult.handled;
           }
-          return KeyEventResult.handled; // avoid TextField exception on escape
-        } else if (!tabTapped &&
-            onSubmit != null &&
-            (key.logicalKey == LogicalKeyboardKey.enter ||
-                key.logicalKey == LogicalKeyboardKey.numpadEnter)) {
-          if (key is RawKeyDownEvent) onSubmit?.call();
-          return KeyEventResult.handled;
-        } else if (key.logicalKey == LogicalKeyboardKey.tab) {
-          if (key is RawKeyDownEvent) {
-            scopeNode.nextFocus();
-            tabTapped = true;
-          }
-          return KeyEventResult.handled;
-        }
-        return KeyEventResult.ignored;
-      },
-      child: AlertDialog(
+          return KeyEventResult.ignored;
+        },
+        child: child,
+      );
+    }
+
+    if (!(isDesktop || isWebDesktop)) {
+      final mobileActions = <Widget>[
+        if (widget.leadingActions != null) ...widget.leadingActions!,
+        if (widget.actions != null) ...widget.actions!,
+      ];
+      return wrapFocusScope(
+        AlertDialog(
           scrollable: true,
-          title: title,
+          title: widget.title,
           content: ConstrainedBox(
-            constraints: contentBoxConstraints,
-            child: content,
+            constraints: widget.contentBoxConstraints,
+            child: widget.content,
           ),
-          actions: actions,
-          titlePadding: titlePadding ?? MyTheme.dialogTitlePadding(),
-          contentPadding:
-              MyTheme.dialogContentPadding(actions: actions is List),
+          actions: mobileActions.isEmpty && widget.actions == null
+              ? null
+              : mobileActions,
+          titlePadding: widget.titlePadding ?? MyTheme.dialogTitlePadding(),
+          contentPadding: MyTheme.dialogContentPadding(
+              actions: mobileActions.isNotEmpty || widget.actions is List),
           actionsPadding: MyTheme.dialogActionsPadding(),
-          buttonPadding: MyTheme.dialogButtonPadding),
+          buttonPadding: MyTheme.dialogButtonPadding,
+        ),
+      );
+    }
+
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final surfaceColor = isDark ? const Color(0xFF181E29) : Colors.white;
+    final subtleSurface =
+        isDark ? const Color(0xFF131822) : const Color(0xFFF8FAFC);
+    final borderColor =
+        isDark ? const Color(0xFF263042) : const Color(0xFFE2E8F0);
+    final titleColor =
+        isDark ? const Color(0xFFF1F5F9) : const Color(0xFF0F172A);
+    final bodyColor =
+        isDark ? const Color(0xFFCBD5E1) : const Color(0xFF334155);
+    final mutedColor =
+        isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+
+    final iconBg = widget.destructiveHeader
+        ? (isDark ? const Color(0x26EF4444) : const Color(0xFFFEF2F2))
+        : (isDark ? const Color(0x332563EB) : const Color(0xFFEFF6FF));
+    final iconBorder = widget.destructiveHeader
+        ? (isDark ? const Color(0x52F87171) : const Color(0xFFFECACA))
+        : (isDark ? const Color(0x663B82F6) : const Color(0xFFBFDBFE));
+    final iconFg = widget.destructiveHeader
+        ? (isDark ? const Color(0xFFF87171) : const Color(0xFFDC2626))
+        : (isDark ? const Color(0xFF93C5FD) : const Color(0xFF2563EB));
+
+    final hasHeader = widget.title != null || widget.headerIcon != null;
+    final hasBody = !_isEmptyContent(widget.content);
+    final hasLeading =
+        widget.leadingActions != null && widget.leadingActions!.isNotEmpty;
+    final hasTrailing = widget.actions != null && widget.actions!.isNotEmpty;
+    final hasFooter = hasLeading || hasTrailing;
+    final closeCallback = widget.onClose ??
+        (widget.onCancel != null ? () => widget.onCancel!() : null);
+    final canShowClose = closeCallback != null &&
+        (widget.showCloseButton ??
+            (widget.headerIcon != null || widget.title is Text));
+
+    final double resolvedMaxWidth = widget.dialogWidth ??
+        (widget.contentBoxConstraints.maxWidth.isFinite
+            ? (widget.contentBoxConstraints.maxWidth + 36.0).clamp(380.0, 760.0)
+            : 536.0);
+    final double resolvedMinWidth = widget.dialogWidth ??
+        (hasFooter ? 380.0 : (hasHeader ? 340.0 : 260.0));
+
+    final panel = Container(
+      width: widget.dialogWidth,
+      decoration: BoxDecoration(
+        color: surfaceColor,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: borderColor, width: 1),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(isDark ? 0.46 : 0.16),
+            blurRadius: 28,
+            offset: const Offset(0, 10),
+          ),
+        ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(12),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (hasHeader)
+              Container(
+                padding: widget.titlePadding ??
+                    EdgeInsets.fromLTRB(
+                      18,
+                      13,
+                      canShowClose ? 12 : 18,
+                      12,
+                    ),
+                decoration: BoxDecoration(
+                  border: (hasBody || hasFooter)
+                      ? Border(
+                          bottom: BorderSide(color: borderColor, width: 1),
+                        )
+                      : null,
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    if (widget.headerIcon != null) ...[
+                      Container(
+                        width: 30,
+                        height: 30,
+                        decoration: BoxDecoration(
+                          color: iconBg,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: iconBorder, width: 1),
+                        ),
+                        alignment: Alignment.center,
+                        child: Icon(
+                          widget.headerIcon,
+                          size: 16,
+                          color: iconFg,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                    ],
+                    if (widget.title != null)
+                      Expanded(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            DefaultTextStyle(
+                              style: TextStyle(
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w700,
+                                color: titleColor,
+                              ),
+                              child: IconTheme.merge(
+                                data: IconThemeData(
+                                  size: 18,
+                                  color: iconFg,
+                                ),
+                                child: widget.title!,
+                              ),
+                            ),
+                            if (widget.headerSubtitle != null &&
+                                widget.headerSubtitle!.isNotEmpty) ...[
+                              const SizedBox(height: 2),
+                              Text(
+                                widget.headerSubtitle!,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: mutedColor,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      )
+                    else
+                      const Spacer(),
+                    if (canShowClose) ...[
+                      const SizedBox(width: 6),
+                      _DesktopDialogCloseButton(onTap: closeCallback),
+                    ],
+                  ],
+                ),
+              ),
+            if (hasBody)
+              Flexible(
+                child: SingleChildScrollView(
+                  padding: EdgeInsets.fromLTRB(
+                    widget.contentPadding ?? 18,
+                    hasHeader ? 15 : 18,
+                    widget.contentPadding ?? 18,
+                    hasFooter ? 16 : 18,
+                  ),
+                  child: DefaultTextStyle(
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: bodyColor,
+                      height: 1.45,
+                    ),
+                    child: ConstrainedBox(
+                      constraints: widget.contentBoxConstraints,
+                      child: widget.content,
+                    ),
+                  ),
+                ),
+              ),
+            if (hasFooter)
+              Container(
+                padding: const EdgeInsets.fromLTRB(18, 11, 18, 12),
+                decoration: BoxDecoration(
+                  color: subtleSurface,
+                  border: Border(
+                    top: BorderSide(color: borderColor, width: 1),
+                  ),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    if (hasLeading) ...[
+                      for (int i = 0;
+                          i < widget.leadingActions!.length;
+                          i++) ...[
+                        if (i > 0) const SizedBox(width: 8),
+                        widget.leadingActions![i],
+                      ],
+                      const SizedBox(width: 12),
+                    ],
+                    Expanded(
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          alignment: WrapAlignment.end,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: widget.actions ?? const <Widget>[],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+
+    return wrapFocusScope(
+      Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              minWidth: resolvedMinWidth < resolvedMaxWidth
+                  ? resolvedMinWidth
+                  : resolvedMaxWidth,
+              maxWidth: resolvedMaxWidth,
+              maxHeight: MediaQuery.sizeOf(context).height * 0.86,
+            ),
+            child: widget.dialogWidth != null
+                ? panel
+                : IntrinsicWidth(child: panel),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DesktopDialogCloseButton extends StatefulWidget {
+  final VoidCallback onTap;
+
+  const _DesktopDialogCloseButton({required this.onTap});
+
+  @override
+  State<_DesktopDialogCloseButton> createState() =>
+      _DesktopDialogCloseButtonState();
+}
+
+class _DesktopDialogCloseButtonState extends State<_DesktopDialogCloseButton> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final hoverBg = isDark ? const Color(0xFF283244) : const Color(0xFFEEF2F7);
+    final fg = _hover
+        ? (isDark ? const Color(0xFFF1F5F9) : const Color(0xFF0F172A))
+        : (isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B));
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 110),
+          width: 28,
+          height: 28,
+          decoration: BoxDecoration(
+            color: _hover ? hoverBg : Colors.transparent,
+            borderRadius: BorderRadius.circular(7),
+          ),
+          alignment: Alignment.center,
+          child: Icon(Icons.close_rounded, size: 16, color: fg),
+        ),
+      ),
     );
   }
 }
@@ -1533,33 +1863,23 @@ void msgBox(SessionID sessionId, String type, String title, String text,
     } else {
       btn = dialogButton('OK', onPressed: submit);
     }
-    buttons.insert(0, btn);
+    buttons.add(btn);
   }
-  hasCancel ??= !type.contains("error") &&
-      !type.contains("nocancel") &&
-      type != "restarting";
-  if (hasCancel) {
-    buttons.insert(
-        0, dialogButton('Cancel', onPressed: cancel, isOutline: true));
-  }
-  if (type.contains("hasclose")) {
+  if (link.isNotEmpty) {
     buttons.insert(
         0,
-        dialogButton('Close', onPressed: () {
-          dialogManager.dismissAll();
-        }));
+        dialogButton('JumpLink',
+            onPressed: jumplink, isOutline: buttons.isNotEmpty));
   }
   if (reconnect != null &&
       title == "Connection Error" &&
       reconnectTimeout != null) {
-    // `enabled` is used to disable the dialog button once the button is clicked.
     final enabled = true.obs;
     final button = Obx(() => _CountDownButton(
           text: 'Reconnect',
           second: reconnectTimeout,
           onPressed: enabled.isTrue
               ? () {
-                  // Disable the button
                   enabled.value = false;
                   reconnect(dialogManager, sessionId, false);
                 }
@@ -1567,8 +1887,21 @@ void msgBox(SessionID sessionId, String type, String title, String text,
         ));
     buttons.insert(0, button);
   }
-  if (link.isNotEmpty) {
-    buttons.insert(0, dialogButton('JumpLink', onPressed: jumplink));
+  if (type.contains("hasclose")) {
+    buttons.insert(
+        0,
+        dialogButton('Close',
+            isOutline: true,
+            onPressed: () {
+              dialogManager.dismissAll();
+            }));
+  }
+  hasCancel ??= !type.contains("error") &&
+      !type.contains("nocancel") &&
+      type != "restarting";
+  if (hasCancel) {
+    buttons.insert(
+        0, dialogButton('Cancel', onPressed: cancel, isOutline: true));
   }
   dialogManager.show(
     (setState, close, context) => CustomAlertDialog(
@@ -1667,7 +2000,9 @@ void msgBoxCommon(OverlayDialogManager dialogManager, String title,
   dialogManager.show((setState, close, context) => CustomAlertDialog(
         title: Text(
           translate(title),
-          style: TextStyle(fontSize: 21),
+          style: (isDesktop || isWebDesktop)
+              ? null
+              : const TextStyle(fontSize: 21),
         ),
         content: content,
         actions: buttons,
@@ -3295,44 +3630,182 @@ class ServerConfig {
         key = options['key'] ?? "";
 }
 
+bool _isRedundantDialogActionIcon(Widget? icon) {
+  if (icon is! Icon) return false;
+  final data = icon.icon;
+  return data == Icons.done ||
+      data == Icons.done_rounded ||
+      data == Icons.check ||
+      data == Icons.check_rounded ||
+      data == Icons.close ||
+      data == Icons.close_rounded;
+}
+
 Widget dialogButton(String text,
     {required VoidCallback? onPressed,
     bool isOutline = false,
+    bool isDanger = false,
+    bool isDangerOutline = false,
     Widget? icon,
     TextStyle? style,
     ButtonStyle? buttonStyle}) {
   if (isDesktop || isWebDesktop) {
-    if (isOutline) {
-      return icon == null
-          ? OutlinedButton(
-              onPressed: onPressed,
-              child: Text(translate(text), style: style),
-            )
-          : OutlinedButton.icon(
-              icon: icon,
-              onPressed: onPressed,
-              label: Text(translate(text), style: style),
-            );
-    } else {
-      return icon == null
-          ? ElevatedButton(
-              style: ElevatedButton.styleFrom(elevation: 0).merge(buttonStyle),
-              onPressed: onPressed,
-              child: Text(translate(text), style: style),
-            )
-          : ElevatedButton.icon(
-              icon: icon,
-              style: ElevatedButton.styleFrom(elevation: 0).merge(buttonStyle),
-              onPressed: onPressed,
-              label: Text(translate(text), style: style),
-            );
-    }
+    return _DesktopDialogActionButton(
+      label: translate(text),
+      onPressed: onPressed,
+      isOutline: isOutline,
+      isDanger: isDanger,
+      isDangerOutline: isDangerOutline,
+      icon: _isRedundantDialogActionIcon(icon) ? null : icon,
+      textStyle: style,
+      customButtonStyle: buttonStyle,
+    );
   } else {
     return TextButton(
       onPressed: onPressed,
       child: Text(
         translate(text),
         style: style,
+      ),
+    );
+  }
+}
+
+class _DesktopDialogActionButton extends StatelessWidget {
+  final String label;
+  final VoidCallback? onPressed;
+  final bool isOutline;
+  final bool isDanger;
+  final bool isDangerOutline;
+  final Widget? icon;
+  final TextStyle? textStyle;
+  final ButtonStyle? customButtonStyle;
+
+  const _DesktopDialogActionButton({
+    required this.label,
+    required this.onPressed,
+    this.isOutline = false,
+    this.isDanger = false,
+    this.isDangerOutline = false,
+    this.icon,
+    this.textStyle,
+    this.customButtonStyle,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final disabled = onPressed == null;
+    final customBg =
+        customButtonStyle?.backgroundColor?.resolve(const <WidgetState>{});
+    final bool treatAsDanger = isDanger ||
+        customBg == Colors.red ||
+        customBg == Colors.redAccent ||
+        customBg == const Color(0xFFDC2626);
+
+    late final Color baseBg;
+    late final Color hoverBg;
+    late final Color fg;
+    Color? borderColor;
+
+    if (treatAsDanger) {
+      baseBg = disabled
+          ? const Color(0xFFDC2626).withOpacity(0.45)
+          : const Color(0xFFDC2626);
+      hoverBg = const Color(0xFFB91C1C);
+      fg = Colors.white;
+      borderColor = null;
+    } else if (isDangerOutline) {
+      final dangerFg =
+          isDark ? const Color(0xFFF87171) : const Color(0xFFDC2626);
+      baseBg = isDark ? const Color(0xFF202837) : Colors.white;
+      hoverBg = isDark ? const Color(0x26EF4444) : const Color(0xFFFEF2F2);
+      fg = disabled ? dangerFg.withOpacity(0.45) : dangerFg;
+      borderColor = dangerFg.withOpacity(disabled ? 0.25 : 0.48);
+    } else if (customBg != null && !isOutline) {
+      baseBg = disabled ? customBg.withOpacity(0.45) : customBg;
+      hoverBg = Color.alphaBlend(Colors.black.withOpacity(0.12), customBg);
+      fg = Colors.white;
+      borderColor = null;
+    } else if (isOutline) {
+      final baseFg = customBg != null
+          ? customBg
+          : (isDark ? const Color(0xFFF1F5F9) : const Color(0xFF0F172A));
+      final mutedFg =
+          isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+      baseBg = isDark ? const Color(0xFF202837) : Colors.white;
+      hoverBg = isDark ? const Color(0xFF283244) : const Color(0xFFEEF2F7);
+      fg = disabled ? mutedFg.withOpacity(0.55) : baseFg;
+      borderColor = customBg != null
+          ? customBg.withOpacity(disabled ? 0.3 : 0.55)
+          : (isDark ? const Color(0xFF354156) : const Color(0xFFCBD5E1));
+    } else {
+      baseBg = disabled
+          ? const Color(0xFF2563EB).withOpacity(0.45)
+          : const Color(0xFF2563EB);
+      hoverBg = const Color(0xFF1D4ED8);
+      fg = Colors.white;
+      borderColor = null;
+    }
+
+    final resolvedTextStyle = TextStyle(
+      fontSize: 12.5,
+      fontWeight: FontWeight.w600,
+      color: fg,
+    ).merge(textStyle);
+
+    return SizedBox(
+      height: 32,
+      child: TextButton(
+        onPressed: onPressed,
+        style: ButtonStyle(
+          elevation: const WidgetStatePropertyAll(0),
+          shadowColor: const WidgetStatePropertyAll(Colors.transparent),
+          minimumSize: const WidgetStatePropertyAll(Size(68, 32)),
+          maximumSize:
+              const WidgetStatePropertyAll(Size(double.infinity, 32)),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          padding: const WidgetStatePropertyAll(
+            EdgeInsets.symmetric(horizontal: 13),
+          ),
+          backgroundColor: WidgetStateProperty.resolveWith((states) {
+            if (!disabled && states.contains(WidgetState.hovered)) {
+              return hoverBg;
+            }
+            return baseBg;
+          }),
+          foregroundColor: WidgetStatePropertyAll(fg),
+          overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+          shape: WidgetStatePropertyAll(
+            RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(7),
+              side: borderColor == null
+                  ? BorderSide.none
+                  : BorderSide(color: borderColor, width: 1),
+            ),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            if (icon != null) ...[
+              IconTheme.merge(
+                data: IconThemeData(size: 14.5, color: fg),
+                child: icon!,
+              ),
+              const SizedBox(width: 5),
+            ],
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: resolvedTextStyle,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

@@ -352,9 +352,9 @@ class UpdateProgressState extends State<UpdateProgress> {
     }
 
     final List<Widget> buttons = [
+      dialogButton('Close', onPressed: close, isOutline: true),
+      dialogButton('Retry', onPressed: retry, isOutline: true),
       dialogButton('Download', onPressed: jumplink),
-      dialogButton('Retry', onPressed: retry),
-      dialogButton('Close', onPressed: close),
     ];
     dialogManager.dismissAll();
     dialogManager.show(

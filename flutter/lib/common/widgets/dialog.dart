@@ -200,6 +200,8 @@ void changeWhiteList({Function()? callback}) async {
   final isOptFixed = isOptionFixed(kOptionWhitelist);
   gFFI.dialogManager.show((setState, close, context) {
     return CustomAlertDialog(
+      headerIcon: Icons.shield_outlined,
+      dialogWidth: (isDesktop || isWebDesktop) ? 460 : null,
       title: Text(translate("IP Whitelisting")),
       content: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -234,8 +236,7 @@ void changeWhiteList({Function()? callback}) async {
           if (isInProgress) const LinearProgressIndicator(),
         ],
       ),
-      actions: [
-        dialogButton("Cancel", onPressed: close, isOutline: true),
+      leadingActions: [
         if (!isOptFixed)
           dialogButton("Clear", onPressed: () async {
             await bind.mainSetOption(
@@ -243,6 +244,9 @@ void changeWhiteList({Function()? callback}) async {
             callback?.call();
             close();
           }, isOutline: true),
+      ],
+      actions: [
+        dialogButton("Cancel", onPressed: close, isOutline: true),
         if (!isOptFixed)
           dialogButton(
             "OK",
@@ -300,6 +304,8 @@ void changeIdWhiteList({Function()? callback}) async {
   final isOptFixed = isOptionFixed(kOptionIdWhitelist);
   gFFI.dialogManager.show((setState, close, context) {
     return CustomAlertDialog(
+      headerIcon: Icons.shield_outlined,
+      dialogWidth: (isDesktop || isWebDesktop) ? 460 : null,
       title: Text(translate("ID whitelisting")),
       content: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -338,8 +344,7 @@ void changeIdWhiteList({Function()? callback}) async {
           if (isInProgress) const LinearProgressIndicator(),
         ],
       ),
-      actions: [
-        dialogButton("Cancel", onPressed: close, isOutline: true),
+      leadingActions: [
         if (!isOptFixed)
           dialogButton("Clear", onPressed: () async {
             await bind.mainSetOption(
@@ -347,6 +352,9 @@ void changeIdWhiteList({Function()? callback}) async {
             callback?.call();
             close();
           }, isOutline: true),
+      ],
+      actions: [
+        dialogButton("Cancel", onPressed: close, isOutline: true),
         if (!isOptFixed)
           dialogButton(
             "OK",
@@ -2018,27 +2026,32 @@ Future<bool?> _showConnEndAuditDialogCloseCanceled({
       close(false);
     }
 
-    final buttons = [
-      dialogButton('OK', onPressed: isInProgress ? null : submit)
+    final buttons = <Widget>[
+      if (closedByControlling)
+        dialogButton('Cancel',
+            onPressed: isInProgress ? null : cancel, isOutline: true),
     ];
     if (type == 'relay-hint' || type == 'relay-hint2') {
-      buttons.add(dialogButton('Retry', onPressed: () async {
-        await set();
-        close(true);
-        ffi.ffiModel.reconnect(ffi.dialogManager, ffi.sessionId, false);
-      }));
+      buttons.add(dialogButton(
+          'Retry',
+          isOutline: true,
+          onPressed: () async {
+            await set();
+            close(true);
+            ffi.ffiModel.reconnect(ffi.dialogManager, ffi.sessionId, false);
+          }));
       if (type == 'relay-hint2') {
-        buttons.add(dialogButton('Connect via relay', onPressed: () async {
-          await set();
-          close(true);
-          ffi.ffiModel.reconnect(ffi.dialogManager, ffi.sessionId, true);
-        }));
+        buttons.add(dialogButton(
+            'Connect via relay',
+            isOutline: true,
+            onPressed: () async {
+              await set();
+              close(true);
+              ffi.ffiModel.reconnect(ffi.dialogManager, ffi.sessionId, true);
+            }));
       }
     }
-    if (closedByControlling) {
-      buttons.add(dialogButton('Cancel',
-          onPressed: isInProgress ? null : cancel, isOutline: true));
-    }
+    buttons.add(dialogButton('OK', onPressed: isInProgress ? null : submit));
 
     Widget content;
     if (closedByControlling) {
@@ -2313,6 +2326,37 @@ void deleteConfirmDialog(Function onSubmit, String title) async {
       submit() async {
         await onSubmit();
         close();
+      }
+
+      if (isDesktop || isWebDesktop) {
+        return CustomAlertDialog(
+          headerIcon: Icons.delete_outline_rounded,
+          headerSubtitle: '从当前设备列表中移除记录',
+          destructiveHeader: true,
+          dialogWidth: 400,
+          title: Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          content: const Text(
+            '移除后将从当前列表中清除该设备记录与本地连接别名，不影响远端被控主机本身。',
+          ),
+          actions: [
+            dialogButton(
+              "Cancel",
+              onPressed: close,
+              isOutline: true,
+            ),
+            dialogButton(
+              "Delete",
+              onPressed: submit,
+              isDanger: true,
+            ),
+          ],
+          onSubmit: submit,
+          onCancel: close,
+        );
       }
 
       return CustomAlertDialog(

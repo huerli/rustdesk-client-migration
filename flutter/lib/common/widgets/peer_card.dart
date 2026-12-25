@@ -46,7 +46,7 @@ Widget buildResponsivePeerCollection({
   }
   const double spacing = 10.0;
   const double minCardWidth = 224.0;
-  final double cardHeight = uiType == PeerUiType.grid ? 126.0 : 54.0;
+  final double cardHeight = uiType == PeerUiType.grid ? 104.0 : 54.0;
   return LayoutBuilder(
     builder: (context, constraints) {
       final maxWidth = math.max(120.0, constraints.maxWidth);
@@ -865,12 +865,18 @@ class _PeerCardState extends State<_PeerCard>
                     const SizedBox(width: 6),
                     _PeerActionButton(
                       label: translate('Connect'),
+                      icon: Icons.desktop_windows_rounded,
                       height: 26,
                       isPrimary: false,
                       onTap: () => widget.connect(context, peer.id),
                     ),
                   ],
                 ] else ...[
+                  if (!narrowList &&
+                      (peer is! AccountPeer || peer.permits(4))) ...[
+                    _buildFileTransferIconButton(peer, height: 26),
+                    const SizedBox(width: 6),
+                  ],
                   ConstrainedBox(
                     constraints: BoxConstraints(
                       maxWidth: narrowList ? 92 : double.infinity,
@@ -880,17 +886,13 @@ class _PeerCardState extends State<_PeerCard>
                           ((_desktopLan || firstIp.isNotEmpty) && peer.online)
                               ? 'Direct connect'
                               : 'Connect'),
+                      icon: narrowList ? null : Icons.desktop_windows_rounded,
                       height: 26,
                       isPrimary: peer.online,
                       onTap: () =>
                           widget.connect(context, _primaryConnectTarget(peer)),
                     ),
                   ),
-                  if (!narrowList &&
-                      (peer is! AccountPeer || peer.permits(4))) ...[
-                    const SizedBox(width: 6),
-                    _buildFileTransferIconButton(peer, height: 26),
-                  ],
                 ],
                 const SizedBox(width: 4),
               ],
@@ -940,10 +942,25 @@ class _PeerCardState extends State<_PeerCard>
     final cardBorderColor = _hover
         ? (isDirect ? primary : hoverBorderColor)
         : (isDirect ? directBorderColor : borderColor);
+    final footerDividerColor =
+        isDark ? const Color(0xFF222B3A) : const Color(0xFFEEF2F7);
+    final formattedId = formatID(peer.id);
+    final String metaLine;
+    if (displaySubtitle.isNotEmpty && displaySubtitle != title) {
+      if (formattedId != title &&
+          formattedId != firstIp &&
+          formattedId != displaySubtitle) {
+        metaLine = '$displaySubtitle · $formattedId';
+      } else {
+        metaLine = displaySubtitle;
+      }
+    } else {
+      metaLine = formattedId;
+    }
 
     final card = AnimatedContainer(
       duration: const Duration(milliseconds: 120),
-      padding: const EdgeInsets.fromLTRB(11, 10, 11, 10),
+      padding: const EdgeInsets.fromLTRB(11, 10, 11, 9),
       decoration: BoxDecoration(
         color: surfaceColor,
         borderRadius: BorderRadius.circular(10),
@@ -1009,15 +1026,16 @@ class _PeerCardState extends State<_PeerCard>
                     ),
                     const SizedBox(height: 1.5),
                     Tooltip(
-                      message: _subtitleTooltip(peer, subtitle),
+                      message: _subtitleTooltip(peer, metaLine),
                       waitDuration: const Duration(seconds: 1),
                       child: Text(
-                        displaySubtitle,
+                        metaLine,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 11,
                           color: mutedColor,
+                          fontFeatures: const [FontFeature.tabularFigures()],
                         ),
                       ),
                     ),
@@ -1028,12 +1046,16 @@ class _PeerCardState extends State<_PeerCard>
               checkBoxOrActionMoreLandscape(peer, isTile: false),
             ],
           ),
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 1),
+          Container(
+            padding: const EdgeInsets.only(top: 7.5),
+            decoration: BoxDecoration(
+              border: Border(
+                top: BorderSide(color: footerDividerColor, width: 1),
+              ),
+            ),
             child: LayoutBuilder(
-              builder: (context, stripConstraints) {
-                final narrowStrip = stripConstraints.maxWidth < 185;
-                final showTrailingId = !(narrowStrip && firstIp.isNotEmpty);
+              builder: (context, footerConstraints) {
+                final compactFooter = footerConstraints.maxWidth < 210;
                 return Row(
                   children: [
                     Container(
@@ -1044,10 +1066,15 @@ class _PeerCardState extends State<_PeerCard>
                         color: dotColor,
                       ),
                     ),
-                    const SizedBox(width: 6),
+                    const SizedBox(width: 5.5),
                     Expanded(
                       child: firstIp.isNotEmpty
-                          ? _buildLanIpInline(peer, firstIp, isDark)
+                          ? _buildLanIpInline(
+                              peer,
+                              firstIp,
+                              isDark,
+                              fontSize: 11,
+                            )
                           : Text(
                               translate(peer.online ? 'Online' : 'Offline'),
                               maxLines: 1,
@@ -1061,79 +1088,59 @@ class _PeerCardState extends State<_PeerCard>
                               ),
                             ),
                     ),
-                    if (showTrailingId) ...[
-                      const SizedBox(width: 6),
-                      Flexible(
-                        flex: 0,
-                        child: ConstrainedBox(
-                          constraints: BoxConstraints(
-                            maxWidth:
-                                math.max(0, stripConstraints.maxWidth * 0.46),
+                    const SizedBox(width: 8),
+                    if (isSelf)
+                      _buildSelfDeviceIndicator(isDark, height: 27)
+                    else if (_desktopLan && !peer.online)
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _PeerActionButton(
+                            label: 'WOL',
+                            height: 27,
+                            isPrimary: false,
+                            onTap: () {
+                              bind.mainWol(id: peer.id);
+                              showToast(translate('Successful'));
+                            },
                           ),
-                          child: Text(
-                            formatID(peer.id),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                              color: mutedColor,
-                              fontFeatures: const [
-                                FontFeature.tabularFigures()
-                              ],
-                            ),
+                          const SizedBox(width: 5),
+                          _PeerActionButton(
+                            label: translate('Connect'),
+                            icon: compactFooter
+                                ? null
+                                : Icons.desktop_windows_rounded,
+                            height: 27,
+                            isPrimary: false,
+                            onTap: () => widget.connect(context, peer.id),
                           ),
-                        ),
+                        ],
+                      )
+                    else
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (peer is! AccountPeer || peer.permits(4)) ...[
+                            _buildFileTransferIconButton(peer, height: 27),
+                            const SizedBox(width: 5),
+                          ],
+                          _PeerActionButton(
+                            label: translate(
+                                isDirect ? 'Direct connect' : 'Connect'),
+                            icon: compactFooter
+                                ? null
+                                : Icons.desktop_windows_rounded,
+                            height: 27,
+                            isPrimary: peer.online,
+                            onTap: () => widget.connect(
+                                context, _primaryConnectTarget(peer)),
+                          ),
+                        ],
                       ),
-                    ],
                   ],
                 );
               },
             ),
-          ),
-          Row(
-            children: [
-              if (isSelf)
-                Expanded(
-                  child: _buildSelfDeviceIndicator(isDark, height: 30),
-                )
-              else if (_desktopLan && !peer.online) ...[
-                Expanded(
-                  child: _PeerActionButton(
-                    label: 'WOL',
-                    height: 30,
-                    isPrimary: false,
-                    onTap: () {
-                      bind.mainWol(id: peer.id);
-                      showToast(translate('Successful'));
-                    },
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: _PeerActionButton(
-                    label: translate('Connect'),
-                    height: 30,
-                    isPrimary: false,
-                    onTap: () => widget.connect(context, peer.id),
-                  ),
-                ),
-              ] else ...[
-                Expanded(
-                  child: _PeerActionButton(
-                    label: translate(isDirect ? 'Direct connect' : 'Connect'),
-                    height: 30,
-                    isPrimary: peer.online,
-                    onTap: () =>
-                        widget.connect(context, _primaryConnectTarget(peer)),
-                  ),
-                ),
-                if (peer is! AccountPeer || peer.permits(4)) ...[
-                  const SizedBox(width: 6),
-                  _buildFileTransferIconButton(peer, height: 30),
-                ],
-              ],
-            ],
           ),
         ],
       ),
@@ -2618,12 +2625,14 @@ class _PeerActionButton extends StatefulWidget {
   final VoidCallback onTap;
   final bool isPrimary;
   final double height;
+  final IconData? icon;
 
   const _PeerActionButton({
     required this.label,
     required this.onTap,
     required this.isPrimary,
     this.height = 30,
+    this.icon,
   });
 
   @override
@@ -2685,22 +2694,34 @@ class _PeerActionButtonState extends State<_PeerActionButton> {
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 120),
             height: widget.height,
-            padding: const EdgeInsets.symmetric(horizontal: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 10),
             decoration: BoxDecoration(
               color: bg,
               borderRadius: BorderRadius.circular(7),
               border: Border.all(color: border, width: 1),
             ),
             alignment: Alignment.center,
-            child: Text(
-              widget.label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                color: fg,
-              ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                if (widget.icon != null) ...[
+                  Icon(widget.icon, size: 12.5, color: fg),
+                  const SizedBox(width: 4.5),
+                ],
+                Flexible(
+                  child: Text(
+                    widget.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: fg,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         ),
@@ -2770,7 +2791,7 @@ class _PeerIconActionButtonState extends State<_PeerIconActionButton> {
             onTap: widget.onTap,
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 120),
-              width: 30,
+              width: widget.height,
               height: widget.height,
               decoration: BoxDecoration(
                 color: bg,
