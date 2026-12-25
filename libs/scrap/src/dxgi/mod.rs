@@ -82,17 +82,19 @@ impl FrameWait {
         match self {
             Self::Timeout(ms) => wrap_hresult(acquire(ms)),
             Self::Until(deadline) => {
-                // Even a 1 ms DXGI timeout can last a full system tick. Probe once
-                // more halfway through the budget, leaving final pacing to the caller.
-                let status = acquire(0);
-                if status == DXGI_ERROR_WAIT_TIMEOUT {
-                    let remaining = deadline.saturating_duration_since(Instant::now());
-                    if remaining >= Duration::from_millis(2) {
-                        std::thread::sleep(remaining / 2);
-                        return wrap_hresult(acquire(0));
+                // Even a 1 ms DXGI timeout can last a full system tick. Poll non-blocking
+                // in 1 ms steps across the frame budget so active motion catches VSync promptly.
+                loop {
+                    let status = acquire(0);
+                    if status != DXGI_ERROR_WAIT_TIMEOUT {
+                        return wrap_hresult(status);
                     }
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        return wrap_hresult(status);
+                    }
+                    std::thread::sleep(remaining.min(Duration::from_millis(1)));
                 }
-                wrap_hresult(status)
             }
         }
     }

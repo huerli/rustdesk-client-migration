@@ -4606,7 +4606,10 @@ pub fn start_video_thread<F, T>(
                             let format_changed = handler.decoder.format() != format;
                             match handler.handle_frame(vf, &mut pixelbuffer, &mut tmp_chroma) {
                                 Ok(true) => {
-                                    let skip = cfg!(all(windows, feature = "flutter"))
+                                    let skip = cfg!(all(
+                                        any(windows, target_os = "linux"),
+                                        feature = "flutter"
+                                    ))
                                         && !is_view_camera
                                         && !key
                                         && !format_changed

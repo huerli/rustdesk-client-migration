@@ -101,6 +101,12 @@ static int64_t create_texture(FlTextureRegistrar* registrar, int64_t key) {
   return -1;
 }
 
+static bool gl_context_usable(GdkGLContext* context) {
+  if (!context || !gdk_gl_context_get_display(context)) return false;
+  auto* window = gdk_gl_context_get_window(context);
+  return !window || !gdk_window_is_destroyed(window);
+}
+
 // Remove the handle first, then wait for a pending write/notification before
 // unregistering. The final render reference controls the lifetime of both frames.
 static void close_texture(FlTextureRegistrar* registrar, int64_t key) {
@@ -119,22 +125,28 @@ static void close_texture(FlTextureRegistrar* registrar, int64_t key) {
   auto* shared = texture->share_context;
   g_mutex_unlock(&texture->mutex);
   // FlPixelBufferTexture deletes its GL name in dispose(). GTK can have the
-  // home window's unrelated context current here when closing a remote tab.
+  // home window's unrelated context current here when closing a remote tab, or
+  // already have disposed the subwindow's GL context before dispose_plugin runs.
   auto* previous = gdk_gl_context_get_current();
-  const bool switch_context = shared && shared != previous;
+  const bool shared_usable = gl_context_usable(shared);
+  const bool switch_context = shared_usable ? shared != previous : previous != nullptr;
   if (switch_context) {
     if (previous) g_object_ref(previous);
-    gdk_gl_context_make_current(shared);
+    if (shared_usable) {
+      gdk_gl_context_make_current(shared);
+    } else {
+      gdk_gl_context_clear_current();
+    }
   }
   fl_texture_registrar_unregister_texture(registrar, FL_TEXTURE(texture));
   g_object_unref(texture);
   if (switch_context) {
-    if (previous) {
+    if (gl_context_usable(previous)) {
       gdk_gl_context_make_current(previous);
-      g_object_unref(previous);
     } else {
       gdk_gl_context_clear_current();
     }
+    if (previous) g_object_unref(previous);
   }
 #if defined(__GLIBC__)
   // Return free pages from the decoder and renderer arenas once all views
@@ -156,8 +168,9 @@ static bool submit(int64_t key, const uint8_t* pixels, size_t length, int width,
     texture = it->second;
     g_object_ref(texture);
   }
+  bool ready = false;
   g_mutex_lock(&texture->mutex);
-  if (!texture->closed && !texture->ready) {
+  if (!texture->closed) {
     auto& frame = texture->pending;
     if (frame.length != length) {
       frame.data = static_cast<guint8*>(g_realloc(frame.data, length));
@@ -166,10 +179,12 @@ static bool submit(int64_t key, const uint8_t* pixels, size_t length, int width,
     memcpy(frame.data, pixels, length);
     frame.width = width;
     frame.height = height;
-    texture->ready = fl_texture_registrar_mark_texture_frame_available(
-        texture->registrar, FL_TEXTURE(texture));
+    if (fl_texture_registrar_mark_texture_frame_available(
+            texture->registrar, FL_TEXTURE(texture))) {
+      texture->ready = TRUE;
+    }
+    ready = texture->ready;
   }
-  const bool ready = texture->ready;
   g_mutex_unlock(&texture->mutex);
   g_object_unref(texture);
   return ready;
