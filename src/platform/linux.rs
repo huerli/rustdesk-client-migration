@@ -3696,6 +3696,170 @@ pub fn has_gnome_shortcuts_inhibitor_permission() -> bool {
 /// remain alive mapping `librustdesk.so (deleted)` and fail IPC authentication with
 /// the restarted `--server`. Once a fresh main GUI process launches cleanly, terminate
 /// any same-user stale main GUI processes whose binary or `librustdesk.so` was deleted.
+pub fn try_activate_existing_main_gui() -> bool {
+    use hbb_common::libc;
+    use std::{
+        fs::{self, File, OpenOptions},
+        os::unix::{
+            fs::{MetadataExt, OpenOptionsExt},
+            io::AsRawFd,
+        },
+        path::{Path, PathBuf},
+        sync::OnceLock,
+        time::Duration,
+    };
+
+    static MAIN_GUI_LOCK: OnceLock<File> = OnceLock::new();
+
+    let has_stale_deleted_gui = || -> bool {
+        let Ok(my_exe) = fs::read_link("/proc/self/exe") else {
+            return false;
+        };
+        let my_exe_str = my_exe.to_string_lossy();
+        if my_exe_str.ends_with(" (deleted)") {
+            return false;
+        }
+        if fs::read_to_string("/proc/self/maps")
+            .map(|maps| {
+                maps.lines()
+                    .any(|line| line.contains("librustdesk.so (deleted)"))
+            })
+            .unwrap_or(false)
+        {
+            return false;
+        }
+        let Some(my_name) = my_exe.file_name().and_then(|s| s.to_str()) else {
+            return false;
+        };
+        let my_pid = std::process::id();
+        let my_uid = unsafe { libc::geteuid() };
+        let Ok(entries) = fs::read_dir("/proc") else {
+            return false;
+        };
+        for entry in entries.flatten() {
+            let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
+                continue;
+            };
+            if pid == 0 || pid == my_pid || pid > libc::pid_t::MAX as u32 {
+                continue;
+            }
+            let proc_dir = format!("/proc/{pid}");
+            let Ok(meta) = fs::metadata(&proc_dir) else {
+                continue;
+            };
+            if meta.uid() != my_uid {
+                continue;
+            }
+            let Ok(exe_path) = fs::read_link(format!("{proc_dir}/exe")) else {
+                continue;
+            };
+            let exe_str = exe_path.to_string_lossy();
+            let exe_name = Path::new(exe_str.trim_end_matches(" (deleted)"))
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("");
+            if exe_name != my_name {
+                continue;
+            }
+            let Ok(raw_cmdline) = fs::read(format!("{proc_dir}/cmdline")) else {
+                continue;
+            };
+            let mut args = raw_cmdline
+                .split(|&b| b == 0)
+                .filter(|s| !s.is_empty())
+                .map(|s| String::from_utf8_lossy(s));
+            let _argv0 = args.next();
+            if args.any(|a| a.starts_with('-')) {
+                continue;
+            }
+            if exe_str.ends_with(" (deleted)") {
+                return true;
+            }
+            if fs::read_to_string(format!("{proc_dir}/maps"))
+                .map(|maps| {
+                    maps.lines()
+                        .any(|line| line.contains("librustdesk.so (deleted)"))
+                })
+                .unwrap_or(false)
+            {
+                return true;
+            }
+        }
+        false
+    };
+
+    let euid = unsafe { libc::geteuid() };
+    let app_lower = crate::get_app_name().to_lowercase();
+    let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(format!("/run/user/{euid}")));
+    let lock_path = if runtime_dir.is_dir() {
+        runtime_dir.join(format!("{app_lower}-main-gui.lock"))
+    } else {
+        std::env::temp_dir().join(format!("{app_lower}-{euid}-main-gui.lock"))
+    };
+    let lock_file = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .mode(0o600)
+        .open(&lock_path)
+        .ok();
+
+    if has_stale_deleted_gui() {
+        cleanup_stale_deleted_gui_processes();
+        if let Some(file) = lock_file {
+            for _ in 0..10 {
+                if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+                    let _ = MAIN_GUI_LOCK.set(file);
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        return false;
+    }
+
+    let activation_url = match std::env::var("DESKTOP_STARTUP_ID") {
+        Ok(id) if !id.is_empty() => {
+            let mut encoded = String::with_capacity(id.len());
+            for &b in id.as_bytes() {
+                if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+                    encoded.push(b as char);
+                } else {
+                    encoded.push_str(&format!("%{b:02X}"));
+                }
+            }
+            format!("{}?startup_id={encoded}", crate::get_uri_prefix())
+        }
+        _ => crate::get_uri_prefix(),
+    };
+
+    if crate::dbus::invoke_new_connection(activation_url.clone()).is_ok() {
+        return true;
+    }
+
+    let Some(file) = lock_file else {
+        return false;
+    };
+    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+        let _ = MAIN_GUI_LOCK.set(file);
+        return false;
+    }
+
+    for _ in 0..25 {
+        std::thread::sleep(Duration::from_millis(100));
+        if crate::dbus::invoke_new_connection(activation_url.clone()).is_ok() {
+            return true;
+        }
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+            let _ = MAIN_GUI_LOCK.set(file);
+            return false;
+        }
+    }
+    true
+}
+
 pub fn cleanup_stale_deleted_gui_processes() {
     use hbb_common::libc;
     use std::{

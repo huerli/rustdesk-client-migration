@@ -5476,35 +5476,40 @@ pub async fn handle_login_from_ui(
     trust: &mut crate::trusted_devices::client::Session,
     peer: &mut Stream,
 ) -> ResultType<()> {
-    let mut hash_password = if password.is_empty() {
-        let mut password2 = lc.read().unwrap().password.clone();
-        if password2.is_empty() {
-            password2 = lc.read().unwrap().config.password.clone();
-            if !password2.is_empty() {
-                lc.write().unwrap().password_source = Default::default();
-            }
-        }
-        password2
+    let hash_password = if password.is_empty() {
+        lc.read().unwrap().password.clone()
     } else {
-        lc.write().unwrap().password_source = Default::default();
+        let mut lc_w = lc.write().unwrap();
+        lc_w.login_method = Default::default();
+        lc_w.password_source = Default::default();
         let mut hasher = Sha256::new();
         hasher.update(password);
-        hasher.update(&lc.read().unwrap().hash.salt);
+        hasher.update(&lc_w.hash.salt);
         let res = hasher.finalize();
-        lc.write().unwrap().remember = remember;
+        lc_w.remember = remember;
         res[..].into()
     };
-    lc.write().unwrap().password = hash_password.clone();
-    let mut hasher2 = Sha256::new();
-    hasher2.update(&hash_password[..]);
-    hasher2.update(&lc.read().unwrap().hash.challenge);
-    hash_password = hasher2.finalize()[..].to_vec();
+    {
+        let mut lc_w = lc.write().unwrap();
+        if hash_password.is_empty() {
+            lc_w.set_login_method("request-approval");
+        }
+        lc_w.password = hash_password.clone();
+    }
+    let challenge_password = if hash_password.is_empty() {
+        Vec::new()
+    } else {
+        let mut hasher2 = Sha256::new();
+        hasher2.update(&hash_password[..]);
+        hasher2.update(&lc.read().unwrap().hash.challenge);
+        hasher2.finalize()[..].to_vec()
+    };
 
     send_login(
         lc.clone(),
         os_username,
         os_password,
-        hash_password,
+        challenge_password,
         trust,
         peer,
     )

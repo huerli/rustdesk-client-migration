@@ -18,6 +18,7 @@
 struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
+  GtkWindow* main_window;
   FlMethodChannel* host_channel;
   CmStatusBar* cm_status_bar;
 };
@@ -205,6 +206,9 @@ static void my_application_activate(GApplication* application) {
 
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
+  self->main_window = window;
+  g_object_add_weak_pointer(G_OBJECT(window),
+                            reinterpret_cast<gpointer*>(&self->main_window));
   gtk_window_set_decorated(window, FALSE);
   // try setting icon for rustdesk, which uses the system cache
   GtkIconTheme* theme = gtk_icon_theme_get_default();
@@ -322,6 +326,11 @@ static gboolean my_application_local_command_line(GApplication* application, gch
 // Implements GObject::dispose.
 static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
+  if (self->main_window != nullptr) {
+    g_object_remove_weak_pointer(G_OBJECT(self->main_window),
+                                 reinterpret_cast<gpointer*>(&self->main_window));
+    self->main_window = nullptr;
+  }
   if (self->cm_status_bar != nullptr) {
     cm_status_bar_destroy(self->cm_status_bar);
     self->cm_status_bar = nullptr;
@@ -464,6 +473,46 @@ void host_channel_call_handler(FlMethodChannel* channel, FlMethodCall* method_ca
       g_warning("Failed to send Flutter Platform Channel response: %s", error->message);
       g_error_free(error);
     }
+  } else if (strcmp(fl_method_call_get_name(method_call), "presentMainWindow") == 0) {
+    bool ok = false;
+    MyApplication* self = MY_APPLICATION(user_data);
+    GtkWindow* window = self != nullptr ? self->main_window : nullptr;
+    if (window == nullptr && self != nullptr) {
+      GList* windows = gtk_application_get_windows(GTK_APPLICATION(self));
+      if (windows != nullptr && GTK_IS_WINDOW(windows->data)) {
+        window = GTK_WINDOW(windows->data);
+      }
+    }
+    if (window != nullptr) {
+      const gchar* startup_id = nullptr;
+      FlValue* args = fl_method_call_get_args(method_call);
+      if (args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_MAP) {
+        FlValue* sid = fl_value_lookup_string(args, "startupId");
+        if (sid != nullptr && fl_value_get_type(sid) == FL_VALUE_TYPE_STRING) {
+          startup_id = fl_value_get_string(sid);
+        }
+      }
+      gtk_window_deiconify(window);
+      gtk_widget_show(GTK_WIDGET(window));
+      if (startup_id != nullptr && startup_id[0] != '\0') {
+        gtk_window_set_startup_id(window, startup_id);
+        gtk_window_present(window);
+      } else {
+#ifdef GDK_WINDOWING_X11
+        GdkWindow* gdk_window = gtk_widget_get_window(GTK_WIDGET(window));
+        if (gdk_window != nullptr && GDK_IS_X11_WINDOW(gdk_window)) {
+          gtk_window_present_with_time(window, gdk_x11_get_server_time(gdk_window));
+        } else {
+          gtk_window_present(window);
+        }
+#else
+        gtk_window_present(window);
+#endif
+      }
+      ok = true;
+    }
+    g_autoptr(FlValue) result = fl_value_new_bool(ok);
+    fl_method_call_respond_success(method_call, result, nullptr);
   } else if (strcmp(fl_method_call_get_name(method_call), "initCmStatusBar") == 0) {
     MyApplication* self = MY_APPLICATION(user_data);
     cm_status_bar_handle_init(self != nullptr ? self->cm_status_bar : nullptr,

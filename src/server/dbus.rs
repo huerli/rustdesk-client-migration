@@ -3,7 +3,7 @@
 /// Note:
 /// On linux, we use dbus to communicate between multiple rustdesk processes.
 /// [Flutter]: handle uni links for linux
-use dbus::blocking::Connection;
+use dbus::{blocking::Connection, channel::Channel};
 use dbus_crossroads::{Crossroads, IfaceBuilder};
 use hbb_common::log;
 #[cfg(feature = "flutter")]
@@ -29,6 +29,32 @@ impl fmt::Display for DbusError {
 
 impl Error for DbusError {}
 
+fn connect_session_bus() -> Result<Connection, dbus::Error> {
+    if std::env::var_os("DBUS_SESSION_BUS_ADDRESS")
+        .filter(|v| !v.is_empty())
+        .is_some()
+    {
+        return Connection::new_session();
+    }
+    let euid = unsafe { hbb_common::libc::geteuid() };
+    if euid != 0 {
+        let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR")
+            .filter(|v| !v.is_empty())
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::path::PathBuf::from(format!("/run/user/{euid}")));
+        let bus_path = runtime_dir.join("bus");
+        if bus_path.exists() {
+            let addr = format!("unix:path={}", bus_path.to_string_lossy());
+            if let Ok(mut ch) = Channel::open_private(&addr) {
+                if ch.register().is_ok() {
+                    return Ok(Connection::from(ch));
+                }
+            }
+        }
+    }
+    Connection::new_session()
+}
+
 /// invoke new connection from dbus
 ///
 /// [Tips]:
@@ -37,7 +63,7 @@ impl Error for DbusError {}
 /// `dbus-send --session --print-reply --dest=org.rustdesk.rustdesk /dbus org.rustdesk.rustdesk.NewConnection string:'PEER_ID'`
 pub fn invoke_new_connection(uni_links: String) -> Result<(), Box<dyn Error>> {
     log::info!("Starting dbus service for uni");
-    let conn = Connection::new_session()?;
+    let conn = connect_session_bus()?;
     let proxy = conn.with_proxy(DBUS_NAME, DBUS_PREFIX, DBUS_TIMEOUT);
     let (ret,): (String,) =
         proxy.method_call(DBUS_NAME, DBUS_METHOD_NEW_CONNECTION, (uni_links,))?;
@@ -54,8 +80,8 @@ pub fn invoke_new_connection(uni_links: String) -> Result<(), Box<dyn Error>> {
 /// The function will block current thread to serve dbus server.
 /// So it's suitable to spawn a new thread dedicated to dbus server.
 pub fn start_dbus_server() -> Result<(), Box<dyn Error>> {
-    let conn: Connection = Connection::new_session()?;
-    let _ = conn.request_name(DBUS_NAME, false, true, false)?;
+    let conn: Connection = connect_session_bus()?;
+    let _ = conn.request_name(DBUS_NAME, true, true, false)?;
     let mut cr = Crossroads::new();
     let token = cr.register(DBUS_NAME, handle_client_message);
     cr.insert(DBUS_PREFIX, &[token], ());

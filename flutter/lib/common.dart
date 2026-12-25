@@ -996,17 +996,27 @@ closeConnection({String? id}) {
   }
 }
 
-Future<void> windowOnTop(int? id) async {
+Future<void> windowOnTop(int? id, {String? startupId}) async {
   if (!isDesktop) {
     return;
   }
   print("Bring window '$id' on top");
   if (id == null) {
     // main window
-    if (stateGlobal.isMinimized) {
+    if (stateGlobal.isMinimized || await windowManager.isMinimized()) {
       await windowManager.restore();
     }
     await windowManager.show();
+    if (isLinux && desktopType == DesktopType.main) {
+      try {
+        const channel = MethodChannel('org.rustdesk.rustdesk/host');
+        await channel.invokeMethod<bool>('presentMainWindow', {
+          if (startupId != null && startupId.isNotEmpty) 'startupId': startupId,
+        });
+      } catch (e) {
+        debugPrint('presentMainWindow failed: $e');
+      }
+    }
     await windowManager.focus();
     await rustDeskWinManager.registerActiveWindow(kWindowMainId);
   } else {
@@ -2867,21 +2877,22 @@ setEnvTerminalAdmin() {
 // uri link handler
 bool handleUriLink({List<String>? cmdArgs, Uri? uri, String? uriString}) {
   List<String>? args;
+  Uri? parsedUri = uri;
   if (cmdArgs != null && cmdArgs.isNotEmpty) {
     args = cmdArgs;
     // rustdesk <uri link>
     if (args[0].startsWith(bind.mainUriPrefixSync())) {
-      final uri = Uri.tryParse(args[0]);
-      if (uri != null) {
-        args = urlLinkToCmdArgs(uri);
+      parsedUri = Uri.tryParse(args[0]);
+      if (parsedUri != null) {
+        args = urlLinkToCmdArgs(parsedUri);
       }
     }
   } else if (uri != null) {
     args = urlLinkToCmdArgs(uri);
   } else if (uriString != null) {
-    final uri = Uri.tryParse(uriString);
-    if (uri != null) {
-      args = urlLinkToCmdArgs(uri);
+    parsedUri = Uri.tryParse(uriString);
+    if (parsedUri != null) {
+      args = urlLinkToCmdArgs(parsedUri);
     }
   }
   if (args == null) {
@@ -2889,7 +2900,7 @@ bool handleUriLink({List<String>? cmdArgs, Uri? uri, String? uriString}) {
   }
 
   if (args.isEmpty) {
-    windowOnTop(null);
+    windowOnTop(null, startupId: parsedUri?.queryParameters['startup_id']);
     return true;
   }
 

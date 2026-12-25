@@ -193,6 +193,13 @@ pub fn core_main() -> Option<CoreMainAction> {
             log_name = name;
         }
     }
+    #[cfg(all(target_os = "linux", feature = "flutter"))]
+    if (args.is_empty() || (args.len() == 1 && crate::common::is_empty_uni_link(&args[0])))
+        && !no_server
+        && crate::platform::linux::try_activate_existing_main_gui()
+    {
+        return None;
+    }
     hbb_common::init_log(false, &log_name);
 
     // linux uni (url) go here.

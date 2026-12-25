@@ -513,6 +513,7 @@ class DialogTextField extends StatelessWidget {
   final TextInputType? keyboardType;
   final List<TextInputFormatter>? inputFormatters;
   final int? maxLength;
+  final ValueChanged<String>? onSubmitted;
 
   static const kUsernameTitle = 'Username';
   static const kUsernameIcon = Icon(Icons.account_circle_outlined);
@@ -531,6 +532,7 @@ class DialogTextField extends StatelessWidget {
       this.keyboardType,
       this.inputFormatters,
       this.maxLength,
+      this.onSubmitted,
       required this.title,
       required this.controller})
       : super(key: key);
@@ -544,7 +546,7 @@ class DialogTextField extends StatelessWidget {
             children: [
               TextField(
                 decoration: InputDecoration(
-                  labelText: title,
+                  labelText: title.isEmpty ? null : title,
                   hintText: hintText,
                   prefixIcon: prefixIcon,
                   suffixIcon: suffixIcon,
@@ -558,6 +560,7 @@ class DialogTextField extends StatelessWidget {
                 keyboardType: keyboardType,
                 inputFormatters: inputFormatters,
                 maxLength: maxLength,
+                onSubmitted: onSubmitted,
               ),
               if (errorText != null)
                 Align(
@@ -830,6 +833,7 @@ class PasswordWidget extends StatefulWidget {
     this.errorText,
     this.title,
     this.maxLength,
+    this.onSubmitted,
   }) : super(key: key);
 
   final TextEditingController controller;
@@ -839,6 +843,7 @@ class PasswordWidget extends StatefulWidget {
   final String? errorText;
   final String? title;
   final int? maxLength;
+  final ValueChanged<String>? onSubmitted;
 
   @override
   State<PasswordWidget> createState() => _PasswordWidgetState();
@@ -881,8 +886,11 @@ class _PasswordWidgetState extends State<PasswordWidget> {
 
   @override
   Widget build(BuildContext context) {
+    final resolvedTitle = widget.title == null
+        ? translate(DialogTextField.kPasswordTitle)
+        : (widget.title!.isEmpty ? '' : translate(widget.title!));
     return DialogTextField(
-      title: translate(widget.title ?? DialogTextField.kPasswordTitle),
+      title: resolvedTitle,
       hintText: translate(widget.hintText ?? 'Enter your password'),
       controller: widget.controller,
       prefixIcon: DialogTextField.kPasswordIcon,
@@ -902,6 +910,7 @@ class _PasswordWidgetState extends State<PasswordWidget> {
       errorText: widget.errorText,
       focusNode: _focusNode,
       maxLength: widget.maxLength,
+      onSubmitted: widget.onSubmitted,
     );
   }
 }
@@ -938,41 +947,69 @@ void wrongPasswordDialog(SessionID sessionId,
   });
 }
 
+bool _isZhConnectLocale() =>
+    translate('Connect') == '连接' || translate('Cancel') == '取消';
+
 void enterPasswordDialog(
     SessionID sessionId, OverlayDialogManager dialogManager) async {
-  await _connectDialog(
-    sessionId,
-    dialogManager,
-    passwordController: TextEditingController(),
-  );
+  final passwordController = TextEditingController();
+  try {
+    await _connectDialog(
+      sessionId,
+      dialogManager,
+      passwordController: passwordController,
+    );
+  } finally {
+    Future.microtask(passwordController.dispose);
+  }
 }
 
 void enterUserLoginDialog(SessionID sessionId,
     OverlayDialogManager dialogManager, String osAccountDescTip,
     {bool waitForAccept = false}) async {
-  await _connectDialog(
-    sessionId,
-    dialogManager,
-    osUsernameController: TextEditingController(),
-    osPasswordController: TextEditingController(),
-    osAccountDescTip: osAccountDescTip,
-    waitForAccept: waitForAccept,
-  );
+  final osUsernameController = TextEditingController();
+  final osPasswordController = TextEditingController();
+  try {
+    await _connectDialog(
+      sessionId,
+      dialogManager,
+      osUsernameController: osUsernameController,
+      osPasswordController: osPasswordController,
+      osAccountDescTip: osAccountDescTip,
+      waitForAccept: waitForAccept,
+    );
+  } finally {
+    Future.microtask(() {
+      osUsernameController.dispose();
+      osPasswordController.dispose();
+    });
+  }
 }
 
 void enterUserLoginAndPasswordDialog(SessionID sessionId,
     OverlayDialogManager dialogManager, String osAccountDescTip) async {
-  await _connectDialog(
-    sessionId,
-    dialogManager,
-    osUsernameController: TextEditingController(),
-    osPasswordController: TextEditingController(),
-    passwordController: TextEditingController(),
-    osAccountDescTip: osAccountDescTip,
-  );
+  final osUsernameController = TextEditingController();
+  final osPasswordController = TextEditingController();
+  final passwordController = TextEditingController();
+  try {
+    await _connectDialog(
+      sessionId,
+      dialogManager,
+      osUsernameController: osUsernameController,
+      osPasswordController: osPasswordController,
+      passwordController: passwordController,
+      osAccountDescTip: osAccountDescTip,
+    );
+  } finally {
+    Future.microtask(() {
+      osUsernameController.dispose();
+      osPasswordController.dispose();
+      passwordController.dispose();
+    });
+  }
 }
 
-_connectDialog(
+Future<void> _connectDialog(
   SessionID sessionId,
   OverlayDialogManager dialogManager, {
   TextEditingController? osUsernameController,
@@ -987,178 +1024,358 @@ _connectDialog(
     rememberPassword =
         await bind.sessionGetRemember(sessionId: sessionId) ?? false;
   }
-  if (osUsernameController != null) {
-    osUsernameController.addListener(() {
-      if (errUsername.value.isNotEmpty) {
-        errUsername.value = '';
-      }
-    });
+  void clearUsernameErr() {
+    if (errUsername.value.isNotEmpty) {
+      errUsername.value = '';
+    }
   }
 
-  dialogManager.dismissAll();
-  dialogManager.show((setState, close, context) {
-    cancel() {
-      close();
-      closeConnection();
-    }
+  osUsernameController?.addListener(clearUsernameErr);
 
-    submit() {
-      if (osUsernameController != null) {
-        if (osUsernameController.text.trim().isEmpty) {
-          errUsername.value = translate('Empty Username');
-          setState(() {});
-          return;
-        }
+  dialogManager.dismissAll();
+  try {
+    await dialogManager.show((setState, close, context) {
+      final isDesktopUi = isDesktop || isWebDesktop;
+      final zh = _isZhConnectLocale();
+      final isDark = Theme.of(context).brightness == Brightness.dark;
+
+      void cancel() {
+        close();
+        closeConnection();
       }
-      final osUsername = osUsernameController?.text.trim() ?? '';
-      final osPassword = osPasswordController?.text.trim() ?? '';
-      final password = passwordController?.text.trim() ?? '';
-      if (passwordController != null && password.isEmpty) return;
-      gFFI.login(
-        osUsername,
-        osPassword,
-        sessionId,
-        password,
-        rememberPassword,
-      );
-      close();
-      if (waitForAccept) {
-        showWaitAcceptDialog(
+
+      void submit() {
+        if (osUsernameController != null) {
+          if (osUsernameController.text.trim().isEmpty) {
+            errUsername.value = translate('Empty Username');
+            setState(() {});
+            return;
+          }
+        }
+        final osUsername = osUsernameController?.text.trim() ?? '';
+        final osPassword = osPasswordController?.text.trim() ?? '';
+        final password = passwordController?.text.trim() ?? '';
+        final requestApprovalOnEmpty =
+            passwordController != null && password.isEmpty;
+        gFFI.login(
+          osUsername,
+          osPassword,
+          sessionId,
+          password,
+          requestApprovalOnEmpty ? false : rememberPassword,
+        );
+        close();
+        if (waitForAccept || requestApprovalOnEmpty) {
+          showWaitAcceptDialog(
             sessionId,
             'wait-remote-accept-nook',
             'Prompt',
             'Please wait for the remote side to accept your session request...',
-            dialogManager);
-      } else {
-        dialogManager.showLoading(translate('Logging in...'),
-            onCancel: closeConnection);
+            dialogManager,
+            onSwitchToPassword: requestApprovalOnEmpty
+                ? () {
+                    if (osUsernameController != null) {
+                      enterUserLoginAndPasswordDialog(
+                        sessionId,
+                        dialogManager,
+                        osAccountDescTip ?? 'terminal-admin-login-tip',
+                      );
+                    } else {
+                      enterPasswordDialog(sessionId, dialogManager);
+                    }
+                  }
+                : null,
+          );
+        } else {
+          dialogManager.showLoading(translate('Logging in...'),
+              onCancel: closeConnection);
+        }
       }
-    }
 
-    descWidget(String text) {
-      return Column(
-        children: [
-          Align(
-            alignment: Alignment.centerLeft,
-            child: Text(
-              text,
-              maxLines: 3,
-              softWrap: true,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 16),
-            ),
-          ),
-          Container(
-            height: 8,
-          ),
-        ],
-      );
-    }
-
-    rememberWidget(
-      String desc,
-      bool remember,
-      ValueChanged<bool?>? onChanged,
-    ) {
-      return CheckboxListTile(
-        contentPadding: const EdgeInsets.all(0),
-        dense: true,
-        controlAffinity: ListTileControlAffinity.leading,
-        title: Text(desc),
-        value: remember,
-        onChanged: onChanged,
-      );
-    }
-
-    osAccountWidget() {
-      if (osUsernameController == null || osPasswordController == null) {
-        return Offstage();
-      }
-      return Column(
-        children: [
-          if (osAccountDescTip != null) descWidget(translate(osAccountDescTip)),
-          DialogTextField(
-            title: translate(DialogTextField.kUsernameTitle),
-            controller: osUsernameController,
-            prefixIcon: DialogTextField.kUsernameIcon,
-            errorText: null,
-          ),
-          if (errUsername.value.isNotEmpty)
+      Widget descWidget(String text) {
+        return Column(
+          children: [
             Align(
               alignment: Alignment.centerLeft,
-              child: SelectableText(
-                errUsername.value,
-                style: TextStyle(
-                  color: Theme.of(context).colorScheme.error,
-                  fontSize: 12,
-                ),
-                textAlign: TextAlign.left,
-              ).paddingOnly(left: 12, bottom: 2),
+              child: Text(
+                text,
+                maxLines: 3,
+                softWrap: true,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: isDesktopUi ? 13 : 16),
+              ),
             ),
-          PasswordWidget(
-            controller: osPasswordController,
-            autoFocus: false,
-          ),
-        ],
-      );
-    }
-
-    passwdWidget() {
-      if (passwordController == null) {
-        return Offstage();
+            const SizedBox(height: 8),
+          ],
+        );
       }
-      return Column(
-        children: [
-          descWidget(translate('verify_rustdesk_password_tip')),
-          PasswordWidget(
-            controller: passwordController,
-            autoFocus: osUsernameController == null,
-          ),
-          rememberWidget(
-            translate('Remember password'),
-            rememberPassword,
-            (v) {
-              if (v != null) {
-                setState(() => rememberPassword = v);
-              }
-            },
-          ),
-        ],
-      );
-    }
 
-    return CustomAlertDialog(
-      title: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(Icons.password_rounded, color: MyTheme.accent),
-          Text(translate('Password Required')).paddingOnly(left: 10),
+      Widget rememberWidget(
+        String desc,
+        bool remember,
+        ValueChanged<bool?>? onChanged,
+      ) {
+        return CheckboxListTile(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          controlAffinity: ListTileControlAffinity.leading,
+          title: Text(
+            desc,
+            style: isDesktopUi ? const TextStyle(fontSize: 12.5) : null,
+          ),
+          value: remember,
+          onChanged: onChanged,
+        );
+      }
+
+      Widget osAccountWidget() {
+        if (osUsernameController == null || osPasswordController == null) {
+          return const Offstage();
+        }
+        return Column(
+          children: [
+            if (osAccountDescTip != null)
+              descWidget(translate(osAccountDescTip)),
+            DialogTextField(
+              title: translate(DialogTextField.kUsernameTitle),
+              controller: osUsernameController,
+              prefixIcon: DialogTextField.kUsernameIcon,
+              errorText: null,
+            ),
+            if (errUsername.value.isNotEmpty)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: SelectableText(
+                  errUsername.value,
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.error,
+                    fontSize: 12,
+                  ),
+                  textAlign: TextAlign.left,
+                ).paddingOnly(left: 12, bottom: 2),
+              ),
+            PasswordWidget(
+              controller: osPasswordController,
+              autoFocus: false,
+            ),
+          ],
+        );
+      }
+
+      Widget passwdWidget() {
+        if (passwordController == null) {
+          return const Offstage();
+        }
+        if (!isDesktopUi) {
+          return Column(
+            children: [
+              descWidget(translate('verify_rustdesk_password_tip')),
+              PasswordWidget(
+                controller: passwordController,
+                autoFocus: osUsernameController == null,
+              ),
+              rememberWidget(
+                translate('Remember password'),
+                rememberPassword,
+                (v) {
+                  if (v != null) {
+                    setState(() => rememberPassword = v);
+                  }
+                },
+              ),
+            ],
+          );
+        }
+
+        final tagBg =
+            isDark ? const Color(0x2E2563EB) : const Color(0xFFEFF6FF);
+        final tagBorder =
+            isDark ? const Color(0x663B82F6) : const Color(0xFFBFDBFE);
+        final tagFg =
+            isDark ? const Color(0xFF93C5FD) : const Color(0xFF1D4ED8);
+        final mutedFg =
+            isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+        final labelFg =
+            isDark ? const Color(0xFFF1F5F9) : const Color(0xFF0F172A);
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ValueListenableBuilder<TextEditingValue>(
+              valueListenable: passwordController,
+              builder: (context, value, _) {
+                final hasPwd = value.text.trim().isNotEmpty;
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 4),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          zh ? '访问密码' : translate('Password'),
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: labelFg,
+                          ),
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 6.5, vertical: 1.5),
+                        decoration: BoxDecoration(
+                          color: tagBg,
+                          borderRadius: BorderRadius.circular(5),
+                          border: Border.all(color: tagBorder, width: 1),
+                        ),
+                        child: Text(
+                          zh
+                              ? (hasPwd ? '密码认证模式' : '留空 → 提交连接请求')
+                              : (hasPwd
+                                  ? 'Password mode'
+                                  : 'Blank → Request approval'),
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: tagFg,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+            PasswordWidget(
+              controller: passwordController,
+              autoFocus: osUsernameController == null,
+              title: '',
+              hintText: zh
+                  ? '输入访问密码，留空则请求对方批准'
+                  : 'Enter password, or leave blank to request approval',
+              onSubmitted: (_) => submit(),
+            ),
+            ValueListenableBuilder<TextEditingValue>(
+              valueListenable: passwordController,
+              builder: (context, value, _) {
+                final hasPwd = value.text.trim().isNotEmpty;
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        zh
+                            ? (hasPwd
+                                ? '已输入密码：按回车或点击「密码连接」直接验证登录'
+                                : '未输入密码：直接按回车或点击「提交连接请求」，请远端点击接受')
+                            : (hasPwd
+                                ? 'Press Enter or click Connect to sign in with password'
+                                : 'Leave blank and press Enter to request remote approval'),
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: hasPwd ? tagFg : mutedFg,
+                          height: 1.4,
+                        ),
+                      ),
+                    ),
+                    Opacity(
+                      opacity: hasPwd ? 1.0 : 0.48,
+                      child: IgnorePointer(
+                        ignoring: !hasPwd,
+                        child: rememberWidget(
+                          translate('Remember password'),
+                          rememberPassword,
+                          (v) {
+                            if (v != null) {
+                              setState(() => rememberPassword = v);
+                            }
+                          },
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ],
+        );
+      }
+
+      Widget buildPrimaryActionButton() {
+        if (passwordController == null) {
+          return dialogButton(
+            'OK',
+            icon: isDesktopUi ? null : const Icon(Icons.done_rounded),
+            onPressed: submit,
+          );
+        }
+        return ValueListenableBuilder<TextEditingValue>(
+          valueListenable: passwordController,
+          builder: (context, value, _) {
+            final hasPwd = value.text.trim().isNotEmpty;
+            if (!isDesktopUi) {
+              return dialogButton(
+                hasPwd ? 'OK' : 'Request approval',
+                onPressed: submit,
+              );
+            }
+            return dialogButton(
+              hasPwd
+                  ? (zh ? '密码连接' : 'Connect')
+                  : (zh ? '提交连接请求' : 'Request approval'),
+              icon: hasPwd ? null : const Icon(Icons.send_rounded, size: 13.5),
+              onPressed: submit,
+            );
+          },
+        );
+      }
+
+      return CustomAlertDialog(
+        headerIcon: isDesktopUi ? Icons.lock_outline_rounded : null,
+        headerSubtitle: isDesktopUi && passwordController != null
+            ? (zh
+                ? '输入访问密码直接连接，或留空提交连接请求'
+                : 'Enter password or leave blank to request approval')
+            : null,
+        dialogWidth: isDesktopUi ? 420 : null,
+        title: isDesktopUi
+            ? Text(passwordController != null
+                ? (zh ? '连接身份验证' : translate('Password Required'))
+                : translate('Password Required'))
+            : Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Icon(Icons.password_rounded, color: MyTheme.accent),
+                  Text(translate('Password Required')).paddingOnly(left: 10),
+                ],
+              ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            osAccountWidget(),
+            osUsernameController == null || passwordController == null
+                ? const Offstage()
+                : const SizedBox(height: 12),
+            passwdWidget(),
+          ],
+        ),
+        actions: [
+          dialogButton(
+            'Cancel',
+            icon: isDesktopUi ? null : const Icon(Icons.close_rounded),
+            onPressed: cancel,
+            isOutline: true,
+          ),
+          buildPrimaryActionButton(),
         ],
-      ),
-      content: Column(mainAxisSize: MainAxisSize.min, children: [
-        osAccountWidget(),
-        osUsernameController == null || passwordController == null
-            ? Offstage()
-            : Container(height: 12),
-        passwdWidget(),
-      ]),
-      actions: [
-        dialogButton(
-          'Cancel',
-          icon: Icon(Icons.close_rounded),
-          onPressed: cancel,
-          isOutline: true,
-        ),
-        dialogButton(
-          'OK',
-          icon: Icon(Icons.done_rounded),
-          onPressed: submit,
-        ),
-      ],
-      onSubmit: submit,
-      onCancel: cancel,
-    );
-  });
+        onSubmit: submit,
+        onCancel: cancel,
+      );
+    });
+  } finally {
+    osUsernameController?.removeListener(clearUsernameErr);
+  }
 }
 
 void showWaitUacDialog(
@@ -1404,17 +1621,124 @@ void showElevationError(SessionID sessionId, String type, String title,
   });
 }
 
-void showWaitAcceptDialog(SessionID sessionId, String type, String title,
-    String text, OverlayDialogManager dialogManager) {
+void showWaitAcceptDialog(
+  SessionID sessionId,
+  String type,
+  String title,
+  String text,
+  OverlayDialogManager dialogManager, {
+  VoidCallback? onSwitchToPassword,
+}) {
   dialogManager.dismissAll();
   dialogManager.show((setState, close, context) {
-    onCancel() {
+    final isDesktopUi = isDesktop || isWebDesktop;
+    final zh = _isZhConnectLocale();
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    void onCancel() {
       closeConnection();
+    }
+
+    if (isDesktopUi) {
+      final boxBg =
+          isDark ? const Color(0xFF131822) : const Color(0xFFF8FAFC);
+      final boxBorder =
+          isDark ? const Color(0xFF263042) : const Color(0xFFE2E8F0);
+      final titleFg =
+          isDark ? const Color(0xFFF1F5F9) : const Color(0xFF0F172A);
+      final mutedFg =
+          isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+
+      return CustomAlertDialog(
+        headerIcon: Icons.schedule_rounded,
+        headerSubtitle: zh ? '等待远端确认连接' : null,
+        dialogWidth: 420,
+        title: Text(zh ? '已提交连接请求' : translate(title)),
+        content: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+          decoration: BoxDecoration(
+            color: boxBg,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: boxBorder, width: 1),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Padding(
+                padding: EdgeInsets.only(top: 2),
+                child: SizedBox(
+                  width: 17,
+                  height: 17,
+                  child: CircularProgressIndicator(strokeWidth: 2.2),
+                ),
+              ),
+              const SizedBox(width: 11),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      translate(text),
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: titleFg,
+                        height: 1.4,
+                      ),
+                    ),
+                    if (onSwitchToPassword != null) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        zh
+                            ? '如果对方不在电脑前，或被控端启用了访问密码，可随时切换为密码连接。'
+                            : 'If the remote user is away or password access is enabled, you can switch to password sign-in at any time.',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: mutedFg,
+                          height: 1.45,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        leadingActions: onSwitchToPassword != null
+            ? [
+                dialogButton(
+                  zh ? '改用密码连接' : 'Enter your password',
+                  isOutline: true,
+                  onPressed: () {
+                    close();
+                    onSwitchToPassword();
+                  },
+                ),
+              ]
+            : null,
+        actions: [
+          dialogButton('Cancel', onPressed: onCancel, isOutline: true),
+        ],
+        onCancel: onCancel,
+      );
     }
 
     return CustomAlertDialog(
       title: null,
       content: msgboxContent(type, title, text),
+      leadingActions: onSwitchToPassword != null
+          ? [
+              dialogButton(
+                'Enter your password',
+                isOutline: true,
+                onPressed: () {
+                  close();
+                  onSwitchToPassword();
+                },
+              ),
+            ]
+          : null,
       actions: [
         dialogButton('Cancel', onPressed: onCancel, isOutline: true),
       ],
@@ -1570,11 +1894,57 @@ Future<void> runHeadlessRemotePowerAction({
     }
   }
 
+  void showWaitingRemoteAcceptPrompt({VoidCallback? onSwitchToPassword}) {
+    if (done) return;
+    final zh = _isZhConnectLocale();
+    dialogManager.dismissAll();
+    dialogManager.show((setState, close, context) {
+      void cancel() {
+        close();
+        cleanup();
+      }
+
+      return CustomAlertDialog(
+        headerIcon: (isDesktop || isWebDesktop) ? Icons.schedule_rounded : null,
+        dialogWidth: (isDesktop || isWebDesktop) ? 420 : null,
+        title: (isDesktop || isWebDesktop)
+            ? Text(zh ? '已提交连接请求' : translate('Prompt'))
+            : null,
+        content: msgboxContent(
+          'wait-remote-accept-nook',
+          'Prompt',
+          'Please wait for the remote side to accept your session request...',
+        ),
+        leadingActions: onSwitchToPassword != null
+            ? [
+                dialogButton(
+                  zh ? '改用密码连接' : 'Enter your password',
+                  isOutline: true,
+                  onPressed: () {
+                    close();
+                    onSwitchToPassword();
+                  },
+                ),
+              ]
+            : null,
+        actions: [
+          dialogButton('Cancel', onPressed: cancel, isOutline: true),
+        ],
+        onCancel: cancel,
+      );
+    });
+  }
+
   void showPasswordPrompt() async {
     final controller = TextEditingController();
     var remember =
         await bind.sessionGetRemember(sessionId: sessionId) ?? false;
-    if (done) return;
+    if (done) {
+      controller.dispose();
+      return;
+    }
+    final zh = _isZhConnectLocale();
+    final isDesktopUi = isDesktop || isWebDesktop;
     dialogManager.dismissAll();
     dialogManager.show((setState, close, context) {
       void cancel() {
@@ -1584,15 +1954,24 @@ Future<void> runHeadlessRemotePowerAction({
 
       void submit() {
         final pw = controller.text.trim();
-        if (pw.isEmpty) return;
-        gFFI.login('', '', sessionId, pw, remember);
+        final requestApprovalOnEmpty = pw.isEmpty;
+        gFFI.login(
+            '', '', sessionId, pw, requestApprovalOnEmpty ? false : remember);
         close();
-        dialogManager.showLoading(translate('Connecting...'),
-            onCancel: cleanup);
+        if (requestApprovalOnEmpty) {
+          showWaitingRemoteAcceptPrompt(
+            onSwitchToPassword: showPasswordPrompt,
+          );
+        } else {
+          dialogManager.showLoading(translate('Connecting...'),
+              onCancel: cleanup);
+        }
       }
 
       return CustomAlertDialog(
-        title: Text(translate('Password Required')),
+        headerIcon: isDesktopUi ? Icons.lock_outline_rounded : null,
+        dialogWidth: isDesktopUi ? 420 : null,
+        title: Text(isDesktopUi && zh ? '连接身份验证' : translate('Password Required')),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1601,28 +1980,61 @@ Future<void> runHeadlessRemotePowerAction({
               controller: controller,
               obscureText: true,
               autofocus: true,
-              decoration: InputDecoration(labelText: translate('Password')),
+              decoration: InputDecoration(
+                labelText: translate('Password'),
+                hintText: zh
+                    ? '输入访问密码，留空则请求对方批准'
+                    : 'Enter password, or leave blank to request approval',
+              ),
               onSubmitted: (_) => submit(),
             ),
-            CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
-              controlAffinity: ListTileControlAffinity.leading,
-              title: Text(translate('Remember password')),
-              value: remember,
-              onChanged: (v) {
-                remember = v ?? false;
-                setState(() {});
+            ValueListenableBuilder<TextEditingValue>(
+              valueListenable: controller,
+              builder: (context, value, _) {
+                final hasPwd = value.text.trim().isNotEmpty;
+                return Opacity(
+                  opacity: hasPwd ? 1.0 : 0.48,
+                  child: IgnorePointer(
+                    ignoring: !hasPwd,
+                    child: CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      title: Text(translate('Remember password')),
+                      value: remember,
+                      onChanged: (v) {
+                        remember = v ?? false;
+                        setState(() {});
+                      },
+                    ),
+                  ),
+                );
               },
             ),
           ],
         ),
         actions: [
           dialogButton('Cancel', onPressed: cancel, isOutline: true),
-          dialogButton('OK', onPressed: submit),
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: controller,
+            builder: (context, value, _) {
+              final hasPwd = value.text.trim().isNotEmpty;
+              return dialogButton(
+                hasPwd
+                    ? (isDesktopUi && zh ? '密码连接' : 'OK')
+                    : (zh ? '提交连接请求' : 'Request approval'),
+                icon: (!hasPwd && isDesktopUi)
+                    ? const Icon(Icons.send_rounded, size: 13.5)
+                    : null,
+                onPressed: submit,
+              );
+            },
+          ),
         ],
         onCancel: cancel,
         onSubmit: submit,
       );
+    }).whenComplete(() {
+      Future.microtask(controller.dispose);
     });
   }
 
