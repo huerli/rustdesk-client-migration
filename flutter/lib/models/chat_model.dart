@@ -332,6 +332,7 @@ class ChatModel with ChangeNotifier {
       if (_isShowCMSidePage) {
         _isShowCMSidePage = false;
         notifyListeners();
+        if (isMacOS && gFFI.serverModel.cmDockedInTopBar) return;
         await windowManager.show();
         await applyCmWindowBounds(lastClosedChatCmWindowSize);
       } else {
@@ -345,6 +346,7 @@ class ChatModel with ChangeNotifier {
         requestChatInputFocus();
         _isShowCMSidePage = true;
         notifyListeners();
+        if (isMacOS && gFFI.serverModel.cmDockedInTopBar) return;
         await windowManager.show();
         await applyCmWindowBounds(kConnectionManagerWindowSizeOpenChat);
       }
@@ -386,7 +388,9 @@ class ChatModel with ChangeNotifier {
       return;
     }
     if (text.isEmpty) return;
-    if (desktopType == DesktopType.cm) {
+    final macStatus = isMacOS && desktopType == DesktopType.cm &&
+        session.serverModel.cmDockedInTopBar;
+    if (desktopType == DesktopType.cm && !macStatus) {
       if (session.serverModel.cmDockedInTopBar) {
         session.serverModel.setCmTopBarCardVisible(true);
       }
@@ -412,7 +416,7 @@ class ChatModel with ChangeNotifier {
       showChatIconOverlay();
     }
     // show chat page
-    await showChatPage(messagekey);
+    if (!macStatus) await showChatPage(messagekey);
     late final ChatUser chatUser;
     if (id == clientModeID) {
       chatUser = ChatUser(
@@ -449,7 +453,12 @@ class ChatModel with ChangeNotifier {
         debugPrint("Failed to receive msg, client is null");
         return;
       }
-      if (isDesktop) {
+      if (macStatus) {
+        if (!session.serverModel.cmTopBarCardVisible ||
+            !_isShowCMSidePage || _currentKey.connId != id) {
+          client.unreadChatMessageCount.value += 1;
+        }
+      } else if (isDesktop) {
         windowOnTop(null);
         // disable auto jumpTo other tab when hasFocus, and mark unread message
         final currentSelectedTab =

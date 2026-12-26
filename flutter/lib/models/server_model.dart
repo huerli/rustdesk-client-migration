@@ -536,6 +536,10 @@ class ServerModel with ChangeNotifier {
         debugPrint("Failed to decode clientJson '$clientJson', error $e");
       }
     }
+    if (isMacOS && _cmDockedInTopBar) {
+      _cmTopBarCardVisible = _clients.any((c) =>
+          !c.disconnected && (!c.authorized || c.incomingVoiceCall));
+    }
     if (desktopType == DesktopType.cm) {
       if (_clients.isEmpty || !shouldShowCmWindow) {
         cmHiddenTimer?.cancel();
@@ -545,7 +549,7 @@ class ServerModel with ChangeNotifier {
         showCmWindow();
       }
     }
-    if (_clients.length != oldClientLenght) {
+    if (_clients.length != oldClientLenght || (isMacOS && _cmDockedInTopBar)) {
       notifyListeners();
       if (isAndroid) androidUpdatekeepScreenOn();
     }
@@ -576,6 +580,10 @@ class ServerModel with ChangeNotifier {
           return;
         }
         _clients.add(client);
+      }
+      if (isMacOS && _cmDockedInTopBar) {
+        parent.target?.chatModel.closeCMSidePageSilently();
+        if (!client.authorized) _cmTopBarCardVisible = true;
       }
       _addTab(client);
       // remove disconnected
@@ -612,6 +620,7 @@ class ServerModel with ChangeNotifier {
         onTap: () {},
         page: desktop.buildConnectionCard(client)));
     Future.delayed(Duration.zero, () async {
+      if (isMacOS && _cmDockedInTopBar) return;
       if (shouldShowCmWindow) {
         windowOnTop(null);
       } else if (desktopType == DesktopType.cm) {
@@ -751,6 +760,10 @@ class ServerModel with ChangeNotifier {
         parent.target?.dialogManager.dismissByTag(getLoginDialogTag(id));
         parent.target?.invokeMethod("cancel_notification", id);
       }
+      if (isMacOS && _cmDockedInTopBar) {
+        if (!_clients.any((c) => !c.disconnected)) _cmTopBarCardVisible = false;
+        parent.target?.chatModel.closeCMSidePageSilently();
+      }
       if (desktopType == DesktopType.cm &&
           (_clients.isEmpty || !shouldShowCmWindow)) {
         cmHiddenTimer?.cancel();
@@ -798,7 +811,11 @@ class ServerModel with ChangeNotifier {
         _clients[index].inVoiceCall = client.inVoiceCall;
         _clients[index].incomingVoiceCall = client.incomingVoiceCall;
         if (client.incomingVoiceCall) {
-          if (isAndroid) {
+          if (isMacOS && _cmDockedInTopBar) {
+            _cmTopBarCardVisible = true;
+            parent.target?.chatModel.closeCMSidePageSilently();
+            jumpTo(client.id);
+          } else if (isAndroid) {
             showVoiceCallDialog(client);
           } else {
             // Has incoming phone call, let's set the window on top.

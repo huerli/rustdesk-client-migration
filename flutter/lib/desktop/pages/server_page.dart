@@ -26,6 +26,8 @@ import '../../models/file_model.dart';
 import '../../models/platform_model.dart';
 import '../../models/server_model.dart';
 
+part 'macos_cm_card.dart';
+
 /// Set only by this window's own close control, and only once the user has confirmed. Any other
 /// way the window can go - a session logout closing every window, the window manager, a native
 /// title-bar button this app does not draw - leaves it false, which is the honest answer:
@@ -35,7 +37,8 @@ import '../../models/server_model.dart';
 const MethodChannel _kLinuxHostChannel =
     MethodChannel('org.rustdesk.rustdesk/host');
 
-bool get _supportsCmStatusBar => isLinux || isWindows;
+bool get _macCm => isMacOS && gFFI.serverModel.cmDockedInTopBar;
+bool get _supportsCmStatusBar => isLinux || isWindows || _macCm;
 
 Future<void> _startCmWindowDragging() async {
   markCmWindowMovedByUser();
@@ -247,6 +250,7 @@ class _DesktopServerPageState extends State<DesktopServerPage>
               body: ConnectionManager(),
             ),
           );
+          if (_macCm) return body;
           return isLinux
               ? buildVirtualWindowFrame(context, body)
               : workaroundWindowBorder(
@@ -305,7 +309,7 @@ class ConnectionManagerState extends State<ConnectionManager>
         gFFI.serverModel.clients.firstWhereOrNull((e) => e.id == clientId);
     if (client == null) return;
     gFFI.chatModel.changeCurrentKey(MessageKey(client.peerId, client.id));
-    if (client.unreadChatMessageCount.value > 0) {
+    if (!_macCm && client.unreadChatMessageCount.value > 0) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         client.unreadChatMessageCount.value = 0;
@@ -355,7 +359,10 @@ class ConnectionManagerState extends State<ConnectionManager>
         if (_supportsCmStatusBar) {
           _pushLinuxTopBarState();
         }
-        if (!_supportsCmStatusBar || gFFI.serverModel.shouldShowCmWindow) {
+        if (!_supportsCmStatusBar ||
+            (_macCm
+                ? gFFI.serverModel.cmTopBarCardVisible
+                : gFFI.serverModel.shouldShowCmWindow)) {
           setState(() {});
         }
       }
@@ -425,7 +432,11 @@ class ConnectionManagerState extends State<ConnectionManager>
       final selectedKey = tabState.tabs[tabState.selected].key;
       final matched =
           clients.firstWhereOrNull((c) => c.id.toString() == selectedKey);
-      if (matched != null) return matched;
+      if (matched != null && (!_macCm || !matched.disconnected)) return matched;
+    }
+    if (_macCm) {
+      return clients.firstWhereOrNull((c) => !c.disconnected && !c.authorized) ??
+          clients.firstWhereOrNull((c) => !c.disconnected);
     }
     return clients.firstWhereOrNull((c) => !c.authorized && !c.disconnected) ??
         clients.firstWhereOrNull((c) => c.incomingVoiceCall) ??
@@ -699,6 +710,20 @@ class ConnectionManagerState extends State<ConnectionManager>
       (c) => (!c.authorized && !c.disconnected) || c.incomingVoiceCall,
     );
 
+    if (_macCm && (action == 'toggle_card' || action == 'collapse_card')) {
+      if (serverModel.cmTopBarCardVisible) {
+        serverModel.setCmTopBarCardVisible(false);
+        gFFI.chatModel.closeCMSidePageSilently();
+      } else if (action == 'toggle_card') {
+        checkClickTime(activeClient.id, () {
+          if (mounted && serverModel.clients.contains(activeClient)) {
+            serverModel.setCmTopBarCardVisible(true);
+          }
+        });
+      }
+      return;
+    }
+
     if (action == 'toggle_card') {
       checkClickTime(activeClient.id, () {
         if (!mounted) return;
@@ -747,6 +772,11 @@ class ConnectionManagerState extends State<ConnectionManager>
       if (permItem == null) return;
       checkClickTime(client.id, () {
         if (!mounted) return;
+        if (_macCm &&
+            (!serverModel.cmTopBarCardVisible ||
+                !clients.contains(client) ||
+                client.disconnected ||
+                _resolveActiveClient(serverModel) != client)) return;
         final next = !permItem.enabled;
         bind.cmSwitchPermission(
           connId: client.id,
@@ -1031,7 +1061,7 @@ class ConnectionManagerState extends State<ConnectionManager>
       return;
     }
     _topBarPushInFlight = true;
-    final payload = _buildLinuxTopBarPayload();
+    final payload = _macCm ? _macStatusPayload() : _buildLinuxTopBarPayload();
     _kLinuxHostChannel
         .invokeMethod('updateCmStatusBar', payload)
         .catchError((e) {
@@ -1143,6 +1173,11 @@ class ConnectionManagerState extends State<ConnectionManager>
 
       final activeClient = _resolveActiveClient(serverModel);
       _syncActiveClientMetadata(activeClient);
+
+      if (_macCm) {
+        if (activeClient == null) return const SizedBox.shrink();
+        return _macCard(context, palette, serverModel, activeClient);
+      }
 
       if (clients.isEmpty || activeClient == null) {
         _scheduleWindowResizeIfNeeded(kCmBadgeWindowSize);

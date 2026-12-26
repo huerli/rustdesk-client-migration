@@ -288,15 +288,29 @@ void runMultiWindow(
 
 void runConnectionManagerScreen() async {
   await initEnv(kAppTypeConnectionManager);
+  if (isMacOS) {
+    final docked = await initCmStatusBar();
+    gFFI.serverModel.setCmDockedInTopBar(docked);
+    if (docked) {
+      gFFI.serverModel.hideCm = (await bind.cmGetConfig(name: "hide_cm")) == 'true';
+      bind.mainHideDock();
+      await windowManager.setPreventClose(true);
+    }
+  }
   _runApp(
     '',
     const DesktopServerPage(),
     MyTheme.currentThemeMode(),
   );
+  if (isMacOS && gFFI.serverModel.cmDockedInTopBar) {
+    // AppKit owns presentation and sizing of the CM Flutter view.
+    listenUniLinks(handleByFlutter: false);
+    return;
+  }
   final hide = (await bind.cmGetConfig(name: "hide_cm")) == 'true';
   gFFI.serverModel.hideCm = hide;
   if (isLinux || isWindows) {
-    final docked = await initLinuxCmStatusBar();
+    final docked = await initCmStatusBar();
     gFFI.serverModel.setCmDockedInTopBar(docked);
     if (isLinux) {
       setCmWindowTopRightAnchor(docked);
@@ -312,8 +326,8 @@ void runConnectionManagerScreen() async {
   listenUniLinks(handleByFlutter: false);
 }
 
-Future<bool> initLinuxCmStatusBar() async {
-  if (!isLinux && !isWindows) return false;
+Future<bool> initCmStatusBar() async {
+  if (!isLinux && !isWindows && !isMacOS) return false;
   try {
     const channel = MethodChannel('org.rustdesk.rustdesk/host');
     return await channel.invokeMethod<bool>('initCmStatusBar') == true;
@@ -457,6 +471,8 @@ WindowOptions getHiddenTitleBarWindowOptions(
     backgroundColor: (isMacOS && isMainWindow) ? null : Colors.transparent,
     skipTaskbar: skipTaskbar,
     titleBarStyle: defaultTitleBarStyle,
+    windowButtonVisibility:
+        isMacOS && desktopType == DesktopType.cm ? false : null,
     alwaysOnTop: alwaysOnTop,
   );
 }

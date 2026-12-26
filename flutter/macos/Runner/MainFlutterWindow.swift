@@ -36,6 +36,7 @@ class RelativeMouseState {
 }
 
 class MainFlutterWindow: NSWindow {
+    private var cmStatusBar: CmStatusBar?
     private static let fullscreenWorkAreaSizes = NSMapTable<NSWindow, NSValue>(
         keyOptions: [.weakMemory, .objectPointerPersonality],
         valueOptions: .strongMemory
@@ -203,6 +204,20 @@ class MainFlutterWindow: NSWindow {
         channel.setMethodCallHandler({
             (call, result) -> Void in
                 switch call.method {
+                case "initCmStatusBar":
+                    if self.cmStatusBar == nil {
+                        self.cmStatusBar = CmStatusBar(window: self, channel: channel)
+                    }
+                    result(self.cmStatusBar != nil)
+                case "updateCmStatusBar":
+                    if let state = call.arguments as? [String: Any] {
+                        self.cmStatusBar?.update(state)
+                    }
+                    result(nil)
+                case "clearCmStatusBar":
+                    self.cmStatusBar?.clear(restoringTo: self)
+                    self.cmStatusBar = nil
+                    result(nil)
                 case "setWindowTheme":
                     let arg = call.arguments as! [String: Any]
                     let themeName = arg["themeName"] as? String
