@@ -7025,6 +7025,25 @@ async fn start_ipc(
                 .unwrap()
                 .push(crate::run_me(args)?);
         }
+        #[cfg(target_os = "linux")]
+        {
+            // GTK can spend 25 s waiting for D-Bus activation before CM opens its socket.
+            // A late CM that never receives Login exits, triggering a service restart of
+            // --server even though the peer is still connected.
+            let wait_for_cm = async {
+                loop {
+                    sleep(0.3).await;
+                    if let Ok(s) = crate::ipc::connect(1000, "_cm").await {
+                        return s;
+                    }
+                }
+            };
+            stream = tokio::select! {
+                _ = tx_from_cm.closed() => return Ok(()),
+                result = time::timeout(Duration::from_secs(35), wait_for_cm) => result.ok(),
+            };
+        }
+        #[cfg(not(target_os = "linux"))]
         for _ in 0..20 {
             sleep(0.3).await;
             if let Ok(s) = crate::ipc::connect(1000, "_cm").await {

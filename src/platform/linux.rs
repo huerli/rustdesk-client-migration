@@ -2031,8 +2031,8 @@ fn get_envs<'a>(
     get_envs_where(uid, process_pat, names, false, |count| count == names.len())
 }
 
-/// The newest process matching `process_pat`, whatever it happens to carry: the semantics of the
-/// `ps -u <uid> -f | grep <pat> | tail -1` pipeline the callers below used before. A variable this
+/// The newest eligible desktop process matching `process_pat`, following the former
+/// `ps -u <uid> -f | grep <pat> | tail -1` pipeline. A variable this
 /// process does not have means moving on to the next pattern, never on to an older process that
 /// may belong to a session which has since logged out.
 fn get_envs_of_newest<'a>(
@@ -2098,7 +2098,8 @@ where
         pids.sort_unstable_by(|a, b| b.cmp(a));
     }
 
-    for pid in pids {
+    let service_pid_ns = std::fs::read_link("/proc/self/ns/pid");
+    'candidates: for pid in pids {
         let proc_path = std::path::Path::new("/proc").join(pid.to_string());
 
         // Check if process belongs to the specified uid
@@ -2124,11 +2125,22 @@ where
             continue;
         }
 
-        // Read environ and extract matching variables. A read that fails -- the process exited
-        // between these two reads -- is a process carrying none of `names`, not a process to
-        // skip: skipping it would hand `newest_first` on to an older PID, where the pipeline
-        // this replaces stopped at the single PID its `tail -1` had already picked.
+        // A sandbox can run a newer portal under the seat user's UID, with its own display
+        // and bus. Skip it before picking the newest match so the host portal stays eligible.
+        if let (Ok(ours), Ok(theirs)) = (
+            &service_pid_ns,
+            std::fs::read_link(proc_path.join("ns/pid")),
+        ) {
+            if ours != &theirs {
+                continue;
+            }
+        }
+        // A helper exiting between reads can leave an empty environ, even before it is
+        // reaped. Keep the old missing-variable semantics for a live, unreadable process.
         let environ = std::fs::read(proc_path.join("environ")).unwrap_or_default();
+        if environ.is_empty() && matches!(proc_path.join("exe").try_exists(), Ok(false)) {
+            continue;
+        }
 
         let mut found = empty.clone();
         let mut found_count = 0usize;
@@ -2143,6 +2155,12 @@ where
             };
             let key_bytes = &part[..eq];
             let val_bytes = &part[eq + 1..];
+
+            // xvfb-run also works outside a sandbox. Its temporary auth directory identifies
+            // the whole helper session even when the caller only asks for DISPLAY or D-Bus.
+            if key_bytes == b"XAUTHORITY" && is_xvfb_run_auth(val_bytes) {
+                continue 'candidates;
+            }
 
             let Ok(key) = std::str::from_utf8(key_bytes) else {
                 continue;
@@ -2175,6 +2193,15 @@ where
     }
 
     best
+}
+
+fn is_xvfb_run_auth(value: &[u8]) -> bool {
+    let Some(dir) = value.strip_suffix(b"/Xauthority") else {
+        return false;
+    };
+    dir.rsplit(|&b| b == b'/')
+        .next()
+        .is_some_and(|name| name.starts_with(b"xvfb-run."))
 }
 
 /// True when `pred` accepts the `/proc/<pid>/<file>` of any process, NULs turned into spaces,
