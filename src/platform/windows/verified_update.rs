@@ -120,7 +120,14 @@ fn verified_msi_install_commands(msi: &Path, quiet: bool) -> ResultType<String> 
     // The input is already verified and protected, including its parent path.
     // Execute the copy from the protected runner to exclude adjacent untrusted files.
     let source = path_for_cmd_environment(msi)?;
-    let quiet_args = if quiet { " /qn LAUNCH_TRAY_APP=N" } else { "" };
+    // Interactive in-app upgrades use `/passive` (UILevel=3) so Windows Installer runs an
+    // unattended progress bar without EULA/Next/Finish prompts while still triggering the
+    // MSI's post-install `LaunchApp` action (which is skipped only at `UILevel=2` / `/qn`).
+    let quiet_args = if quiet {
+        " /qn LAUNCH_TRAY_APP=N"
+    } else {
+        " /passive"
+    };
     let app_name = crate::get_app_name();
     let subkey = format!(".{}", app_name.to_lowercase());
     let printer_installed = get_reg_of_hkcr(&subkey, REG_NAME_INSTALL_PRINTER).as_deref()
