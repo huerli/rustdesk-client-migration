@@ -8,7 +8,7 @@
 
 ## 问题修复
 
-- （待补充）
+- 修复从 Windows 跨平台导出源码构建 Linux DEB 时可能混入 CRLF 换行符导致 `postinst`/`prerm` 脚本无法执行的问题：在 `.gitattributes` 强制锁定 Linux 打包脚本与 `.service`/`.desktop` 文件为 LF，并在 `build.py` 打包 DEB 前自动规范化为 LF。
 
 ## 升级与使用说明
 

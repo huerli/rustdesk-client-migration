@@ -703,6 +703,7 @@ def build_flutter_deb(version, features):
     system2('mkdir -p tmpdeb/DEBIAN')
     generate_control_file(version, flutter=True)
     system2('cp -a ../res/DEBIAN/* tmpdeb/DEBIAN/')
+    normalize_deb_text_lf("tmpdeb")
     md5_file_folder("tmpdeb/")
     # The service and its libraries must not inherit the build user's UID/GID.
     system2('dpkg-deb --root-owner-group -b tmpdeb rustdesk.deb')
@@ -823,6 +824,7 @@ def build_deb_from_folder(version, binary_folder):
     system2('mkdir -p tmpdeb/DEBIAN')
     generate_control_file(version)
     system2('cp -a ../res/DEBIAN/* tmpdeb/DEBIAN/')
+    normalize_deb_text_lf("tmpdeb")
     md5_file_folder("tmpdeb/")
     system2('dpkg-deb -b tmpdeb rustdesk.deb;')
 
@@ -1137,6 +1139,26 @@ def main():
                 md5_file_folder("tmpdeb/")
                 system2('dpkg-deb -b tmpdeb rustdesk.deb; /bin/rm -rf tmpdeb/')
                 os.rename('rustdesk.deb', 'rustdesk-%s.deb' % version)
+
+
+def normalize_deb_text_lf(base_dir):
+    base = Path(base_dir)
+    targets = []
+    debian_dir = base / 'DEBIAN'
+    if debian_dir.is_dir():
+        targets.extend(p for p in debian_dir.iterdir() if p.is_file())
+    for rel in [
+        'usr/share/rustdesk/files/systemd/rustdesk.service',
+        'usr/share/applications/rustdesk.desktop',
+        'usr/share/applications/rustdesk-link.desktop',
+    ]:
+        p = base / rel
+        if p.is_file():
+            targets.append(p)
+    for path in targets:
+        raw = path.read_bytes()
+        if b'\r' in raw:
+            path.write_bytes(raw.replace(b'\r\n', b'\n').replace(b'\r', b'\n'))
 
 
 def md5_file(fn):
