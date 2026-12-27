@@ -38,9 +38,10 @@ class _ToolboxUpdateButtonState extends State<ToolboxUpdateButton> {
     return Obx(() {
       final url = stateGlobal.updateUrl.value;
       final available = isToolboxUpdate(url);
-      final newVer = bind.mainGetNewVersion();
+      final newVer =
+          bind.mainGetNewVersion().replaceFirst(RegExp(r'^[vV]+'), '');
       final tooltipText = available
-          ? '${translate('New version available')} $newVer'
+          ? '${translate('New version available')}${newVer.isNotEmpty ? ' v$newVer' : ''}'
           : translate('Check for updates');
       final label = widget.compact
           ? (available

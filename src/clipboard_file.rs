@@ -224,6 +224,38 @@ pub fn msg_2_clip(msg: Cliprdr) -> Option<ClipboardFile> {
     }
 }
 
+/// Windows receivers before 1.3.8 never read the size of a descriptor that has FD_FILESIZE set
+/// and paste it as an empty file. Without the flag they ask for each size, as they did before
+/// the sender started setting it.
+#[cfg(target_os = "windows")]
+pub fn clear_file_size_flags_for_old_peer(clip: ClipboardFile, peer_version: i64) -> ClipboardFile {
+    const FD_FILESIZE: u32 = 0x40;
+    // sizeof(FILEDESCRIPTORW); a FILEGROUPDESCRIPTORW is a u32 count followed by them.
+    const FILE_DESCRIPTOR_SIZE: usize = 592;
+    match clip {
+        ClipboardFile::FormatDataResponse {
+            msg_flags,
+            mut format_data,
+        } if peer_version < hbb_common::get_version_number("1.3.8") => {
+            let n = format_data.len().saturating_sub(4);
+            if n > 0
+                && n % FILE_DESCRIPTOR_SIZE == 0
+                && format_data[..4] == ((n / FILE_DESCRIPTOR_SIZE) as u32).to_le_bytes()
+            {
+                for fd in format_data[4..].chunks_exact_mut(FILE_DESCRIPTOR_SIZE) {
+                    let flags = u32::from_le_bytes([fd[0], fd[1], fd[2], fd[3]]) & !FD_FILESIZE;
+                    fd[..4].copy_from_slice(&flags.to_le_bytes());
+                }
+            }
+            ClipboardFile::FormatDataResponse {
+                msg_flags,
+                format_data,
+            }
+        }
+        clip => clip,
+    }
+}
+
 pub fn is_file_data_request(msg: &Cliprdr) -> bool {
     matches!(
         msg.union,

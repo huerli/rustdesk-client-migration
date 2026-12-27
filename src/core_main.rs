@@ -423,6 +423,8 @@ pub fn core_main() -> Option<CoreMainAction> {
                     .status()
                     .ok();
                 hbb_common::allow_err!(crate::run_me(vec!["--tray"]));
+                #[cfg(feature = "flutter")]
+                crate::platform::linux::restart_stale_main_gui_on_server_start();
             }
             #[cfg(windows)]
             crate::privacy_mode::restore_reg_connectivity(true, false);

@@ -805,6 +805,40 @@ impl TransferJob {
         }
     }
 
+    /// Like `modify_time()`, but returns a failed rename of the received `.download` file, so
+    /// the peer is not told that a file arrived when it is still under its temporary name.
+    pub fn finish_upload_file(&self) -> ResultType<()> {
+        if self.is_download() || self.r#type == JobType::Printer || self.data_stream.is_none() {
+            self.modify_time();
+            return Ok(());
+        }
+        #[cfg(any(target_os = "android", all(test, unix)))]
+        if self.is_document() {
+            return Ok(());
+        }
+        let DataSource::FilePath(p) = &self.data_source else {
+            return Ok(());
+        };
+        let Some(entry) = self.files.get(self.file_num as usize) else {
+            return Ok(());
+        };
+        let Some(path) = self.resolve_entry_path(p, &entry.name) else {
+            return Ok(());
+        };
+        let download_path = format!("{}.download", get_string(&path));
+        let digest_path = format!("{}.digest", get_string(&path));
+        std::fs::remove_file(digest_path).ok();
+        if let Err(err) = std::fs::rename(download_path, &path) {
+            bail!("Failed to save {}: {}", get_string(&path), err);
+        }
+        filetime::set_file_mtime(
+            &path,
+            filetime::FileTime::from_unix_time(entry.modified_time as _, 0),
+        )
+        .ok();
+        Ok(())
+    }
+
     pub fn remove_download_file(&self) {
         #[cfg(any(target_os = "android", all(test, unix)))]
         if self.is_document() {
@@ -1459,15 +1493,21 @@ pub fn get_job_immutable(id: i32, jobs: &[TransferJob]) -> Option<&TransferJob> 
 }
 
 async fn init_jobs(jobs: &mut Vec<TransferJob>, stream: &mut hbb_common::Stream) -> ResultType<()> {
+    let mut failed = Vec::new();
     for job in jobs.iter_mut() {
         if job.is_last_job {
             continue;
         }
         if let Err(err) = job.init_data_stream(stream).await {
+            // The peer drops the job on this error, so it would never confirm the next file.
+            failed.push(job.id());
             stream
                 .send(&new_error(job.id(), err, job.file_num()))
                 .await?;
         }
+    }
+    for id in failed {
+        let _ = remove_job(id, jobs);
     }
     Ok(())
 }
@@ -1486,6 +1526,8 @@ pub async fn handle_read_jobs(
         }
         match job.read().await {
             Err(err) => {
+                // The peer drops the job on this error, so it would never confirm the next file.
+                finished.push(job.id());
                 stream
                     .send(&new_error(job.id(), err, job.file_num()))
                     .await?;

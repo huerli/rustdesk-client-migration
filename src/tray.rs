@@ -207,7 +207,9 @@ fn make_tray() -> hbb_common::ResultType<()> {
         #[cfg(target_os = "linux")]
         {
             // Do not use "xdg-open", it won't read the config.
-            if crate::dbus::invoke_new_connection(crate::get_uri_prefix()).is_err() {
+            if crate::platform::linux::has_stale_deleted_gui_process()
+                || crate::dbus::invoke_new_connection(crate::get_uri_prefix()).is_err()
+            {
                 if let Some(task) = crate::platform::linux::launch_gui_from_tray() {
                     crate::server::CHILD_PROCESS.lock().unwrap().push(task);
                 }
@@ -227,6 +229,10 @@ fn make_tray() -> hbb_common::ResultType<()> {
         event_loop.set_activation_policy(tao::platform::macos::ActivationPolicy::Accessory);
     }
     event_loop.run(move |event, _, control_flow| {
+        #[cfg(target_os = "macos")]
+        if let tao::event::Event::LoopDestroyed = event {
+            crate::platform::macos::exit_server_on_loop_destroyed();
+        }
         *control_flow = ControlFlow::WaitUntil(
             std::time::Instant::now() + std::time::Duration::from_millis(100),
         );

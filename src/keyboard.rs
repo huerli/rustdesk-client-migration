@@ -1088,7 +1088,16 @@ pub fn event_to_key_events(
 
     let is_numpad_key = is_numpad_key(&event);
     if keyboard_mode != KeyboardMode::Translate || is_numpad_key {
-        let is_letter_key = is_letter_key_4_lock_modes(&event);
+        // A macOS peer keeps Caps Lock down until a key arrives without the modifier,
+        // so a digit would turn it off for input methods like Zhuyin. The Caps Lock key
+        // itself is left out: the peer replays it raw, behind its lock state's back.
+        let is_letter_key = is_letter_key_4_lock_modes(&event)
+            || (keyboard_mode == KeyboardMode::Map
+                && peer == OS_LOWER_MACOS
+                && !matches!(
+                    event.event_type,
+                    EventType::KeyPress(Key::CapsLock) | EventType::KeyRelease(Key::CapsLock)
+                ));
         for key_event in &mut key_events {
             if let Some(lock_modes) = _lock_modes {
                 parse_add_lock_modes_modifiers(key_event, lock_modes, is_numpad_key, is_letter_key);

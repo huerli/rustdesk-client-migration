@@ -2280,31 +2280,37 @@ impl Client {
                                     bail!("WebRTC handshake id mismatch (possible MITM)");
                                 }
                                 log::error!("Handshake failed: sign failure");
-                                conn.send(&Message::new()).await?;
+                                bail!("Handshake failed: the peer signed another ID");
                             }
                         } else {
                             if is_webrtc {
                                 bail!("WebRTC peer identity could not be verified (refusing unbound channel)");
                             }
-                            // fall back to non-secure connection in case pk mismatch
-                            log::info!("pk mismatch, fall back to non-secure");
+                            // The empty key still has the peer register its key again, in case
+                            // the server holds a stale one, so a later attempt can verify. A KCP
+                            // stream only queues what it sends, and dropping it stops the queue.
+                            log::error!("Handshake failed: the peer's identity could not be verified");
                             let mut msg_out = Message::new();
                             msg_out.set_public_key(PublicKey::new());
                             conn.send(&msg_out).await?;
+                            tokio::time::sleep(Duration::from_millis(30)).await;
+                            // `Client::start` adds ": Please try later" to an error that starts
+                            // with `Failed`, and the UI translates that part.
+                            bail!("Failed to verify the peer's identity");
                         }
                     } else {
                         if is_webrtc {
                             bail!("WebRTC handshake received an unexpected message type");
                         }
                         log::error!("Handshake failed: invalid message type");
-                        conn.send(&Message::new()).await?;
+                        bail!("Handshake failed: invalid message type");
                     }
                 } else {
                     if is_webrtc {
                         bail!("WebRTC handshake received a malformed message");
                     }
                     log::error!("Handshake failed: invalid message format");
-                    conn.send(&Message::new()).await?;
+                    bail!("Handshake failed: invalid message format");
                 }
             }
             None => {
@@ -2515,12 +2521,22 @@ impl Client {
             };
 
             tx_started.send(()).ok();
+            #[cfg(target_os = "windows")]
+            let mut last_read = 0;
             loop {
                 if !CLIPBOARD_STATE.lock().unwrap().running {
                     break;
                 }
                 match rx_cb_result.recv_timeout(Duration::from_millis(CLIPBOARD_INTERVAL)) {
                     Ok(ClipboardEvent::Changed) => {
+                        #[cfg(target_os = "windows")]
+                        {
+                            let Some(seq) = crate::clipboard::settled_clipboard_seq(last_read)
+                            else {
+                                continue;
+                            };
+                            last_read = seq;
+                        }
                         handler.check_clipboard(true);
                     }
                     #[cfg(all(target_os = "linux", feature = "unix-file-copy-paste"))]
@@ -4762,6 +4778,10 @@ pub fn start_video_thread<F, T>(
             }
         }
         log::info!("Video decoder loop exits");
+        // The decoder and its frame buffers are freed before the heap is trimmed.
+        drop(video_handler);
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
+        crate::platform::linux::trim_heap_after_decoder_exit();
     });
 }
 
@@ -5100,8 +5120,12 @@ pub fn auto_login(p: String, pi: &PeerInfo, interface: impl Interface) {
     });
 }
 
-/// Windows and macOS peers from the 1.5.1 release handle `os_login`.
+/// Windows and macOS peers from the 1.5.1 release, and Linux peers from 1.5.6, handle `os_login`.
 fn is_peer_handling_os_login(pi: &PeerInfo) -> bool {
+    if pi.platform == crate::common::PLATFORM_LINUX {
+        return hbb_common::get_version_number(&pi.version)
+            >= hbb_common::get_version_number("1.5.6");
+    }
     (pi.platform == crate::common::PLATFORM_WINDOWS || pi.platform == crate::common::PLATFORM_MACOS)
         && hbb_common::get_version_number(&pi.version) >= hbb_common::get_version_number("1.5.1")
 }

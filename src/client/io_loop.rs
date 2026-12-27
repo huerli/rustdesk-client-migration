@@ -166,6 +166,9 @@ impl<T: InvokeUiSession> Remote<T> {
     }
 
     pub async fn io_loop(&mut self, key: &str, token: &str, round: u32) {
+        // A reconnect reuses the session, and desktop hosts announce keyboard permission only
+        // when it is off: a revoke from the previous connection must not outlive it.
+        *self.handler.server_keyboard_enabled.write().unwrap() = true;
         #[cfg(target_os = "windows")]
         let _file_clip_context_holder = {
             // `is_port_forward()` will not reach here, but we still check it for clarity.
@@ -652,6 +655,11 @@ impl<T: InvokeUiSession> Remote<T> {
                         if matches!(&clip, clipboard::ClipboardFile::FormatList { .. }) {
                             self.initial_clipboard_pending = false;
                         }
+                        #[cfg(target_os = "windows")]
+                        let clip = crate::clipboard_file::clear_file_size_flags_for_old_peer(
+                            clip,
+                            self.handler.lc.read().unwrap().version,
+                        );
                         let msg = crate::clipboard_file::clip_2_msg(clip);
                         allow_err!(peer.send(&msg).await);
                     }
@@ -1618,6 +1626,11 @@ impl<T: InvokeUiSession> Remote<T> {
             return;
         }
         let lc = self.handler.lc.read().unwrap();
+        // The host refuses virtual displays without keyboard permission; the saved ones stay for a
+        // later connection that has it.
+        if lc.view_only.v || !*self.handler.server_keyboard_enabled.read().unwrap() {
+            return;
+        }
         let displays = lc.get_option("virtual-display");
         for d in displays.split(',') {
             if let Ok(index) = d.parse::<i32>() {

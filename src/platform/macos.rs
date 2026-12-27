@@ -314,6 +314,19 @@ pub fn is_installed_daemon(prompt: bool) -> bool {
     false
 }
 
+// The `--server` tray is an NSApplication with the app's bundle id, so macOS can terminate it from
+// outside, e.g. System Settings "Quit & Reopen" after a Screen Recording or Accessibility change.
+// AppKit then exits with status 0, which launchd does not restart (`KeepAlive.SuccessfulExit =
+// false`). Exit with -1 instead, like `Data::Close`, while the service is still installed.
+// "Stop service" removes the agent plist before quitting, so an intentional stop still ends with
+// the server stopped.
+pub fn exit_server_on_loop_destroyed() {
+    if crate::is_server() && is_installed_daemon(false) {
+        log::info!("--server terminated while the service is installed, exit(-1)");
+        std::process::exit(-1);
+    }
+}
+
 enum UpdateSource {
     AppDir(String),
     VerifiedDmg {
@@ -734,6 +747,9 @@ fn unsafe_get_cursor_data(hcursor: u64) -> ResultType<CursorData> {
 }
 
 fn get_active_user(t: &str) -> String {
+    if let Some((name, uid)) = console_user_behind_root_owner() {
+        return if t == "-n" { uid.to_string() } else { name };
+    }
     if let Ok(output) = std::process::Command::new("ls")
         .args(vec![t, "/dev/console"])
         .output()
@@ -745,6 +761,71 @@ fn get_active_user(t: &str) -> String {
         }
     }
     "".to_owned()
+}
+
+/// `/dev/console` can stay owned by root while a user is back at the console, until a reboot
+/// (#17489). Only in that state, return the user that loginwindow's session record names.
+/// `None` whenever the owner is not root, so every other state keeps the owner.
+pub(crate) fn console_user_behind_root_owner() -> Option<(String, u32)> {
+    use std::{os::unix::fs::MetadataExt, time::Duration};
+    const LOG_INTERVAL: Duration = Duration::from_secs(600);
+    let owner = || match std::fs::metadata("/dev/console") {
+        Ok(metadata) => Some(metadata.uid()),
+        Err(err) => {
+            hbb_common::throttled_log!(
+                LOG_INTERVAL,
+                warn,
+                "Failed to read /dev/console owner: {err}"
+            );
+            None
+        }
+    };
+    let (name, uid) = user_behind_root_owner(owner, console_session_user)?;
+    hbb_common::throttled_log!(
+        LOG_INTERVAL,
+        warn,
+        "/dev/console is owned by root but {name} (uid {uid}) is at the console; using {name}"
+    );
+    Some((name, uid))
+}
+
+/// The owner is read again after the session lookup: if the console was handed to a user in
+/// between, the session record may still name the previous one, and the new owner must win.
+fn user_behind_root_owner(
+    owner: impl Fn() -> Option<u32>,
+    session: impl FnOnce() -> Option<(String, u32)>,
+) -> Option<(String, u32)> {
+    if owner()? != 0 {
+        return None;
+    }
+    let user = session().and_then(|(name, uid)| real_console_user(name, uid))?;
+    (owner()? == 0).then_some(user)
+}
+
+fn console_session_user() -> Option<(String, u32)> {
+    use core_foundation::{base::TCFType, string::CFString};
+    #[link(name = "SystemConfiguration", kind = "framework")]
+    extern "C" {
+        fn SCDynamicStoreCopyConsoleUser(
+            store: *const c_void,
+            uid: *mut u32,
+            gid: *mut u32,
+        ) -> CFStringRef;
+    }
+    let (mut uid, mut gid) = (0, 0);
+    // SAFETY: a null store makes a one-off configd read; the out-pointers are valid locals.
+    let name = unsafe { SCDynamicStoreCopyConsoleUser(std::ptr::null(), &mut uid, &mut gid) };
+    if name.is_null() {
+        return None;
+    }
+    // SAFETY: a Copy function returns a +1 reference, which the wrapper releases on drop.
+    let name = unsafe { CFString::wrap_under_create_rule(name) }.to_string();
+    real_console_user(name, uid)
+}
+
+/// The login window records itself as `loginwindow` with uid 0.
+fn real_console_user(name: String, uid: u32) -> Option<(String, u32)> {
+    (uid != 0 && !name.is_empty() && name != "loginwindow").then_some((name, uid))
 }
 
 pub fn get_active_username() -> String {

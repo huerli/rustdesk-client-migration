@@ -570,6 +570,81 @@ pub fn is_login_screen_wayland_cached() -> bool {
     *IS_LOGIN_SCREEN_WAYLAND
 }
 
+/// `get_display_server`, asked of logind at most every 30 s once it is x11 or wayland, for the
+/// home page's error check, which polls every second; each uncached call runs four `loginctl`
+/// processes. Not memoised for good, like `IS_X11`: a value read early in boot can be wrong, so
+/// anything else (no graphical session yet, "tty") is asked again after 2 s.
+pub fn get_display_server_cached() -> String {
+    use std::sync::Mutex;
+    static CACHE: Mutex<Option<(Instant, String)>> = Mutex::new(None);
+    let cached = CACHE.lock().unwrap().clone();
+    if let Some((at, value)) = cached {
+        let ttl = if value == DISPLAY_SERVER_X11 || value == DISPLAY_SERVER_WAYLAND {
+            30
+        } else {
+            2
+        };
+        if at.elapsed() < Duration::from_secs(ttl) {
+            return value;
+        }
+    }
+    // Not under the lock: a stalled logind must not block other callers on it.
+    let value = get_display_server();
+    *CACHE.lock().unwrap() = Some((Instant::now(), value.clone()));
+    value
+}
+
+/// Best-effort: hands the heap a finished video decoder freed back to the system. glibc keeps
+/// what a decoder thread freed in its arena instead of returning it, so the controlling side stays
+/// at its peak size after sessions close. Called when a decoder thread has dropped its decoder;
+/// decoders that stop together (a session's displays, sessions closed together) share one trim,
+/// run 1 s after the last of them. glibc locks each arena while trimming it.
+#[cfg(target_env = "gnu")]
+pub fn trim_heap_after_decoder_exit() {
+    use std::sync::Mutex;
+    const DELAY: Duration = Duration::from_secs(1);
+    static DEADLINE: Mutex<Option<Instant>> = Mutex::new(None);
+    {
+        let mut deadline = DEADLINE.lock().unwrap();
+        let waiting = deadline.is_some();
+        *deadline = Some(Instant::now() + DELAY);
+        if waiting {
+            return;
+        }
+    }
+    let spawned = std::thread::Builder::new()
+        .name("heap-trim".to_owned())
+        .spawn(|| {
+            loop {
+                let wait = {
+                    let mut deadline = DEADLINE.lock().unwrap();
+                    let now = Instant::now();
+                    match *deadline {
+                        Some(at) if at > now => at - now,
+                        _ => {
+                            *deadline = None;
+                            break;
+                        }
+                    }
+                };
+                std::thread::sleep(wait);
+            }
+            // SAFETY: malloc_trim takes no pointers and is thread-safe in glibc.
+            unsafe {
+                hbb_common::libc::malloc_trim(0);
+            }
+        });
+    if let Err(e) = spawned {
+        *DEADLINE.lock().unwrap() = None;
+        hbb_common::throttled_log!(
+            Duration::from_secs(60),
+            warn,
+            "Failed to start the heap trim thread: {}",
+            e
+        );
+    }
+}
+
 #[inline]
 fn sleep_millis(millis: u64) {
     std::thread::sleep(Duration::from_millis(millis));
@@ -1797,6 +1872,59 @@ pub fn is_locked() -> bool {
         return false;
     }
     is_session_locked(session)
+}
+
+// Auto-login types the OS password on this, so a state that cannot be read counts as unlocked.
+// So does a screen locker that does not set logind's `LockedHint` (GNOME and KDE set it): the
+// password is then dropped instead of typed into the desktop. A greeter is told by its session
+// class, not its user, whose name varies (GDM 49 and later use `gdm-greeter`). Only the active
+// seat0 session counts: the helper falls back to another session when a seat0 lookup fails, and
+// the session can change before this read.
+pub fn is_logon_screen() -> bool {
+    let sid = get_values_of_seat0_with_gdm_wayland(&[0]).swap_remove(0);
+    if sid.is_empty() {
+        return false;
+    }
+    let failure = match Command::new(CMD_LOGINCTL.as_str())
+        .args([
+            "show-session",
+            "-p",
+            "Class",
+            "-p",
+            "LockedHint",
+            "-p",
+            "Seat",
+            "-p",
+            "State",
+            &sid,
+        ])
+        .output()
+    {
+        Ok(output) if output.status.success() => {
+            return is_logon_screen_props(&String::from_utf8_lossy(&output.stdout));
+        }
+        Ok(output) => output.status.to_string(),
+        Err(err) => err.to_string(),
+    };
+    hbb_common::throttled_log!(
+        Duration::from_secs(60),
+        warn,
+        "loginctl show-session {sid} failed ({failure}); not taken for a login or lock screen"
+    );
+    false
+}
+
+fn is_logon_screen_props(props: &str) -> bool {
+    let (mut seat0, mut active, mut logon) = (false, false, false);
+    for line in props.lines() {
+        match line.trim() {
+            "Seat=seat0" => seat0 = true,
+            "State=active" => active = true,
+            "Class=greeter" | "Class=lock-screen" | "LockedHint=yes" => logon = true,
+            _ => {}
+        }
+    }
+    seat0 && active && logon
 }
 
 pub fn is_root() -> bool {
@@ -3836,7 +3964,7 @@ pub fn try_activate_existing_main_gui() -> bool {
     if has_stale_deleted_gui() {
         cleanup_stale_deleted_gui_processes();
         if let Some(file) = lock_file {
-            for _ in 0..10 {
+            for _ in 0..40 {
                 if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
                     let _ = MAIN_GUI_LOCK.set(file);
                     break;
@@ -4007,4 +4135,175 @@ pub fn cleanup_stale_deleted_gui_processes() {
             }
         }
     });
+}
+
+fn scan_same_user_main_gui_processes() -> (Vec<u32>, Vec<u32>) {
+    use hbb_common::libc;
+    use std::{fs, os::unix::fs::MetadataExt, path::Path};
+
+    let my_uid = unsafe { libc::geteuid() };
+    if my_uid == 0 {
+        return (Vec::new(), Vec::new());
+    }
+    let Ok(my_exe) = fs::read_link("/proc/self/exe") else {
+        return (Vec::new(), Vec::new());
+    };
+    if my_exe.to_string_lossy().ends_with(" (deleted)") {
+        return (Vec::new(), Vec::new());
+    }
+    if fs::read_to_string("/proc/self/maps")
+        .map(|maps| {
+            maps.lines()
+                .any(|line| line.contains("librustdesk.so (deleted)"))
+        })
+        .unwrap_or(false)
+    {
+        return (Vec::new(), Vec::new());
+    }
+    let Some(my_name) = my_exe.file_name().and_then(|s| s.to_str()) else {
+        return (Vec::new(), Vec::new());
+    };
+    let my_pid = std::process::id();
+    let Ok(entries) = fs::read_dir("/proc") else {
+        return (Vec::new(), Vec::new());
+    };
+    let mut stale = Vec::new();
+    let mut fresh = Vec::new();
+    for entry in entries.flatten() {
+        let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
+            continue;
+        };
+        if pid == 0 || pid == my_pid || pid > libc::pid_t::MAX as u32 {
+            continue;
+        }
+        let proc_dir = format!("/proc/{pid}");
+        let Ok(meta) = fs::metadata(&proc_dir) else {
+            continue;
+        };
+        if meta.uid() != my_uid {
+            continue;
+        }
+        let Ok(exe_path) = fs::read_link(format!("{proc_dir}/exe")) else {
+            continue;
+        };
+        let exe_str = exe_path.to_string_lossy();
+        let exe_name = Path::new(exe_str.trim_end_matches(" (deleted)"))
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("");
+        if exe_name != my_name {
+            continue;
+        }
+        let Ok(raw_cmdline) = fs::read(format!("{proc_dir}/cmdline")) else {
+            continue;
+        };
+        let mut args = raw_cmdline
+            .split(|&b| b == 0)
+            .filter(|s| !s.is_empty())
+            .map(|s| String::from_utf8_lossy(s));
+        let _argv0 = args.next();
+        if args.any(|a| a.starts_with('-')) {
+            continue;
+        }
+        let is_stale = exe_str.ends_with(" (deleted)")
+            || fs::read_to_string(format!("{proc_dir}/maps"))
+                .map(|maps| {
+                    maps.lines()
+                        .any(|line| line.contains("librustdesk.so (deleted)"))
+                })
+                .unwrap_or(false);
+        if is_stale {
+            stale.push(pid);
+        } else {
+            fresh.push(pid);
+        }
+    }
+    (stale, fresh)
+}
+
+pub fn has_stale_deleted_gui_process() -> bool {
+    let (stale, _) = scan_same_user_main_gui_processes();
+    !stale.is_empty()
+}
+
+fn is_linux_package_upgrade_running() -> bool {
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(pid_str) = name.to_str() else {
+            continue;
+        };
+        if !pid_str.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        let Ok(comm) = std::fs::read_to_string(entry.path().join("comm")) else {
+            continue;
+        };
+        if matches!(comm.trim(), "dpkg" | "apt-get" | "pkexec") {
+            return true;
+        }
+    }
+    false
+}
+
+/// After an unattended Linux DEB upgrade (such as remote silent upgrade), `rustdesk.service`
+/// restarts `--server` with the new binary while previously open desktop GUI windows remain on
+/// the deleted binary. Wait for `apt-get`/`dpkg` and any local in-app updater self-restart to
+/// settle; if the stale main GUI window is still running with no fresh GUI window present,
+/// relaunch the updated GUI in the user's desktop session so it replaces the stale window.
+pub fn restart_stale_main_gui_on_server_start() {
+    use std::time::{Duration, Instant};
+
+    let (initial_stale, initial_fresh) = scan_same_user_main_gui_processes();
+    if initial_stale.is_empty() || !initial_fresh.is_empty() {
+        return;
+    }
+
+    let spawned = std::thread::Builder::new()
+        .name("restart-stale-gui".to_owned())
+        .spawn(move || {
+            let poll = Duration::from_millis(500);
+            let deadline = Instant::now() + Duration::from_secs(25);
+            let mut settle_after = Instant::now() + Duration::from_secs(3);
+
+            loop {
+                std::thread::sleep(poll);
+                let (stale, fresh) = scan_same_user_main_gui_processes();
+                if stale.is_empty() || !fresh.is_empty() {
+                    return;
+                }
+                let now = Instant::now();
+                if now >= deadline {
+                    break;
+                }
+                if is_linux_package_upgrade_running() {
+                    // Keep waiting while dpkg/apt-get/pkexec finishes, then leave a 3s grace
+                    // window so local update dialogs can exec `/usr/bin/rustdesk` themselves.
+                    settle_after = now + Duration::from_secs(3);
+                    continue;
+                }
+                if now >= settle_after {
+                    break;
+                }
+            }
+
+            let (stale, fresh) = scan_same_user_main_gui_processes();
+            if stale.is_empty() || !fresh.is_empty() {
+                return;
+            }
+            log::info!(
+                "Relaunching updated GUI to replace stale pre-upgrade GUI process(es): {:?}",
+                stale
+            );
+            if let Some(child) = launch_gui_from_tray() {
+                if let Ok(mut children) = crate::server::CHILD_PROCESS.lock() {
+                    children.push(child);
+                }
+            }
+        });
+    if let Err(err) = spawned {
+        log::warn!("Failed to spawn stale GUI restart worker: {err}");
+    }
 }

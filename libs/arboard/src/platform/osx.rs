@@ -41,6 +41,26 @@ mod url_encode {
 	}
 }
 
+/// The indexes of the first RGBA and the first PNG in `data`, if the PNG header has the RGBA's
+/// size and the PNG ends with IEND. Any other PNG is another, a broken or a truncated image.
+fn image_pair(data: &[ClipboardData]) -> Option<(usize, usize)> {
+	let rgba = data.iter().position(|d| matches!(d, ClipboardData::Image(ImageData::Rgba(_))))?;
+	let png = data.iter().position(|d| matches!(d, ClipboardData::Image(ImageData::Png(_))))?;
+	let (ClipboardData::Image(ImageData::Rgba(image)), ClipboardData::Image(ImageData::Png(bytes))) =
+		(&data[rgba], &data[png])
+	else {
+		return None;
+	};
+	// The signature is followed by the IHDR chunk: length, type, then width and height.
+	let header = bytes.get(..24)?;
+	let size = |b: &[u8]| u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as usize;
+	let matches = header.starts_with(b"\x89PNG\r\n\x1a\n")
+		&& &header[12..16] == b"IHDR"
+		&& (size(&header[16..20]), size(&header[20..24])) == (image.width, image.height)
+		&& bytes.ends_with(b"\0\0\0\0IEND\xae\x42\x60\x82");
+	matches.then_some((rgba, png))
+}
+
 /// Returns an NSImage object on success.
 fn image_from_pixels(
 	pixels: Vec<u8>,
@@ -649,10 +669,19 @@ impl<'clipboard> Set<'clipboard> {
 			let main_item = objc2_app_kit::NSPasteboardItem::new();
 			let mut has_main_item_data = false;
 
+			// RustDesk sends one copied image as both RGBA and PNG, and apps paste every item,
+			// so the pair shares one item.
+			let pair = image_pair(data);
+			let in_pair = |i: usize| pair.map_or(false, |(rgba, png)| i == rgba || i == png);
+			let image_item = objc2_app_kit::NSPasteboardItem::new();
+
 			let mut write_objects: Vec<Id<ProtocolObject<(dyn NSPasteboardWriting + 'static)>>> =
 				vec![];
 
-			for d in data {
+			for (i, d) in data.iter().enumerate() {
+				if pair.map(|(rgba, png)| rgba.min(png)) == Some(i) {
+					write_objects.push(ProtocolObject::from_id(image_item.clone()));
+				}
 				match d {
 					// Text-based formats go into the main_item as different representations
 					ClipboardData::Text(text) => {
@@ -675,6 +704,15 @@ impl<'clipboard> Set<'clipboard> {
 							let pixels = data.bytes.clone().into();
 							let image = image_from_pixels(pixels, data.width, data.height)
 								.map_err(|e| into_unknown("failed to get rgba from pixels", e))?;
+							if in_pair(i) {
+								let tiff =
+									image.TIFFRepresentation().ok_or_else(|| Error::Unknown {
+										description: "Failed to get the TIFF of the image".into(),
+									})?;
+								image_item
+									.setData_forType(&tiff, objc2_app_kit::NSPasteboardTypeTIFF);
+								continue;
+							}
 							write_objects.push(ProtocolObject::from_id(image));
 						}
 						ImageData::Png(data) => {
@@ -683,6 +721,13 @@ impl<'clipboard> Set<'clipboard> {
 								return Err(Error::Unknown {
 									description: "Failed to create NSData from bytes".into(),
 								});
+							}
+							if in_pair(i) {
+								image_item.setData_forType(
+									&*(nsdata as *const NSData),
+									NSPasteboardTypePNG,
+								);
+								continue;
 							}
 							let item = objc2_app_kit::NSPasteboardItem::new();
 							item.setData_forType(&*(nsdata as *const NSData), NSPasteboardTypePNG);
