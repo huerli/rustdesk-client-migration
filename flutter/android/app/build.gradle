@@ -36,7 +36,7 @@ if (flutterVersionName == null) {
 String findRustlsPlatformVerifierMavenDir() {
     def dependencyText = providers.exec {
         it.workingDir = new File("../..")
-        commandLine("cargo", "metadata", "--format-version", "1")
+        commandLine("cargo", "metadata", "--locked", "--format-version", "1")
     }.standardOutput.asText.get()
 
     def dependencyJson = new JsonSlurper().parseText(dependencyText)
@@ -59,9 +59,17 @@ String findRustlsPlatformVerifierMavenDir() {
 
 
 repositories {
-    maven {
-        url = findRustlsPlatformVerifierMavenDir()
-        metadataSources.artifact()
+    // This AAR is supplied by the locked Rust crate, not a public Maven repository.
+    exclusiveContent {
+        forRepository {
+            maven {
+                url = findRustlsPlatformVerifierMavenDir()
+                metadataSources.artifact()
+            }
+        }
+        filter {
+            includeModule("rustls", "rustls-platform-verifier")
+        }
     }
 }
 

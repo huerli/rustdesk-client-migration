@@ -61,6 +61,16 @@ class HomePageState extends State<HomePage> {
 
   @override
   Widget build(BuildContext context) {
+    final page = _pages[_selectedIndex];
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    // A landscape IME can leave less than one row below the app bar.
+    final compactHeader = isAndroid &&
+        page is ConnectionPage &&
+        keyboard > 0 &&
+        MediaQuery.sizeOf(context).height -
+                keyboard -
+                MediaQuery.viewPaddingOf(context).top <
+            kToolbarHeight + 88;
     return WillPopScope(
         onWillPop: () async {
           if (_selectedIndex != 0) {
@@ -75,9 +85,10 @@ class HomePageState extends State<HomePage> {
         child: Scaffold(
           // backgroundColor: MyTheme.grayBg,
           appBar: AppBar(
+            toolbarHeight: compactHeader ? 0 : null,
             centerTitle: true,
-            title: appTitle(),
-            actions: _pages.elementAt(_selectedIndex).appBarActions,
+            title: compactHeader ? null : appTitle(),
+            actions: page.appBarActions,
           ),
           bottomNavigationBar: BottomNavigationBar(
             key: navigationBarKey,
@@ -102,7 +113,7 @@ class HomePageState extends State<HomePage> {
               }
             }),
           ),
-          body: _pages.elementAt(_selectedIndex),
+          body: page,
         ));
   }
 
@@ -114,6 +125,7 @@ class HomePageState extends State<HomePage> {
         currentKey.peerId.isNotEmpty) {
       final connected =
           gFFI.serverModel.clients.any((e) => e.id == currentKey.connId);
+      final peer = "${currentUser.firstName}   ${currentUser.id}";
       return Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
@@ -132,8 +144,12 @@ class HomePageState extends State<HomePage> {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Text(
-                    "${currentUser.firstName}   ${currentUser.id}",
+                  Flexible(
+                    child: Tooltip(
+                      message: peer,
+                      child: Text(peer,
+                          maxLines: 1, overflow: TextOverflow.ellipsis),
+                    ),
                   ),
                   if (connected)
                     Container(

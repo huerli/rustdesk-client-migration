@@ -5,3 +5,10 @@
 
 # Keep rustls-platform-verifier classes for JNI
 -keep, includedescriptorclasses class org.rustls.platformverifier.** { *; }
+
+# MainActivity.detachRendererObserver for Flutter 3.24.5 / Lifecycle 2.7.
+-keepclassmembers class androidx.lifecycle.LifecycleRegistry { *** observerMap; }
+-keepattributes EnclosingMethod,InnerClasses
+-keep class io.flutter.embedding.engine.renderer.FlutterRenderer$* implements androidx.lifecycle.LifecycleObserver {
+  io.flutter.embedding.engine.renderer.FlutterRenderer *;
+}

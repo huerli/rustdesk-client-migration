@@ -15,6 +15,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.ClipboardManager
+import android.content.pm.ActivityInfo
 import android.os.Bundle
 import android.os.Build
 import android.os.IBinder
@@ -32,12 +33,16 @@ import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import android.util.DisplayMetrics
 import androidx.annotation.RequiresApi
+import androidx.lifecycle.LifecycleObserver
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.ProcessLifecycleOwner
 import org.json.JSONArray
 import org.json.JSONObject
 import com.hjq.permissions.XXPermissions
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.android.FlutterView
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.embedding.engine.renderer.FlutterRenderer
 import io.flutter.plugin.common.MethodChannel
 import kotlin.concurrent.thread
 import java.io.File
@@ -55,6 +60,8 @@ class MainActivity : FlutterActivity() {
 
     private val channelTag = "mChannel"
     private val logTag = "mMainActivity"
+    private var activityChannel: MethodChannel? = null
+    private var orientationBeforeSession: Int? = null
     private var mainService: MainService? = null
     private sealed class PendingPicker {
         data class ImportFiles(val result: MethodChannel.Result) : PendingPicker()
@@ -86,17 +93,53 @@ class MainActivity : FlutterActivity() {
                 bindService(it, serviceConnection, Context.BIND_AUTO_CREATE)
             }
         }
-        flutterMethodChannel = MethodChannel(
-            flutterEngine.dartExecutor.binaryMessenger,
-            channelTag
-        )
-        initFlutterChannel(flutterMethodChannel!!)
+        val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelTag)
+        activityChannel = channel
+        flutterMethodChannel = channel
+        initFlutterChannel(channel)
         thread {
             try {
                 setCodecInfo()
             } catch (e: Exception) {
                 Log.e("MainActivity", "Failed to setCodecInfo: ${e.message}", e)
             }
+        }
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        setSessionOrientation("system")
+        activityChannel?.setMethodCallHandler(null)
+        if (flutterMethodChannel === activityChannel) flutterMethodChannel = null
+        activityChannel = null
+        if (shouldDestroyEngineWithHost()) detachRendererObserver(flutterEngine.renderer)
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    // Flutter 3.24.5 registers an anonymous process observer per renderer
+    // without unregistering it at engine destruction. InputService can keep
+    // the process alive indefinitely. Remove only this engine's observer.
+    private fun detachRendererObserver(renderer: FlutterRenderer) {
+        val lifecycle = ProcessLifecycleOwner.get().lifecycle as? LifecycleRegistry ?: return
+        try {
+            val field = LifecycleRegistry::class.java.getDeclaredField("observerMap")
+            field.isAccessible = true
+            val entries = field.get(lifecycle) as? Iterable<*> ?: return
+            val observer = entries.firstNotNullOfOrNull { entry ->
+                val key = (entry as? Map.Entry<*, *>)?.key as? LifecycleObserver
+                    ?: return@firstNotNullOfOrNull null
+                if (key.javaClass.enclosingClass != FlutterRenderer::class.java) {
+                    return@firstNotNullOfOrNull null
+                }
+                val owner = key.javaClass.declaredFields.firstOrNull { it.type == FlutterRenderer::class.java }
+                    ?: return@firstNotNullOfOrNull null
+                owner.isAccessible = true
+                key.takeIf { owner.get(it) === renderer }
+            }
+            if (observer != null) lifecycle.removeObserver(observer)
+        } catch (e: ReflectiveOperationException) {
+            Log.w(logTag, "Flutter renderer observer cleanup unavailable", e)
+        } catch (e: SecurityException) {
+            Log.w(logTag, "Flutter renderer observer cleanup denied", e)
         }
     }
 
@@ -248,7 +291,8 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (_rdClipboardManager == null) {
-            _rdClipboardManager = RdClipboardManager(getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+            val clipboard = applicationContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            _rdClipboardManager = RdClipboardManager(clipboard)
             FFI.setClipboardManager(_rdClipboardManager!!)
         }
     }
@@ -285,11 +329,35 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    // The sensor variants respect either side of the phone even with
+    // auto-rotate disabled. Only this Activity changes, never system settings.
+    private fun setSessionOrientation(mode: String?): Boolean {
+        val target = when (mode) {
+            "landscape" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            "portrait" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            "system" -> orientationBeforeSession ?: return true
+            else -> return false
+        }
+        return try {
+            if (mode != "system" && Build.VERSION.SDK_INT >= 24 && isInMultiWindowMode) {
+                return false
+            }
+            val original = orientationBeforeSession ?: requestedOrientation
+            requestedOrientation = target
+            orientationBeforeSession = if (mode == "system") null else original
+            true
+        } catch (error: RuntimeException) {
+            Log.w(logTag, "Unable to change session orientation", error)
+            false
+        }
+    }
+
     private fun initFlutterChannel(flutterMethodChannel: MethodChannel) {
         flutterMethodChannel.setMethodCallHandler { call, result ->
             if (documentPicker.handle(call, result)) return@setMethodCallHandler
             // make sure result will be invoked, otherwise flutter will await forever
             when (call.method) {
+                "set_session_orientation" -> result.success(setSessionOrientation(call.arguments as? String))
                 "init_service" -> {
                     Intent(activity, MainService::class.java).also {
                         bindService(it, serviceConnection, Context.BIND_AUTO_CREATE)

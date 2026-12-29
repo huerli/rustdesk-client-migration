@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:auto_size_text/auto_size_text.dart';
 import 'package:debounce_throttle/debounce_throttle.dart';
 import 'package:flutter/material.dart';
@@ -434,8 +436,51 @@ class _DraggableState extends State<Draggable> {
     _lastBottomHeight = bottomHeight;
   }
 
+  // Fit the chat to the visible viewport without saving a temporary position
+  // when the keyboard opens or the device rotates.
+  Widget _buildAndroidChat(BuildContext context) {
+    return SafeArea(
+      child: Padding(
+        padding: MediaQuery.viewInsetsOf(context),
+        child: LayoutBuilder(builder: (context, bounds) {
+          final size =
+              bounds.loosen().constrain(Size(widget.width, widget.height));
+          Offset fit(Offset p) => Offset(
+                p.dx.clamp(0.0, bounds.maxWidth - size.width).toDouble(),
+                p.dy.clamp(0.0, bounds.maxHeight - size.height).toDouble(),
+              );
+
+          void drag(DragUpdateDetails details) {
+            final next = fit(fit(position) + details.delta);
+            setState(() => widget.position.update(next));
+            _chatModel?.setChatWindowPosition(next);
+          }
+
+          return Stack(children: [
+            Positioned.fromRect(
+              rect: fit(position) & size,
+              // On short landscape screens keep the composer at the bottom.
+              // Allow scrolling to the title above a five-line message.
+              child: SingleChildScrollView(
+                primary: false,
+                reverse: true,
+                child: SizedBox(
+                  height: math.max(size.height, math.min(widget.height, 232.0)),
+                  child: widget.builder(context, drag),
+                ),
+              ),
+            )
+          ]);
+        }),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (isAndroid && widget.checkKeyboard) {
+      return _buildAndroidChat(context);
+    }
     if (widget.checkKeyboard) {
       checkKeyboard();
     }

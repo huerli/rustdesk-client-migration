@@ -158,8 +158,6 @@ class ServerModel with ChangeNotifier {
 
   List<Client> get clients => _clients;
 
-  final controller = ScrollController();
-
   WeakReference<FFI> parent;
 
   ServerModel(this.parent) {
@@ -603,7 +601,6 @@ class ServerModel with ChangeNotifier {
           hideCmWindow();
         }
       }
-      scrollToBottom();
       notifyListeners();
       if (isAndroid && !client.authorized) showLoginDialog(client);
       if (isAndroid) androidUpdatekeepScreenOn();
@@ -707,15 +704,6 @@ class ServerModel with ChangeNotifier {
         onCancel: cancel,
       );
     }, tag: getLoginDialogTag(client.id));
-  }
-
-  scrollToBottom() {
-    if (isDesktop) return;
-    Future.delayed(Duration(milliseconds: 200), () {
-      controller.animateTo(controller.position.maxScrollExtent,
-          duration: Duration(milliseconds: 200),
-          curve: Curves.fastLinearToSlowEaseIn);
-    });
   }
 
   void sendLoginResponse(Client client, bool res) async {

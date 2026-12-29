@@ -3167,7 +3167,12 @@ pub mod server_side {
                 crate::read_custom_client(&custom_client_config);
             }
         }
-        std::thread::spawn(move || start_server(true));
+        // The mediator and direct listeners live for the entire process.
+        // Android can recreate MainService while InputService is still alive.
+        static SERVER: std::sync::Once = std::sync::Once::new();
+        SERVER.call_once(|| {
+            std::thread::spawn(|| start_server(true));
+        });
     }
 
     #[no_mangle]

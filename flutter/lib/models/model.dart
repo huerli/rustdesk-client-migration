@@ -2322,6 +2322,7 @@ class CanvasModel with ChangeNotifier {
   bool _locked = false;
   double _devicePixelRatio = 1.0;
   Size _size = Size.zero;
+  Size? androidViewport;
   // the tabbar over the image
   // double tabBarHeight = 0.0;
   // the window border's width
@@ -2414,6 +2415,12 @@ class CanvasModel with ChangeNotifier {
 
   Size getSize() {
     final mediaData = MediaQueryData.fromView(ui.window);
+    // The Android Scaffold already excludes its toolbar and the SafeArea.
+    // Keep the original keyboard path for key help and focus restoration.
+    final viewport = androidViewport;
+    if (isAndroid && viewport != null && mediaData.viewInsets.bottom == 0) {
+      return viewport;
+    }
     final size = mediaData.size;
     // If minimized, w or h may be negative here.
     double w = size.width - leftToEdge - rightToEdge;
@@ -2848,6 +2855,7 @@ class CanvasModel with ChangeNotifier {
     _y = 0;
     _scale = 1.0;
     _locked = false;
+    androidViewport = null;
     _lastViewStyle = ViewStyle.defaultViewStyle();
     _timerMobileFocusCanvasCursor?.cancel();
     _timerMobileRestoreCanvasOffset?.cancel();

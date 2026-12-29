@@ -909,5 +909,13 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Optional, leave blank for ID-only P2P", ""),
         ("Enable symmetric NAT hole punching", ""),
         ("ipv4-sym-punch-tip", ""),
+        ("Orientation", "Tájolás"),
+        ("Screen orientation", "Képernyő tájolása"),
+        ("Landscape", "Fekvő"),
+        ("Portrait", "Álló"),
+        ("This session only. Landscape by default.", "Csak ebben a munkamenetben. Alapértelmezés szerint fekvő."),
+        ("Use system rotation settings", "A rendszer elforgatási beállításainak használata"),
+        ("Ignore rotation lock", "Az elforgatás zárolásának figyelmen kívül hagyása"),
+        ("Screen rotation is unavailable in this window", "Ebben az ablakban nem forgatható el a képernyő"),
     ].iter().cloned().collect();
 }

@@ -909,5 +909,13 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Optional, leave blank for ID-only P2P", ""),
         ("Enable symmetric NAT hole punching", ""),
         ("ipv4-sym-punch-tip", ""),
+        ("Orientation", "Προσανατολισμός"),
+        ("Screen orientation", "Προσανατολισμός οθόνης"),
+        ("Landscape", "Οριζόντιος"),
+        ("Portrait", "Κατακόρυφος"),
+        ("This session only. Landscape by default.", "Μόνο για αυτή τη συνεδρία. Προεπιλογή ο οριζόντιος προσανατολισμός."),
+        ("Use system rotation settings", "Χρήση ρυθμίσεων περιστροφής του συστήματος"),
+        ("Ignore rotation lock", "Παράβλεψη κλειδώματος περιστροφής"),
+        ("Screen rotation is unavailable in this window", "Η περιστροφή οθόνης δεν είναι διαθέσιμη σε αυτό το παράθυρο"),
     ].iter().cloned().collect();
 }

@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:bot_toast/bot_toast.dart';
 import 'package:desktop_multi_window/desktop_multi_window.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind, PointerEvent;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common/widgets/overlay.dart';
@@ -37,9 +38,26 @@ int? kWindowId;
 WindowType? kWindowType;
 late List<String> kBootArgs;
 
+// Android accessibility gestures can report the maximum contact size.
+// Normalize the original event before hit testing. Replaying a second
+// pointer turns a single tap into a two-finger gesture on the remote canvas.
+class _AndroidBinding extends WidgetsFlutterBinding {
+  @override
+  void handlePointerEvent(PointerEvent event) {
+    if (event.kind == PointerDeviceKind.touch && event.size == 1) {
+      event = event.copyWith(size: 0.1);
+    }
+    super.handlePointerEvent(event);
+  }
+}
+
 Future<void> main(List<String> args) async {
   earlyAssert();
-  WidgetsFlutterBinding.ensureInitialized();
+  if (isAndroid) {
+    _AndroidBinding();
+  } else {
+    WidgetsFlutterBinding.ensureInitialized();
+  }
 
   debugPrint("launch args: $args");
   kBootArgs = List.from(args);
@@ -578,13 +596,11 @@ class _AppState extends State<App> with WidgetsBindingObserver {
             BotToastNavigatorObserver(),
           ],
           builder: isAndroid
-              ? (context, child) => AccessibilityListener(
-                    child: MediaQuery(
-                      data: MediaQuery.of(context).copyWith(
-                        textScaler: TextScaler.linear(1.0),
-                      ),
-                      child: child ?? Container(),
+              ? (context, child) => MediaQuery(
+                    data: MediaQuery.of(context).copyWith(
+                      textScaler: TextScaler.linear(1.0),
                     ),
+                    child: child ?? Container(),
                   )
               : (context, child) {
                   child = _keepScaleBuilder(context, child);

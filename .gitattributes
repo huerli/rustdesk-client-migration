@@ -3,3 +3,5 @@ res/DEBIAN/* text eol=lf
 res/*.service text eol=lf
 res/*.desktop text eol=lf
 *.sh text eol=lf
+res/vcpkg/**/*.patch text eol=lf
+res/vcpkg/**/*.diff text eol=lf

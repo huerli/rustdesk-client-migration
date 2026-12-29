@@ -21,6 +21,7 @@ import android.view.WindowManager
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat.getSystemService
 import com.hjq.permissions.Permission
+import com.hjq.permissions.OnPermissionCallback
 import com.hjq.permissions.XXPermissions
 import ffi.FFI
 import java.nio.ByteBuffer
@@ -80,18 +81,27 @@ fun isSupportVoiceCall(): Boolean {
 }
 
 fun requestPermission(context: Context, type: String) {
+    fun reply(granted: Boolean) {
+        Handler(Looper.getMainLooper()).post {
+            MainActivity.flutterMethodChannel?.invokeMethod(
+                "on_android_permission_result",
+                mapOf("type" to type, "result" to granted)
+            )
+        }
+    }
+
     XXPermissions.with(context)
         .permission(type)
-        .request { _, all ->
-            if (all) {
-                Handler(Looper.getMainLooper()).post {
-                    MainActivity.flutterMethodChannel?.invokeMethod(
-                        "on_android_permission_result",
-                        mapOf("type" to type, "result" to all)
-                    )
-                }
+        .request(object : OnPermissionCallback {
+            override fun onGranted(permissions: List<String>, all: Boolean) {
+                if (all) reply(true)
             }
-        }
+
+            override fun onDenied(permissions: List<String>, never: Boolean) {
+                // Returning from Settings without granting must also finish the request.
+                reply(false)
+            }
+        })
 }
 
 fun startAction(context: Context, action: String) {

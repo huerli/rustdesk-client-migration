@@ -909,5 +909,13 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Optional, leave blank for ID-only P2P", ""),
         ("Enable symmetric NAT hole punching", ""),
         ("ipv4-sym-punch-tip", ""),
+        ("Orientation", "Orientation"),
+        ("Screen orientation", "Orientation de l’écran"),
+        ("Landscape", "Paysage"),
+        ("Portrait", "Portrait"),
+        ("This session only. Landscape by default.", "Pour cette session uniquement. Paysage par défaut."),
+        ("Use system rotation settings", "Utiliser les paramètres de rotation du système"),
+        ("Ignore rotation lock", "Ignorer le verrouillage de la rotation"),
+        ("Screen rotation is unavailable in this window", "La rotation de l’écran est indisponible dans cette fenêtre"),
     ].iter().cloned().collect();
 }

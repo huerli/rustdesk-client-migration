@@ -909,5 +909,13 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Optional, leave blank for ID-only P2P", ""),
         ("Enable symmetric NAT hole punching", ""),
         ("ipv4-sym-punch-tip", ""),
+        ("Orientation", "Orientiĝo"),
+        ("Screen orientation", "Orientiĝo de la ekrano"),
+        ("Landscape", "Horizontala"),
+        ("Portrait", "Vertikala"),
+        ("This session only. Landscape by default.", "Nur por ĉi tiu seanco. Defaŭlte horizontala."),
+        ("Use system rotation settings", "Uzi la sistemajn agordojn pri turnado"),
+        ("Ignore rotation lock", "Ignori la ŝloson de turnado"),
+        ("Screen rotation is unavailable in this window", "La ekrano ne povas turniĝi en ĉi tiu fenestro"),
     ].iter().cloned().collect();
 }

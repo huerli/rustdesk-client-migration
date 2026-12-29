@@ -45,8 +45,15 @@ class RawKeyFocusScope extends StatelessWidget {
                 : null,
             onKeyEvent: useRawKeyEvents
                 ? null
-                : (FocusNode node, KeyEvent event) =>
-                    inputModel.handleKeyEvent(event),
+                : (FocusNode node, KeyEvent event) {
+                    // Android redispatches unhandled Back to the local route.
+                    // Forwarding it to the peer would bypass the page's PopScope.
+                    if (isAndroid &&
+                        event.logicalKey == LogicalKeyboardKey.goBack) {
+                      return KeyEventResult.ignored;
+                    }
+                    return inputModel.handleKeyEvent(event);
+                  },
             child: child));
   }
 }
@@ -57,6 +64,21 @@ class RawKeyFocusScope extends StatelessWidget {
 bool isSpecialHoldDragActive = false;
 // Cache the last focal point to calculate deltas in special hold-drag mode.
 Offset _lastSpecialHoldDragFocalPoint = Offset.zero;
+
+// A second finger on the canvas is part of a multi-touch gesture. Android
+// must not also send a left click when Flutter releases the first pointer.
+class _CanvasTapGestureRecognizer extends TapGestureRecognizer {
+  @override
+  void addAllowedPointer(PointerDownEvent event) {
+    if (isAndroid &&
+        event.kind == PointerDeviceKind.touch &&
+        state == GestureRecognizerState.possible) {
+      resolve(GestureDisposition.rejected);
+      return;
+    }
+    super.addAllowedPointer(event);
+  }
+}
 
 class RawTouchGestureDetectorRegion extends StatefulWidget {
   final Widget child;
@@ -533,9 +555,9 @@ class _RawTouchGestureDetectorRegionState
   makeGestures(BuildContext context) {
     return <Type, GestureRecognizerFactory>{
       // Official
-      TapGestureRecognizer:
-          GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
-              () => TapGestureRecognizer(), (instance) {
+      _CanvasTapGestureRecognizer:
+          GestureRecognizerFactoryWithHandlers<_CanvasTapGestureRecognizer>(
+              () => _CanvasTapGestureRecognizer(), (instance) {
         instance
           ..onTapDown = onTapDown
           ..onTapUp = onTapUp

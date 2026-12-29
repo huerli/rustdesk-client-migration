@@ -1375,12 +1375,62 @@ class InputModel {
     inputKey(label, down: down, press: press ?? false);
   }
 
+  // The bridge can dispatch concurrent calls on different workers. Keep
+  // Android legacy keys and IME text in the order the controller sent them.
+  late Future<void> _androidKeyTail = Future<void>.value();
+
+  void _enqueueAndroidKey(Future<void> Function() send) {
+    // Mobile reuses the FFI and session id. clear() replaces the peer info.
+    final peer = parent.target?.ffiModel.pi;
+    _androidKeyTail = _androidKeyTail.then((_) async {
+      final ffi = parent.target;
+      if (ffi == null ||
+          ffi.closed ||
+          !identical(ffi.ffiModel.pi, peer) ||
+          !ffi.ffiModel.keyboard ||
+          ffi.ffiModel.viewOnly ||
+          isViewCamera) {
+        return;
+      }
+      try {
+        await send();
+      } catch (error) {
+        debugPrint('Android keyboard input failed: ${error.runtimeType}');
+      }
+    });
+  }
+
+  void inputString(String value) {
+    if (isAndroid && peerPlatform == kPeerPlatformAndroid) {
+      _enqueueAndroidKey(
+          () => bind.sessionInputString(sessionId: sessionId, value: value));
+      return;
+    }
+    bind.sessionInputString(sessionId: sessionId, value: value);
+  }
+
   /// Send key stroke event.
   /// [down] indicates the key's state(down or up).
   /// [press] indicates a click event(down and up).
   void inputKey(String name, {bool? down, bool? press}) {
     if (!keyboardPerm) return;
     if (isViewCamera) return;
+    if (isAndroid && peerPlatform == kPeerPlatformAndroid) {
+      final alt = this.alt;
+      final ctrl = this.ctrl;
+      final shift = this.shift;
+      final command = this.command;
+      _enqueueAndroidKey(() => bind.sessionInputKey(
+          sessionId: sessionId,
+          name: name,
+          down: down ?? false,
+          press: press ?? true,
+          alt: alt,
+          ctrl: ctrl,
+          shift: shift,
+          command: command));
+      return;
+    }
     bind.sessionInputKey(
         sessionId: sessionId,
         name: name,

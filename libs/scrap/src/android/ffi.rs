@@ -180,17 +180,20 @@ pub extern "system" fn Java_ffi_FFI_setFrameRawEnable(
 #[no_mangle]
 pub extern "system" fn Java_ffi_FFI_init(env: JNIEnv, _class: JClass, ctx: JObject) {
     log::debug!("MainService init from java");
-    if let Ok(jvm) = env.get_java_vm() {
-        let java_vm = jvm.get_java_vm_pointer() as *mut c_void;
-        let mut jvm_lock = JVM.write().unwrap();
-        if jvm_lock.is_none() {
-            *jvm_lock = Some(jvm);
+    if let Ok(context) = env.new_global_ref(ctx) {
+        if let Ok(mut active) = MAIN_SERVICE_CTX.write() {
+            *active = Some(context);
         }
-        drop(jvm_lock);
-        if let Ok(context) = env.new_global_ref(ctx) {
-            let context_jobject = context.as_obj().as_raw() as *mut c_void;
-            *MAIN_SERVICE_CTX.write().unwrap() = Some(context);
-            init_ndk_context(java_vm, context_jobject);
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_ffi_FFI_releaseService(env: JNIEnv, _class: JClass, ctx: JObject) {
+    if let Ok(mut active) = MAIN_SERVICE_CTX.write() {
+        if let Some(service) = active.as_ref() {
+            if env.is_same_object(service.as_obj(), &ctx).unwrap_or(false) {
+                *active = None;
+            }
         }
     }
 }
@@ -310,14 +313,9 @@ pub fn call_main_service_key_event(data: &[u8]) -> JniResult<()> {
         MAIN_SERVICE_CTX.read().unwrap().as_ref(),
     ) {
         let mut env = jvm.attach_current_thread_as_daemon()?;
-        let data = env.byte_array_from_slice(data)?;
-
-        env.call_method(
-            ctx,
-            "rustKeyEventInput",
-            "([B)V",
-            &[JValue::Object(&JObject::from(data))],
-        )?;
+        // Daemon threads can handle many keystrokes before detaching.
+        let data = env.auto_local(JObject::from(env.byte_array_from_slice(data)?));
+        env.call_method(ctx, "rustKeyEventInput", "([B)V", &[JValue::Object(&data)])?;
         return Ok(());
     } else {
         return Err(JniError::ThrowFailed(-1));
@@ -429,13 +427,8 @@ pub fn call_main_service_set_by_name(
     }
 }
 
-// Difference between MainService, MainActivity, JNI_OnLoad:
-//  jvm is the same, ctx is different and ctx of JNI_OnLoad is null.
-//  cpal: all three works
-//  Service(GetByName, ...): only ctx from MainService works, so use 2 init context functions
-// On app start: JNI_OnLoad or MainActivity init context
-// On service start first time: MainService replace the context
-
+// JNI_OnLoad provides the VM. MainApplication supplies the process-lifetime
+// context. Never hand the NDK a reference owned by a restartable service.
 fn init_ndk_context(java_vm: *mut c_void, context_jobject: *mut c_void) {
     let mut lock = NDK_CONTEXT_INITED.lock().unwrap();
     if *lock {
@@ -495,6 +488,7 @@ pub extern "system" fn Java_ffi_FFI_onAppStart(mut env: JNIEnv, _class: JClass, 
             let context_jobject = context.as_obj().as_raw() as *mut c_void;
             *APPLICATION_CONTEXT.write().unwrap() = Some(context);
             *JVM.write().unwrap() = Some(jvm);
+            init_ndk_context(java_vm, context_jobject);
             if let Err(error) = base::fs::android::initialize(call_document_storage) {
                 log::error!("Unable to initialize document storage: {}", error);
             }

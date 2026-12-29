@@ -909,5 +909,13 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Optional, leave blank for ID-only P2P", "選填，留空則僅透過 ID 伺服器直連/打洞"),
         ("Enable symmetric NAT hole punching", "啟用對稱型 NAT 增強打洞"),
         ("ipv4-sym-punch-tip", "針對手機熱點等隨機對稱型 NAT 啟用多套接字生日打洞（支援自動熔斷冷卻）。若所在路由器或企業防火牆對 UDP 突發探測敏感，可關閉此項。"),
+        ("Orientation", "方向"),
+        ("Screen orientation", "螢幕方向"),
+        ("Landscape", "橫向"),
+        ("Portrait", "直向"),
+        ("This session only. Landscape by default.", "僅限本次連線，預設為橫向"),
+        ("Use system rotation settings", "使用系統旋轉設定"),
+        ("Ignore rotation lock", "不受旋轉鎖定影響"),
+        ("Screen rotation is unavailable in this window", "此視窗不支援旋轉螢幕"),
     ].iter().cloned().collect();
 }

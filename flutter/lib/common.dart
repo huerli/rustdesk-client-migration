@@ -12,6 +12,7 @@ import 'package:flutter_hbb/common/formatter/id_formatter.dart';
 import 'package:flutter_hbb/desktop/widgets/refresh_wrapper.dart';
 import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';
 import 'package:flutter_hbb/main.dart';
+import 'package:flutter_hbb/mobile/widgets/android_session_toolbar.dart';
 import 'package:flutter_hbb/models/peer_model.dart';
 import 'package:flutter_hbb/models/peer_tab_model.dart';
 import 'package:flutter_hbb/models/state_model.dart';
@@ -1225,6 +1226,11 @@ class OverlayDialogManager {
 
   void resetMobileActionsOverlay({FFI? ffi}) {
     if (_mobileActionsOverlayEntry == null) return;
+    if (isAndroid) {
+      // Recalculate bounds in place so rotation keeps the controls below chat.
+      _mobileActionsOverlayEntry!.markNeedsBuild();
+      return;
+    }
     hideMobileActionsOverlay();
     showMobileActionsOverlay(ffi: ffi);
   }
@@ -1281,10 +1287,10 @@ makeMobileActionsOverlayEntry(VoidCallback? onHide, {FFI? ffi}) {
 
     if (draggablePositions.mobileActions.isInvalid()) {
       draggablePositions.mobileActions.update(computeOverlayPosition());
-    } else {
+    } else if (!isAndroid) {
       draggablePositions.mobileActions.tryAdjust(overlayW, overlayH, scale);
     }
-    return DraggableMobileActions(
+    final actions = DraggableMobileActions(
       scale: scale,
       position: draggablePositions.mobileActions,
       width: overlayW,
@@ -1294,6 +1300,20 @@ makeMobileActionsOverlayEntry(VoidCallback? onHide, {FFI? ffi}) {
       onRecentPressed: session.inputModel.onMobileApps,
       onHidePressed: onHide,
     );
+    if (!isAndroid) return actions;
+
+    // Keep both the stored position after rotation and subsequent drags
+    // above the session controls, even with large accessibility text.
+    final media = MediaQuery.of(context);
+    final reserved =
+        AndroidSessionToolbar.heightOf(context) + media.padding.bottom + 8;
+    final height = max(overlayH, media.size.height - reserved);
+    draggablePositions.mobileActions
+        .tryAdjust(overlayW, overlayH + reserved, 1);
+    return MediaQuery(
+      data: media.copyWith(size: Size(media.size.width, height)),
+      child: actions,
+    );
   }
 
   return OverlayEntry(builder: (context) {
@@ -1301,7 +1321,8 @@ makeMobileActionsOverlayEntry(VoidCallback? onHide, {FFI? ffi}) {
       final c = Provider.of<CanvasModel>(context);
       return makeMobileActions(context, c.scale * 2.0);
     } else {
-      return makeMobileActions(globalKey.currentContext!, 1.0);
+      return makeMobileActions(
+          isAndroid ? context : globalKey.currentContext!, 1.0);
     }
   });
 }
@@ -2085,52 +2106,6 @@ String readableFileSize(double size) {
   }
 }
 
-/// Flutter can't not catch PointerMoveEvent when size is 1
-/// This will happen in Android AccessibilityService Input
-/// android can't init dispatching size yet ,see: https://stackoverflow.com/questions/59960451/android-accessibility-dispatchgesture-is-it-possible-to-specify-pressure-for-a
-/// use this temporary solution until flutter or android fixes the bug
-class AccessibilityListener extends StatelessWidget {
-  final Widget? child;
-  static final offset = 100;
-
-  AccessibilityListener({this.child});
-
-  @override
-  Widget build(BuildContext context) {
-    return Listener(
-        onPointerDown: (evt) {
-          if (evt.size == 1) {
-            GestureBinding.instance.handlePointerEvent(PointerAddedEvent(
-                pointer: evt.pointer + offset, position: evt.position));
-            GestureBinding.instance.handlePointerEvent(PointerDownEvent(
-                pointer: evt.pointer + offset,
-                size: 0.1,
-                position: evt.position));
-          }
-        },
-        onPointerUp: (evt) {
-          if (evt.size == 1) {
-            GestureBinding.instance.handlePointerEvent(PointerUpEvent(
-                pointer: evt.pointer + offset,
-                size: 0.1,
-                position: evt.position));
-            GestureBinding.instance.handlePointerEvent(PointerRemovedEvent(
-                pointer: evt.pointer + offset, position: evt.position));
-          }
-        },
-        onPointerMove: (evt) {
-          if (evt.size == 1) {
-            GestureBinding.instance.handlePointerEvent(PointerMoveEvent(
-                pointer: evt.pointer + offset,
-                size: 0.1,
-                delta: evt.delta,
-                position: evt.position));
-          }
-        },
-        child: child);
-  }
-}
-
 class AndroidPermissionManager {
   static Completer<bool>? _completer;
   static Timer? _timer;
@@ -2178,11 +2153,12 @@ class AndroidPermissionManager {
   }
 
   static complete(String type, bool res) {
-    if (type != _current) {
-      res = false;
-    }
+    // A late Android callback must not resolve a different pending request.
+    if (type != _current || _completer?.isCompleted != false) return;
     _timer?.cancel();
-    _completer?.complete(res);
+    _timer = null;
+    _completer!.complete(res);
+    _completer = null;
     _current = "";
   }
 }

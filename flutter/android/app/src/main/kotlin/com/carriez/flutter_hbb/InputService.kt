@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.widget.EditText
 import android.view.accessibility.AccessibilityEvent
@@ -466,8 +467,6 @@ class InputService : AccessibilityService() {
         } else {
         }
 
-        Log.d(logTag, "onKeyEvent $keyEvent textToCommit:$textToCommit")
-
         var ke: KeyEventAndroid? = null
         if (Build.VERSION.SDK_INT < 33 || textToCommit == null) {
             ke = KeyEventConverter.toAndroidKeyEvent(keyEvent)
@@ -499,24 +498,112 @@ class InputService : AccessibilityService() {
                 }
             }
         } else {
-            val handler = Handler(Looper.getMainLooper())
-            handler.post {
-                ke?.let { event ->
-                    val possibleNodes = possibleAccessibiltyNodes()
-                    Log.d(logTag, "possibleNodes:$possibleNodes")
-                    for (item in possibleNodes) {
-                        val success = trySendKeyEvent(event, item, textToCommit)
-                        if (success) {
-                            if (keyEvent.getPress()) {
-                                val actionUpEvent = KeyEventAndroid(KeyEventAndroid.ACTION_UP, event.keyCode)
-                                trySendKeyEvent(actionUpEvent, item, textToCommit)
-                            }
-                            break
-                        }
+            val event = ke ?: return
+            legacyKeys.post {
+                if (ctx !== this) return@post
+                if (textToCommit == null && event.action == KeyEventAndroid.ACTION_UP) {
+                    // Rewriting the field on release can undo the preceding edit.
+                    fakeEditTextForTextStateCalculation?.onKeyUp(event.keyCode, event)
+                    return@post
+                }
+                if (textToCommit != null && pendingText?.append(textToCommit) == true) return@post
+                pendingText?.flush()
+                val nodes = possibleAccessibilityNodes()
+                try {
+                    for (node in nodes.distinct()) {
+                        if (trySendKeyEvent(event, node, textToCommit)) break
                     }
+                } finally {
+                    nodes.forEach { it.recycle() }
+                }
+                if (keyEvent.getPress() && textToCommit == null) {
+                    val up = KeyEventAndroid(KeyEventAndroid.ACTION_UP, event.keyCode)
+                    fakeEditTextForTextStateCalculation?.onKeyUp(event.keyCode, up)
                 }
             }
         }
+    }
+
+    // Before API 33 we edit whole fields. Accessibility may still report the
+    // previous value or cursor while the app formats the last change. Send
+    // the first edit immediately and combine fast follow-ups for that field.
+    private val legacyKeys = Handler(Looper.getMainLooper())
+    private var pendingText: TextBatch? = null
+
+    private inner class TextBatch(
+        node: AccessibilityNodeInfo,
+        private val event: KeyEventAndroid,
+        private val length: Int,
+        private val cursor: Int
+    ) : Runnable {
+        private val target: AccessibilityNodeInfo = AccessibilityNodeInfo.obtain(node)
+        private val value = StringBuilder()
+        private val firstCheck = SystemClock.uptimeMillis() + 100
+        private val deadline = firstCheck + 400
+
+        init {
+            // An idle batch owns one node for at most half a second.
+            legacyKeys.postAtTime(this, deadline)
+        }
+
+        fun append(text: String): Boolean {
+            val focus = findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            try {
+                if (focus != target) {
+                    cancel()
+                    return false
+                }
+                if (value.isEmpty()) {
+                    legacyKeys.removeCallbacks(this)
+                    legacyKeys.postAtTime(this, firstCheck)
+                }
+                value.append(text)
+                return true
+            } finally {
+                focus?.recycle()
+            }
+        }
+
+        override fun run() = flush(waitForCursor = true)
+
+        fun flush(waitForCursor: Boolean = false) {
+            if (value.isEmpty() || !MainService.isStart) {
+                cancel()
+                return
+            }
+            val focus = findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            try {
+                if (focus != target || !focus.refresh()) {
+                    cancel()
+                    return
+                }
+                // Formatting can add spaces. An append is ready when the
+                // caret has reached the new end, not the unformatted offset.
+                val size = focus.text?.length ?: 0
+                val expected = if (cursor == length) size else cursor
+                val ready = size >= length && focus.textSelectionStart == expected &&
+                    focus.textSelectionEnd == expected
+                if (waitForCursor && !ready && SystemClock.uptimeMillis() < deadline) {
+                    legacyKeys.postDelayed(this, 24)
+                    return
+                }
+                cancel()
+                trySendKeyEvent(event, focus, value.toString(), refreshed = true)
+            } finally {
+                focus?.recycle()
+            }
+        }
+
+        fun cancel() {
+            legacyKeys.removeCallbacks(this)
+            pendingText = null
+            target.recycle()
+        }
+    }
+
+    private fun clearLegacyInput() {
+        legacyKeys.removeCallbacksAndMessages(null)
+        pendingText?.cancel()
     }
 
     private fun tryHandleVolumeKeyEvent(event: KeyEventAndroid): Boolean {
@@ -556,16 +643,6 @@ class InputService : AccessibilityService() {
         return false
     }
 
-    private fun insertAccessibilityNode(list: LinkedList<AccessibilityNodeInfo>, node: AccessibilityNodeInfo) {
-        if (node == null) {
-            return
-        }
-        if (list.contains(node)) {
-            return
-        }
-        list.add(node)
-    }
-
     private fun findChildNode(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
         if (node == null) {
             return null
@@ -602,61 +679,32 @@ class InputService : AccessibilityService() {
         return null
     }
 
-    private fun possibleAccessibiltyNodes(): LinkedList<AccessibilityNodeInfo> {
-        val linkedList = LinkedList<AccessibilityNodeInfo>()
-        val latestList = LinkedList<AccessibilityNodeInfo>()
-
-        val focusInput = findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-        var focusAccessibilityInput = findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY)
-
-        val rootInActiveWindow = getRootInActiveWindow()
-
-        Log.d(logTag, "focusInput:$focusInput focusAccessibilityInput:$focusAccessibilityInput rootInActiveWindow:$rootInActiveWindow")
-
-        if (focusInput != null) {
-            if (focusInput.isFocusable() && focusInput.isEditable()) {
-                insertAccessibilityNode(linkedList, focusInput)
-            } else {
-                insertAccessibilityNode(latestList, focusInput)
-            }
+    private fun possibleAccessibilityNodes(): List<AccessibilityNodeInfo> {
+        // Equal nodes can be separate pooled objects. Keep each instance to
+        // recycle it once, even though only one edit per target is needed.
+        val nodes = mutableListOf<AccessibilityNodeInfo>()
+        fun add(node: AccessibilityNodeInfo?) {
+            if (node != null && nodes.none { it === node }) nodes.add(node)
         }
-
-        if (focusAccessibilityInput != null) {
-            if (focusAccessibilityInput.isFocusable() && focusAccessibilityInput.isEditable()) {
-                insertAccessibilityNode(linkedList, focusAccessibilityInput)
-            } else {
-                insertAccessibilityNode(latestList, focusAccessibilityInput)
-            }
-        }
-
-        val childFromFocusInput = findChildNode(focusInput)
-        Log.d(logTag, "childFromFocusInput:$childFromFocusInput")
-
-        if (childFromFocusInput != null) {
-            insertAccessibilityNode(linkedList, childFromFocusInput)
-        }
-
-        val childFromFocusAccessibilityInput = findChildNode(focusAccessibilityInput)
-        if (childFromFocusAccessibilityInput != null) {
-            insertAccessibilityNode(linkedList, childFromFocusAccessibilityInput)
-        }
-        Log.d(logTag, "childFromFocusAccessibilityInput:$childFromFocusAccessibilityInput")
-
-        if (rootInActiveWindow != null) {
-            insertAccessibilityNode(linkedList, rootInActiveWindow)
-        }
-
-        for (item in latestList) {
-            insertAccessibilityNode(linkedList, item)
-        }
-
-        return linkedList
+        val focus = listOfNotNull(
+            findFocus(AccessibilityNodeInfo.FOCUS_INPUT),
+            findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY)
+        )
+        val (editors, other) = focus.partition { it.isFocusable && it.isEditable }
+        editors.forEach { add(it) }
+        other.forEach { add(findChildNode(it)) }
+        add(rootInActiveWindow)
+        other.forEach { add(it) }
+        return nodes
     }
 
-    private fun trySendKeyEvent(event: KeyEventAndroid, node: AccessibilityNodeInfo, textToCommit: String?): Boolean {
-        node.refresh()
-        this.fakeEditTextForTextStateCalculation?.setSelection(0,0)
-        this.fakeEditTextForTextStateCalculation?.setText(null)
+    private fun trySendKeyEvent(
+        event: KeyEventAndroid, node: AccessibilityNodeInfo, textToCommit: String?,
+        refreshed: Boolean = false
+    ): Boolean {
+        if (!refreshed && !node.refresh()) return false
+        val edit = fakeEditTextForTextStateCalculation ?: return false
+        edit.setText(null)
 
         val text = node.getText()
         var isShowingHint = false
@@ -681,52 +729,43 @@ class InputService : AccessibilityService() {
 
         var success = false
 
-        Log.d(logTag, "existing text:$text textToCommit:$textToCommit textSelectionStart:$textSelectionStart textSelectionEnd:$textSelectionEnd")
-
         if (textToCommit != null) {
-            if ((textSelectionStart == -1) || (textSelectionEnd == -1)) {
-                val newText = textToCommit
-                this.fakeEditTextForTextStateCalculation?.setText(newText)
+            // Empty Flutter fields can report null text with a valid cursor at zero.
+            var insertCursor: Int? = null
+            val emptyField = isShowingHint ||
+                (text == null && textSelectionStart == 0 && textSelectionEnd == 0)
+            if (emptyField || textSelectionStart == -1 || textSelectionEnd == -1) {
+                edit.setText(textToCommit)
                 success = updateTextForAccessibilityNode(node)
             } else if (text != null) {
-                this.fakeEditTextForTextStateCalculation?.setText(text)
-                this.fakeEditTextForTextStateCalculation?.setSelection(
-                    textSelectionStart,
-                    textSelectionEnd
-                )
-                this.fakeEditTextForTextStateCalculation?.text?.insert(textSelectionStart, textToCommit)
-                success = updateTextAndSelectionForAccessibiltyNode(node)
+                val updated = text.replaceRange(textSelectionStart, textSelectionEnd, textToCommit)
+                edit.setText(updated)
+                // ACTION_SET_TEXT places the caret at the end. A formatter can
+                // change that offset, for example when grouping a remote ID.
+                success = if (textSelectionEnd == text.length) {
+                    updateTextForAccessibilityNode(node)
+                } else {
+                    insertCursor = textSelectionStart + textToCommit.length
+                    edit.setSelection(insertCursor)
+                    updateTextAndSelectionForAccessibiltyNode(node)
+                }
+            }
+            if (success) {
+                pendingText = TextBatch(node, event, edit.length(), insertCursor ?: edit.length())
             }
         } else {
-            if (isShowingHint) {
-                this.fakeEditTextForTextStateCalculation?.setText(null)
-            } else {
-                this.fakeEditTextForTextStateCalculation?.setText(text)
-            }
-            if (textSelectionStart != -1 && textSelectionEnd != -1) {
-                Log.d(logTag, "setting selection $textSelectionStart $textSelectionEnd")
-                this.fakeEditTextForTextStateCalculation?.setSelection(
-                    textSelectionStart,
-                    textSelectionEnd
-                )
+            pendingText?.cancel()
+            if (!isShowingHint) edit.setText(text)
+            if (textSelectionStart in 0..edit.length() && textSelectionEnd in 0..edit.length()) {
+                edit.setSelection(textSelectionStart, textSelectionEnd)
             }
 
-            this.fakeEditTextForTextStateCalculation?.let {
-                // This is essential to make sure layout object is created. OnKeyDown may not work if layout is not created.
-                val rect = Rect()
-                node.getBoundsInScreen(rect)
-
-                it.layout(rect.left, rect.top, rect.right, rect.bottom)
-                it.onPreDraw()
-                if (event.action == KeyEventAndroid.ACTION_DOWN) {
-                    val succ = it.onKeyDown(event.getKeyCode(), event)
-                    Log.d(logTag, "onKeyDown $succ")
-                } else if (event.action == KeyEventAndroid.ACTION_UP) {
-                    val success = it.onKeyUp(event.getKeyCode(), event)
-                    Log.d(logTag, "keyup $success")
-                } else {}
-            }
-
+            // onKeyDown needs a layout even though the editor is off screen.
+            val rect = Rect()
+            node.getBoundsInScreen(rect)
+            edit.layout(rect.left, rect.top, rect.right, rect.bottom)
+            edit.onPreDraw()
+            if (event.action == KeyEventAndroid.ACTION_DOWN) edit.onKeyDown(event.keyCode, event)
             success = updateTextAndSelectionForAccessibiltyNode(node)
         }
         return success
@@ -746,7 +785,7 @@ class InputService : AccessibilityService() {
     }
 
     fun updateTextAndSelectionForAccessibiltyNode(node: AccessibilityNodeInfo): Boolean {
-        var success = updateTextForAccessibilityNode(node)
+        val success = updateTextForAccessibilityNode(node)
 
         if (success) {
             val selectionStart = this.fakeEditTextForTextStateCalculation?.selectionStart
@@ -762,8 +801,9 @@ class InputService : AccessibilityService() {
                     AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT,
                     selectionEnd
                 )
-                success = node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, arguments)
-                Log.d(logTag, "Update selection to $selectionStart $selectionEnd success:$success")
+                // The text was accepted even if the caret cannot be moved.
+                // Do not repeat the same edit on the next candidate field.
+                node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, arguments)
             }
         }
 
@@ -795,6 +835,7 @@ class InputService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        clearLegacyInput()
         ctx = null
         // Keep this fallback even though onUnbind usually notifies first.
         notifyInputState()
@@ -802,6 +843,7 @@ class InputService : AccessibilityService() {
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
+        clearLegacyInput()
         ctx = null
         notifyInputState()
         return super.onUnbind(intent)

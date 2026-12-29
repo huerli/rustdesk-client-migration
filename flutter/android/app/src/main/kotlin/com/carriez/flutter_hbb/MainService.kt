@@ -205,8 +205,6 @@ class MainService : Service() {
     private val useVP9 = false
     private val binder = LocalBinder()
 
-    private var reuseVirtualDisplay = Build.VERSION.SDK_INT > 33
-
     // video
     private var mediaProjection: MediaProjection? = null
     private var mediaProjectionCallback: MediaProjection.Callback? = null
@@ -238,7 +236,7 @@ class MainService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        Log.d(logTag,"MainService onCreate, sdk int:${Build.VERSION.SDK_INT} reuseVirtualDisplay:$reuseVirtualDisplay")
+        Log.d(logTag,"MainService onCreate, sdk int:${Build.VERSION.SDK_INT}")
         FFI.init(this)
         HandlerThread("Service", Process.THREAD_PRIORITY_BACKGROUND).apply {
             start()
@@ -260,6 +258,12 @@ class MainService : Service() {
     }
 
     override fun onDestroy() {
+        // InputService can keep the process alive after the capture service is gone.
+        FFI.releaseService(this)
+        serviceHandler?.removeCallbacksAndMessages(null)
+        serviceLooper?.quitSafely()
+        serviceHandler = null
+        serviceLooper = null
         checkMediaPermission()
         stopService(Intent(this, FloatingWindowService::class.java))
         super.onDestroy()
@@ -636,15 +640,10 @@ class MainService : Service() {
         FFI.setFrameRawEnable("video",false)
         _isStart = false
         MainActivity.rdClipboardManager?.setCaptureStarted(_isStart)
-        // release video
-        if (reuseVirtualDisplay) {
-            // The virtual display video projection can be paused by calling `setSurface(null)`.
-            // https://developer.android.com/reference/android/hardware/display/VirtualDisplay.Callback
-            // https://learn.microsoft.com/en-us/dotnet/api/android.hardware.display.virtualdisplay.callback.onpaused?view=net-android-34.0
-            virtualDisplay?.setSurface(null)
-        } else {
-            virtualDisplay?.release()
-        }
+        // Keep one display per projection. Older Android versions retain a
+        // Binder callback for each new display, even after display.release().
+        // Detach the surface before closing the reader to stop delivering frames.
+        virtualDisplay?.setSurface(null)
         // surface needs to be release after `imageReader.close()` to imageReader access released surface
         // https://github.com/rustdesk/rustdesk/issues/4118#issuecomment-1515666629
         imageReader?.close()
@@ -654,13 +653,11 @@ class MainService : Service() {
             it.stop()
             it.release()
         }
-        if (!reuseVirtualDisplay) {
-            virtualDisplay = null
-        }
         videoEncoder = null
         // surface needs to be release after `imageReader.close()` to imageReader access released surface
         // https://github.com/rustdesk/rustdesk/issues/4118#issuecomment-1515666629
         surface?.release()
+        surface = null
 
         // release audio
         stopMicrophoneCapture {
@@ -677,10 +674,8 @@ class MainService : Service() {
 
         stopCapture()
 
-        if (reuseVirtualDisplay) {
-            virtualDisplay?.release()
-            virtualDisplay = null
-        }
+        virtualDisplay?.release()
+        virtualDisplay = null
 
         releaseMediaProjection()
         mediaProjectionForegroundService = false

@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:bot_toast/bot_toast.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_hbb/common/formatter/id_formatter.dart';
 import 'package:flutter_hbb/common/shared_state.dart';
 import 'package:flutter_hbb/common/widgets/setting_widgets.dart';
 import 'package:flutter_hbb/consts.dart';
@@ -23,12 +24,39 @@ import '../../models/model.dart';
 import '../../models/platform_model.dart';
 import 'address_book.dart';
 
-void clientClose(SessionID sessionId, FFI ffi) async {
+void clientClose(SessionID sessionId, FFI ffi, {String? peerId}) async {
   if (allowAskForNoteAtEndOfConnection(ffi, true)) {
     if (await showConnEndAuditDialogCloseCanceled(ffi: ffi)) {
       return;
     }
     closeConnection();
+  } else if (isAndroid && peerId != null && ffi.ffiModel.pi.isSet.isTrue) {
+    final name = ffi.ffiModel.pi.hostname.trim();
+    // A direct connection can carry extra query parameters. Only show the ID.
+    final id = formatID(peerId.split('?').first);
+    final confirmed = await ffi.dialogManager.show<bool>(
+      (_, close, context) => CustomAlertDialog(
+        title: Text(translate('Are you sure to close the connection?')),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (name.isNotEmpty)
+              Text(name, maxLines: 2, overflow: TextOverflow.ellipsis),
+            Text(id, textDirection: TextDirection.ltr),
+          ],
+        ),
+        actions: [
+          dialogButton('Cancel', onPressed: close),
+          dialogButton('Disconnect',
+              onPressed: () => close(true),
+              style: TextStyle(color: Theme.of(context).colorScheme.error)),
+        ],
+        onCancel: close,
+      ),
+      backDismiss: true,
+    );
+    if (confirmed == true && ffi.sessionId == sessionId) closeConnection();
   } else {
     msgBox(sessionId, 'info', 'Close', 'Are you sure to close the connection?',
         '', ffi.dialogManager);
