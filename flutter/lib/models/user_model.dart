@@ -1,8 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:bot_toast/bot_toast.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_hbb/common/hbbs/hbbs.dart';
 import 'package:flutter_hbb/models/ab_model.dart';
 import 'package:get/get.dart';
@@ -97,7 +96,7 @@ class UserModel {
       }
 
       final user = UserPayload.fromJson(data);
-      _parseAndUpdateUser(user);
+      await _parseAndUpdateUser(user);
     } catch (e) {
       debugPrint('Failed to refreshCurrentUser: $e');
       // Surface failures in the address book / group tabs, which offer a
@@ -147,15 +146,16 @@ class UserModel {
     avatar.value = '';
   }
 
-  _parseAndUpdateUser(UserPayload user) {
+  Future<void> _parseAndUpdateUser(UserPayload user) async {
     userName.value = user.name;
     displayName.value = user.displayName;
     avatar.value = user.avatar;
     isAdmin.value = user.isAdmin;
-    bind.mainSetLocalOption(key: 'user_info', value: jsonEncode(user));
+    await bind.mainSetLocalOption(key: 'user_info', value: jsonEncode(user));
     if (isWeb) {
       // ugly here, tmp solution
-      bind.mainSetLocalOption(key: 'verifier', value: user.verifier ?? '');
+      await bind.mainSetLocalOption(
+          key: 'verifier', value: user.verifier ?? '');
     }
   }
 
@@ -192,10 +192,8 @@ class UserModel {
   /// throw [RequestException]
   Future<LoginResponse> login(LoginRequest loginRequest,
       {String? apiServer}) async {
-    final override =
-        (apiServer ?? '').trim().replaceFirst(RegExp(r'/+$'), '');
-    final url =
-        override.isNotEmpty ? override : await bind.mainGetApiServer();
+    final override = (apiServer ?? '').trim().replaceFirst(RegExp(r'/+$'), '');
+    final url = override.isNotEmpty ? override : await bind.mainGetApiServer();
     final resp = await http.post(Uri.parse('$url/api/login'),
         body: jsonEncode(loginRequest.toJson()));
 
@@ -203,10 +201,9 @@ class UserModel {
     try {
       body = jsonDecode(decode_http_response(resp));
     } catch (e) {
-      debugPrint("login: jsonDecode resp body failed: ${e.toString()}");
-      if (resp.statusCode != 200) {
-        BotToast.showText(
-            contentColor: Colors.red, text: 'HTTP ${resp.statusCode}');
+      debugPrint("Failed to decode login response");
+      if (resp.statusCode == 401 || resp.statusCode == 403) {
+        throw RequestException(resp.statusCode, 'Wrong credentials');
       }
       rethrow;
     }
@@ -217,7 +214,25 @@ class UserModel {
       throw RequestException(0, body['error']);
     }
 
-    return getLoginResponseFromAuthBody(body);
+    // Wait for the login dialog to verify and persist the API origin before
+    // publishing this account to the device list or other observers.
+    return LoginResponse.fromJson(body);
+  }
+
+  Future<void> storeLogin(LoginResponse response) async {
+    final token = response.access_token;
+    if (response.type != HttpType.kAuthResTypeToken ||
+        token == null ||
+        token.isEmpty) {
+      throw const FormatException('Invalid login response');
+    }
+    await bind.mainSetLocalOption(key: 'access_token', value: token);
+    final user = response.user;
+    if (user != null) {
+      await _parseAndUpdateUser(user);
+    } else {
+      refreshCurrentUser();
+    }
   }
 
   LoginResponse getLoginResponseFromAuthBody(Map<String, dynamic> body) {
@@ -232,7 +247,7 @@ class UserModel {
     final isLogInDone = loginResponse.type == HttpType.kAuthResTypeToken &&
         loginResponse.access_token != null;
     if (isLogInDone && loginResponse.user != null) {
-      _parseAndUpdateUser(loginResponse.user!);
+      unawaited(_parseAndUpdateUser(loginResponse.user!));
     }
 
     return loginResponse;
@@ -241,11 +256,10 @@ class UserModel {
   /// Throws on network failures, non-success responses, and invalid response
   /// data. Returns an empty list when no API server is configured or a
   /// successful response contains no third-party login options.
-  static Future<List<dynamic>> queryOidcLoginOptions({String? apiServer}) async {
-    final override =
-        (apiServer ?? '').trim().replaceFirst(RegExp(r'/+$'), '');
-    final url =
-        override.isNotEmpty ? override : await bind.mainGetApiServer();
+  static Future<List<dynamic>> queryOidcLoginOptions(
+      {String? apiServer}) async {
+    final override = (apiServer ?? '').trim().replaceFirst(RegExp(r'/+$'), '');
+    final url = override.isNotEmpty ? override : await bind.mainGetApiServer();
     if (url.trim().isEmpty) return [];
     final resp = await http.get(Uri.parse('$url/api/login-options'));
     const successStatusCodeStart = 200;

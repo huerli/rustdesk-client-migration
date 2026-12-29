@@ -5,6 +5,7 @@ import 'package:flutter_hbb/web/settings_page.dart';
 import 'package:get/get.dart';
 import '../../common.dart';
 import '../../common/widgets/chat_page.dart';
+import '../../common/widgets/client_palette.dart';
 import '../../models/platform_model.dart';
 import '../../models/state_model.dart';
 import 'connection_page.dart';
@@ -62,6 +63,8 @@ class HomePageState extends State<HomePage> {
   @override
   Widget build(BuildContext context) {
     final page = _pages[_selectedIndex];
+    final accountHeader = isAndroid && page is SettingsPage;
+    final p = ClientPalette.of(context);
     final keyboard = MediaQuery.viewInsetsOf(context).bottom;
     // A landscape IME can leave less than one row below the app bar.
     final compactHeader = isAndroid &&
@@ -71,23 +74,31 @@ class HomePageState extends State<HomePage> {
                 keyboard -
                 MediaQuery.viewPaddingOf(context).top <
             kToolbarHeight + 88;
-    return WillPopScope(
-        onWillPop: () async {
-          if (_selectedIndex != 0) {
-            setState(() {
-              _selectedIndex = 0;
-            });
-          } else {
-            return true;
+    return PopScope(
+        canPop: _selectedIndex == 0,
+        onPopInvokedWithResult: (popped, _) {
+          if (!popped && mounted && _selectedIndex != 0) {
+            setState(() => _selectedIndex = 0);
           }
-          return false;
         },
         child: Scaffold(
           // backgroundColor: MyTheme.grayBg,
           appBar: AppBar(
             toolbarHeight: compactHeader ? 0 : null,
-            centerTitle: true,
-            title: compactHeader ? null : appTitle(),
+            centerTitle: !accountHeader,
+            backgroundColor: accountHeader ? p.surface : null,
+            surfaceTintColor: accountHeader ? Colors.transparent : null,
+            foregroundColor: accountHeader ? p.title : null,
+            elevation: accountHeader ? 0 : null,
+            title: compactHeader
+                ? null
+                : accountHeader
+                    ? Text(page.title,
+                        style: TextStyle(
+                            fontSize: 18,
+                            color: p.title,
+                            fontWeight: FontWeight.w600))
+                    : appTitle(),
             actions: page.appBarActions,
           ),
           bottomNavigationBar: BottomNavigationBar(
@@ -265,12 +276,12 @@ class WebHomePage extends StatelessWidget {
       }
     }
     if (id != null) {
-      connect(context, id, 
-        isFileTransfer: isFileTransfer, 
-        isViewCamera: isViewCamera, 
-        isTerminal: isTerminal,
-        loginMethod: loginMethod,
-        password: password);
+      connect(context, id,
+          isFileTransfer: isFileTransfer,
+          isViewCamera: isViewCamera,
+          isTerminal: isTerminal,
+          loginMethod: loginMethod,
+          password: password);
     }
   }
 }

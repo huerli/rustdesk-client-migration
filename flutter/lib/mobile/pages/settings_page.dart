@@ -12,6 +12,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:url_launcher/url_launcher_string.dart';
 
 import '../../common.dart';
+import '../../common/widgets/client_palette.dart';
 import '../../common/widgets/dialog.dart';
 import '../../common/widgets/login.dart';
 import '../../consts.dart';
@@ -736,7 +737,13 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
     final settings = SettingsList(
       sections: [
         customClientSection,
-        if (!bind.isDisableAccount())
+        if (!bind.isDisableAccount() && isAndroid)
+          CustomSettingsSection(
+              child: _AccountSection(
+            allowScan: !disabledSettings,
+            showServer: !disabledSettings && !_hideServer && !_hideNetwork,
+          )),
+        if (!bind.isDisableAccount() && !isAndroid)
           SettingsSection(
             title: Text(translate('Account')),
             tiles: [
@@ -1228,19 +1235,195 @@ void showAbout(OverlayDialogManager dialogManager) {
   }, clickMaskDismiss: true, backDismiss: true);
 }
 
+class _AccountSection extends StatelessWidget {
+  const _AccountSection({required this.allowScan, required this.showServer});
+
+  final bool allowScan;
+  final bool showServer;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ClientPalette.of(context);
+    final user = gFFI.userModel;
+    return Material(
+      color: p.surface,
+      child: Obx(() {
+        final signedIn = user.isLogin;
+        final name = signedIn
+            ? user.accountLabelWithHandle
+            : translate('Sign in to your account');
+        final avatar = signedIn
+            ? buildAvatarWidget(
+                avatar: bind.mainResolveAvatarUrl(avatar: user.avatar.value),
+                size: 48,
+                borderRadius: 24,
+                fallback: _initial(p, name))
+            : null;
+        return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              InkWell(
+                onTap: () => signedIn ? logOutConfirmDialog() : loginDialog(),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 12, 16, 14),
+                  child: Row(children: [
+                    avatar ?? _initial(p, signedIn ? name : ''),
+                    const SizedBox(width: 13),
+                    Expanded(
+                        child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                          Wrap(
+                              spacing: 7,
+                              runSpacing: 3,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                Text(name,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                        color: p.title,
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w600)),
+                                if (signedIn)
+                                  Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(Icons.circle,
+                                            size: 7, color: p.successFg),
+                                        const SizedBox(width: 4),
+                                        Flexible(
+                                            child: Text(translate('Signed in'),
+                                                style: TextStyle(
+                                                    color: p.successFg,
+                                                    fontSize: 12))),
+                                      ]),
+                              ]),
+                          if (signedIn && showServer)
+                            FutureBuilder<String>(
+                                future: bind.mainGetApiServer(),
+                                builder: (context, snapshot) {
+                                  final url = Uri.tryParse(snapshot.data ?? '');
+                                  if (url == null ||
+                                      !url.hasAuthority ||
+                                      (url.scheme != 'http' &&
+                                          url.scheme != 'https')) {
+                                    return const SizedBox.shrink();
+                                  }
+                                  return Padding(
+                                      padding: const EdgeInsets.only(top: 4),
+                                      child: Text(url.origin,
+                                          textDirection: TextDirection.ltr,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                              color: p.muted,
+                                              fontSize: 12,
+                                              fontFamily: 'monospace')));
+                                }),
+                          if (!signedIn && allowScan)
+                            Padding(
+                                padding: const EdgeInsets.only(top: 4),
+                                child: Text(
+                                    translate('Sign in on your phone first'),
+                                    style: TextStyle(
+                                        color: p.muted, fontSize: 13))),
+                        ])),
+                    const SizedBox(width: 6),
+                    if (signedIn)
+                      Tooltip(
+                          message: translate('Logout'),
+                          child: Icon(Icons.logout_rounded,
+                              color: p.muted, size: 20))
+                    else
+                      Icon(Icons.chevron_right_rounded, color: p.muted),
+                  ]),
+                ),
+              ),
+              if (allowScan)
+                Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+                    child: Material(
+                      color: p.primaryBg,
+                      clipBehavior: Clip.antiAlias,
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          side: BorderSide(color: p.primaryBorder)),
+                      child: InkWell(
+                        onTap: () {
+                          if (user.isLogin) {
+                            openScanner(context);
+                          } else {
+                            loginDialog();
+                          }
+                        },
+                        child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 14, vertical: 13),
+                            child: Row(children: [
+                              Container(
+                                  width: 38,
+                                  height: 38,
+                                  decoration: BoxDecoration(
+                                      color: ClientPalette.accent,
+                                      borderRadius: BorderRadius.circular(11)),
+                                  child: const Icon(Icons.qr_code_scanner,
+                                      color: Colors.white, size: 22)),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                  child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                    Text(
+                                        translate(
+                                            'Scan to sign in on a computer'),
+                                        style: TextStyle(
+                                            fontSize: 15,
+                                            color: p.title,
+                                            fontWeight: FontWeight.w600)),
+                                    const SizedBox(height: 3),
+                                    Text(
+                                        translate(signedIn
+                                            ? 'Scan the QR code on your computer'
+                                            : 'Sign in on your phone and scan again'),
+                                        style: TextStyle(
+                                            fontSize: 12,
+                                            height: 1.45,
+                                            color: p.label)),
+                                  ])),
+                              Icon(Icons.chevron_right_rounded,
+                                  size: 19, color: p.primaryFg),
+                            ])),
+                      ),
+                    )),
+            ]);
+      }),
+    );
+  }
+
+  Widget _initial(ClientPalette p, String name) {
+    final empty = name.trim().isEmpty;
+    return CircleAvatar(
+        radius: 24,
+        backgroundColor: empty ? p.recessedSurface : ClientPalette.accent,
+        child: empty
+            ? Icon(Icons.person_outline, color: p.label)
+            : Text(name.trim().characters.first.toUpperCase(),
+                style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w600,
+                    fontSize: 18)));
+  }
+}
+
 class ScanButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return IconButton(
-      icon: Icon(Icons.qr_code_scanner),
-      onPressed: () {
-        Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (BuildContext context) => ScanPage(),
-          ),
-        );
-      },
+      icon: const Icon(Icons.qr_code_scanner),
+      color: isAndroid ? ClientPalette.of(context).primaryFg : null,
+      tooltip: translate('Scan QR code'),
+      onPressed: () => openScanner(context),
     );
   }
 }

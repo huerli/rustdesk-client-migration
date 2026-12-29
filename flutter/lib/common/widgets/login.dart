@@ -6,6 +6,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common/hbbs/hbbs.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
+import 'package:flutter_hbb/common/hbbs/login_server.dart';
+import 'package:flutter_hbb/common/hbbs/qr_login.dart';
+import 'package:flutter_hbb/desktop/widgets/qr_login.dart';
 import 'package:flutter_hbb/models/user_model.dart';
 import 'package:flutter_hbb/models/account_devices.dart';
 import 'package:flutter_hbb/desktop/widgets/account_ownership.dart';
@@ -16,7 +19,9 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../common.dart';
 import '../../consts.dart';
+import '../../mobile/widgets/account_ui.dart';
 import './dialog.dart';
+import './login_panel.dart';
 import './oidc_auth_status.dart';
 
 const kOpSvgList = [
@@ -725,31 +730,60 @@ Future<bool?> _openLoginDialogOnce({bool initialEnrollMode = false}) async {
 }
 
 String _formatAccountActionError(Object err) {
-  final msg = err.toString().trim();
-  switch (msg) {
-    case 'invalid_credentials':
-      return '部署码 / Key 无效、已过期或已达使用上限';
-    case 'rate_limited':
-      return '尝试过于频繁，请稍后重试';
-    case 'device_already_owned':
-      return '该设备已归属其他账户';
-    default:
-      return msg;
-  }
+  final message = switch (err.toString().trim()) {
+    'invalid_credentials' ||
+    'Missing credential' =>
+      'Invalid, expired, or fully used deployment code or key.',
+    'rate_limited' => 'Too many attempts. Try again later.',
+    'device_already_owned' =>
+      'This computer already belongs to another account.',
+    'Device public key not registered on hbbs yet' =>
+      'This computer is still registering. Try again shortly.',
+    _ => 'Enrollment failed. Check the server and try again.',
+  };
+  return translate(message);
 }
+
+String _accountError(RequestException error, {bool verifying = false}) {
+  if (error.statusCode == 429 || error.cause == 'rate_limited') {
+    return translate('Too many attempts. Try again later.');
+  }
+  if (error.statusCode == 401 || error.cause == 'invalid_credentials') {
+    return translate(verifying
+        ? 'The verification code is incorrect or has expired'
+        : 'Wrong credentials');
+  }
+  final message = error.cause.trim();
+  if (message.isEmpty ||
+      message.length > 120 ||
+      message.contains(
+          RegExp(r'[\r\n<>]|://|Exception|StackTrace', caseSensitive: false))) {
+    return translate('Login Error');
+  }
+  return translate(message);
+}
+
+enum _LoginTab { qr, account, enroll }
 
 Future<bool?> _openLoginDialog({bool initialEnrollMode = false}) async {
   final ownership = isDesktop ? await localOwnership.refresh() : null;
-  final currentApiRaw = isDesktop ? await bind.mainGetApiServer() : '';
+  final loginServer = await LoginServer.load();
   final initialSelfHostedApi =
-      !isPublicApiServer(currentApiRaw) ? trimTrailingSlash(currentApiRaw) : '';
+      !isPublicApiServer(loginServer.suggested) ? loginServer.suggested : '';
   final initiallyBound =
       ownership != null && (ownership['bound_owner_id'] ?? '') != '';
   var bindAfterLogin = isDesktop && !initiallyBound;
   final hideAccountPasswordLogin =
       bind.mainGetBuildinOption(key: kOptionHideAccountPasswordLogin) == 'Y';
   final canEnrollWithKey = isDesktop && !hideAccountPasswordLogin;
-  var enrollMode = canEnrollWithKey && initialEnrollMode;
+  var tab = _LoginTab.account;
+  if (canEnrollWithKey) {
+    if (initialEnrollMode) {
+      tab = _LoginTab.enroll;
+    } else if (QrLoginServer.supports(initialSelfHostedApi)) {
+      tab = _LoginTab.qr;
+    }
+  }
   final apiServerCtrl = TextEditingController(text: initialSelfHostedApi);
   final enrollTokenCtrl = TextEditingController();
   var username =
@@ -757,9 +791,13 @@ Future<bool?> _openLoginDialog({bool initialEnrollMode = false}) async {
   var password = TextEditingController();
   final userFocusNode = FocusNode();
   Timer? focusTimer;
-  if (!hideAccountPasswordLogin && !enrollMode && initialSelfHostedApi.isNotEmpty) {
+  if (!isAndroid &&
+      !hideAccountPasswordLogin &&
+      tab == _LoginTab.account &&
+      initialSelfHostedApi.isNotEmpty) {
     userFocusNode.requestFocus();
-    focusTimer = Timer(const Duration(milliseconds: 100), userFocusNode.requestFocus);
+    focusTimer =
+        Timer(const Duration(milliseconds: 100), userFocusNode.requestFocus);
   }
 
   String? apiServerMsg;
@@ -770,30 +808,49 @@ Future<bool?> _openLoginDialog({bool initialEnrollMode = false}) async {
   var isInProgress = false;
   var provisionedServerChanged = false;
   var enrolledWithKey = false;
+  var signedInWithQr = false;
+  var editingServer = false;
+  var previousServer = initialSelfHostedApi;
+  Timer? successTimer;
+  var closed = false;
+  var savingLogin = false;
+  final initialToken = accountToken;
   final oidcAuth = _OidcAuthController();
   final curOP = oidcAuth.curOP;
   // Track hover state for the close icon (mobile / non-desktop fallback)
   bool isCloseHovered = false;
 
   final loginOptions = [].obs;
-  final loginOptionsError = Rxn<Object>();
+  final loginOptionsFailed = false.obs;
+  final loginRequestFailed = false.obs;
   final loginOptionsInProgress = hideAccountPasswordLogin.obs;
-  fetchLoginOptions() async {
+  var optionsGeneration = 0;
+  Future<void> fetchLoginOptions() async {
+    if (closed) return;
+    final generation = ++optionsGeneration;
     loginOptionsInProgress.value = true;
     try {
       final apiOverride = trimTrailingSlash(apiServerCtrl.text);
-      loginOptions.value = await UserModel.queryOidcLoginOptions(
+      final options = await UserModel.queryOidcLoginOptions(
           apiServer: apiOverride.isNotEmpty ? apiOverride : null);
-      loginOptionsError.value = null;
-    } catch (e) {
-      debugPrint("queryOidcLoginOptions failed: $e");
-      loginOptionsError.value = e;
+      if (closed || generation != optionsGeneration) return;
+      loginOptions.value = options;
+      loginOptionsFailed.value = false;
+    } catch (_) {
+      if (closed || generation != optionsGeneration) return;
+      loginOptions.clear();
+      loginOptionsFailed.value = true;
     } finally {
-      loginOptionsInProgress.value = false;
+      if (!closed && generation == optionsGeneration) {
+        loginOptionsInProgress.value = false;
+      }
     }
   }
 
-  if (hideAccountPasswordLogin || !isDesktop || initialSelfHostedApi.isNotEmpty) {
+  if (tab == _LoginTab.account &&
+      (hideAccountPasswordLogin ||
+          !isDesktop ||
+          initialSelfHostedApi.isNotEmpty)) {
     Future.delayed(Duration.zero, fetchLoginOptions);
   }
 
@@ -815,63 +872,61 @@ Future<bool?> _openLoginDialog({bool initialEnrollMode = false}) async {
       });
     }
 
-    onDialogCancel() {
+    void cancelServerEdit() {
+      apiServerCtrl.text = previousServer;
+      setState(() {
+        apiServerMsg = null;
+        editingServer = false;
+      });
+      if (tab == _LoginTab.account) unawaited(fetchLoginOptions());
+    }
+
+    void onDialogCancel() {
+      if (closed || savingLogin || (tab != _LoginTab.account && isInProgress)) {
+        return;
+      }
+      if (editingServer) {
+        cancelServerEdit();
+        return;
+      }
+      closed = true;
       isInProgress = false;
-      close(false);
+      close(signedInWithQr);
     }
 
     String? resolveApiInput({required bool requiredSelfHosted}) {
       final raw = trimTrailingSlash(apiServerCtrl.text);
       if (raw.isEmpty) {
-        if (requiredSelfHosted) {
-          setState(() => apiServerMsg = '请输入 API 服务器地址（如 https://域名 或 http://IP:21114）');
+        if (requiredSelfHosted ||
+            initialSelfHostedApi.isNotEmpty ||
+            editingServer) {
+          setState(
+              () => apiServerMsg = translate('Enter the API server address.'));
           return null;
         }
         return '';
       }
       if (!raw.startsWith('http://') && !raw.startsWith('https://')) {
-        setState(() => apiServerMsg = 'API 服务器须以 http:// 或 https:// 开头');
+        setState(() => apiServerMsg =
+            translate('The address must start with http:// or https://.'));
         return null;
       }
       final uri = Uri.tryParse(raw);
-      if (uri == null || uri.host.isEmpty) {
-        setState(() => apiServerMsg = 'API 服务器地址格式无效');
+      if (uri == null ||
+          uri.host.isEmpty ||
+          uri.userInfo.isNotEmpty ||
+          uri.hasQuery ||
+          uri.hasFragment) {
+        setState(() => apiServerMsg = translate('Invalid API server address.'));
         return null;
       }
-      if (requiredSelfHosted && isPublicApiServer(raw)) {
-        setState(() => apiServerMsg = '请填写自建 API 服务器地址');
+      if (isPublicApiServer(raw) &&
+          (requiredSelfHosted || raw != loginServer.current)) {
+        setState(() => apiServerMsg =
+            translate('Enter your self-hosted API server address.'));
         return null;
       }
       return raw;
-    }
-
-    Future<void> applyServerConfigAfterAuth(
-        String effectiveApi, String accessToken, Map<String, dynamic>? cfg) async {
-      if (!isDesktop || effectiveApi.isEmpty || isPublicApiServer(effectiveApi)) {
-        return;
-      }
-      var serverCfg = cfg;
-      if (serverCfg == null ||
-          (serverCfg['id_server'] ?? '').toString().trim().isEmpty ||
-          (serverCfg['key'] ?? '').toString().trim().isEmpty) {
-        serverCfg = await fetchClientServerConfig(effectiveApi, accessToken);
-      }
-      final idServer = (serverCfg?['id_server'] ?? '').toString().trim();
-      final relayServer = (serverCfg?['relay_server'] ?? '').toString().trim();
-      final key = (serverCfg?['key'] ?? '').toString().trim();
-      final result = await localOwnership.action({
-        'action': 'apply-server-config',
-        'api_server': effectiveApi,
-        'id_server': idServer,
-        'relay_server': relayServer,
-        'key': key,
-      });
-      if (result['accepted'] != true) {
-        throw result['error'] ?? '下发服务器配置失败';
-      }
-      if (result['changed'] == true) {
-        provisionedServerChanged = true;
-      }
     }
 
     handleLoginResponse(LoginResponse resp, bool storeIfAccessToken,
@@ -880,22 +935,28 @@ Future<bool?> _openLoginDialog({bool initialEnrollMode = false}) async {
       switch (resp.type) {
         case HttpType.kAuthResTypeToken:
           if (resp.access_token != null) {
-            final effectiveApi = (apiServerOverride != null &&
-                    apiServerOverride.isNotEmpty)
-                ? apiServerOverride
-                : await bind.mainGetApiServer();
-            try {
-              await applyServerConfigAfterAuth(
-                  effectiveApi, resp.access_token!, resp.server_config);
-            } catch (e) {
-              debugPrint('applyServerConfigAfterAuth failed: $e');
-              BotToast.showText(text: '已登录，但同步服务器配置失败 · $e');
-            }
+            final effectiveApi =
+                (apiServerOverride != null && apiServerOverride.isNotEmpty)
+                    ? apiServerOverride
+                    : await bind.mainGetApiServer();
             if (storeIfAccessToken) {
-              await bind.mainSetLocalOption(
-                  key: 'access_token', value: resp.access_token!);
-              await bind.mainSetLocalOption(
-                  key: 'user_info', value: jsonEncode(resp.user ?? {}));
+              if (closed) return;
+              savingLogin = true;
+              try {
+                provisionedServerChanged =
+                    await loginServer.prepare(effectiveApi, resp);
+                if (closed) return;
+                await gFFI.userModel.storeLogin(resp);
+              } finally {
+                savingLogin = false;
+              }
+            } else {
+              try {
+                await loginServer.prepare(effectiveApi, resp);
+              } catch (_) {
+                BotToast.showText(
+                    text: translate('Could not save the login server'));
+              }
             }
             if (close != null) {
               close(true);
@@ -911,7 +972,7 @@ Future<bool?> _openLoginDialog({bool initialEnrollMode = false}) async {
           } else if (resp.tfa_type == HttpType.kAuthResTypeTfaCheck) {
             isEmailVerification = false;
           } else {
-            passwordMsg = "Failed, bad tfa type from server";
+            passwordMsg = translate('Invalid response from the login server.');
           }
           if (isEmailVerification != null) {
             if (isMobile) {
@@ -936,18 +997,22 @@ Future<bool?> _openLoginDialog({bool initialEnrollMode = false}) async {
           }
           break;
         default:
-          passwordMsg = "Failed, bad response from server";
+          passwordMsg = translate('Invalid response from the login server.');
           break;
       }
     }
 
-    onLogin() async {
-      if (curOP.value.isNotEmpty || isInProgress) {
+    Future<void> onLogin() async {
+      if (closed ||
+          editingServer ||
+          tab != _LoginTab.account ||
+          curOP.value.isNotEmpty ||
+          isInProgress) {
         return;
       }
       final targetApi = isDesktop
           ? resolveApiInput(requiredSelfHosted: false)
-          : '';
+          : (isAndroid ? initialSelfHostedApi : '');
       if (targetApi == null) {
         return;
       }
@@ -961,7 +1026,11 @@ Future<bool?> _openLoginDialog({bool initialEnrollMode = false}) async {
         return;
       }
       curOP.value = 'rustdesk';
-      setState(() => isInProgress = true);
+      loginRequestFailed.value = false;
+      setState(() {
+        isInProgress = true;
+        passwordMsg = null;
+      });
       try {
         final resp = await gFFI.userModel.login(
             LoginRequest(
@@ -972,19 +1041,34 @@ Future<bool?> _openLoginDialog({bool initialEnrollMode = false}) async {
                 autoLogin: true,
                 type: HttpType.kAuthReqTypeAccount),
             apiServer: targetApi.isNotEmpty ? targetApi : null);
+        if (closed) return;
         await handleLoginResponse(resp, true, close,
             apiServerOverride: targetApi.isNotEmpty ? targetApi : null);
       } on RequestException catch (err) {
-        passwordMsg = translate(err.cause);
-      } catch (err) {
-        passwordMsg = "Unknown Error: $err";
+        if (closed) return;
+        if (err.statusCode >= 500) {
+          loginRequestFailed.value = true;
+        } else {
+          passwordMsg = _accountError(err);
+        }
+      } on QrLoginError catch (err) {
+        passwordMsg = translate(err.message);
+      } catch (_) {
+        if (!closed) loginRequestFailed.value = true;
+      } finally {
+        if (!closed) {
+          curOP.value = '';
+          setState(() => isInProgress = false);
+        }
       }
-      curOP.value = '';
-      setState(() => isInProgress = false);
     }
 
-    onEnroll() async {
-      if (curOP.value.isNotEmpty || isInProgress) {
+    Future<void> onEnroll() async {
+      if (closed ||
+          editingServer ||
+          tab != _LoginTab.enroll ||
+          curOP.value.isNotEmpty ||
+          isInProgress) {
         return;
       }
       final targetApi = resolveApiInput(requiredSelfHosted: true);
@@ -993,7 +1077,8 @@ Future<bool?> _openLoginDialog({bool initialEnrollMode = false}) async {
       }
       final rawToken = enrollTokenCtrl.text.trim();
       if (rawToken.isEmpty) {
-        setState(() => enrollTokenMsg = '请输入 API 服务器分配的部署码或 Key');
+        setState(() =>
+            enrollTokenMsg = translate('Enter a deployment code or key.'));
         return;
       }
       setState(() {
@@ -1006,56 +1091,44 @@ Future<bool?> _openLoginDialog({bool initialEnrollMode = false}) async {
           'api_server': targetApi,
           'token': rawToken,
         });
+        if (closed) return;
         if (result['accepted'] != true) {
-          enrollTokenMsg =
-              _formatAccountActionError(result['error'] ?? '接入失败');
+          final message = _formatAccountActionError(result['error'] ?? '');
+          enrollTokenMsg = result['server_config'] is Map
+              ? "${translate('Server settings applied. This computer was not linked.')} $message"
+              : message;
         } else {
           enrolledWithKey = true;
           final ownerName = (result['owner_name'] ?? '').toString();
+          final message =
+              translate('Server settings applied and computer linked.');
           BotToast.showText(
-              text: ownerName.isNotEmpty
-                  ? '已获取服务器配置并绑定至 @$ownerName'
-                  : '已获取服务器配置并完成本机绑定');
+              text: ownerName.isEmpty ? message : '$message @$ownerName');
           close(true);
           return;
         }
       } catch (err) {
         enrollTokenMsg = _formatAccountActionError(err);
       }
-      setState(() => isInProgress = false);
+      if (!closed) setState(() => isInProgress = false);
     }
 
-    thirdAuthWidget() => Obx(() {
-          final error = loginOptionsError.value;
+    Widget networkNotice() => Obx(() {
           final inProgress = loginOptionsInProgress.value;
-          if (error != null) {
-            return Column(
-              children: [
-                const SizedBox(height: 8.0),
-                // NOT use Offstage to wrap LinearProgressIndicator
-                if (inProgress) const LinearProgressIndicator(),
-                if (!inProgress && error is! RequestException)
-                  Text(
-                    translate('network_error_tip'),
-                    style: const TextStyle(fontSize: 12),
-                    textAlign: TextAlign.center,
-                  ),
-                TextButton(
-                  style: TextButton.styleFrom(
-                    foregroundColor: Theme.of(context).colorScheme.primary,
-                  ),
-                  onPressed: inProgress ? null : fetchLoginOptions,
-                  child: Text(translate('Retry')),
-                ),
-                if (!inProgress)
-                  SelectableText(
-                    error.toString(),
-                    style: const TextStyle(fontSize: 11, color: Colors.red),
-                    textAlign: TextAlign.center,
-                  ),
-              ],
-            );
+          if (loginRequestFailed.value || loginOptionsFailed.value) {
+            return LoginNetworkNotice(
+                retry: isInProgress || inProgress || curOP.value.isNotEmpty
+                    ? null
+                    : loginRequestFailed.value
+                        ? onLogin
+                        : fetchLoginOptions);
           }
+          return const SizedBox.shrink();
+        });
+
+    Widget thirdAuthWidget() => Obx(() {
+          final inProgress = loginOptionsInProgress.value;
+          if (loginOptionsFailed.value) return const SizedBox.shrink();
           if (hideAccountPasswordLogin && loginOptions.isEmpty) {
             return Column(children: [
               if (inProgress)
@@ -1095,8 +1168,7 @@ Future<bool?> _openLoginDialog({bool initialEnrollMode = false}) async {
                       resp =
                           gFFI.userModel.getLoginResponseFromAuthBody(authBody);
                     } catch (e) {
-                      debugPrint(
-                          'Failed to parse oidc login body: "$authBody"');
+                      debugPrint('Failed to parse OIDC login response');
                     }
                     close(true);
 
@@ -1109,6 +1181,280 @@ Future<bool?> _openLoginDialog({bool initialEnrollMode = false}) async {
             ),
           );
         });
+
+    final apiChanged = isDesktop &&
+        trimTrailingSlash(apiServerCtrl.text).isNotEmpty &&
+        trimTrailingSlash(apiServerCtrl.text) != initialSelfHostedApi;
+    final offerBinding = isDesktop && (!initiallyBound || apiChanged);
+
+    if (isDesktop || isAndroid) {
+      final p = DesktopUiPalette.of(context);
+      final currentApi = trimTrailingSlash(apiServerCtrl.text);
+
+      void changeTab(int index) {
+        if (isInProgress ||
+            editingServer ||
+            signedInWithQr ||
+            closed ||
+            curOP.value.isNotEmpty) return;
+        final next = _LoginTab.values[index];
+        setState(() {
+          tab = next;
+          passwordVisible = false;
+          apiServerMsg = null;
+        });
+        if (next == _LoginTab.account) {
+          unawaited(fetchLoginOptions());
+          userFocusNode.requestFocus();
+        }
+      }
+
+      void editServer() {
+        if (isInProgress || closed || curOP.value.isNotEmpty) return;
+        // Remove DesktopQrLogin first so it cancels the old challenge.
+        ++optionsGeneration;
+        previousServer = currentApi;
+        setState(() {
+          editingServer = true;
+          passwordVisible = false;
+          apiServerMsg = null;
+        });
+      }
+
+      void saveServer() {
+        final selected =
+            resolveApiInput(requiredSelfHosted: tab != _LoginTab.account);
+        if (selected == null) return;
+        apiServerCtrl.text = selected;
+        if (selected != previousServer) {
+          // Credentials entered for one host must not follow a server edit.
+          password.clear();
+          enrollTokenCtrl.clear();
+          loginOptions.clear();
+          loginOptionsFailed.value = false;
+          loginRequestFailed.value = false;
+        }
+        setState(() {
+          editingServer = false;
+          apiServerMsg = null;
+          passwordMsg = null;
+          enrollTokenMsg = null;
+        });
+        if (tab == _LoginTab.account) unawaited(fetchLoginOptions());
+      }
+
+      Future<void> finishQrLogin(LoginResponse response) async {
+        if (closed ||
+            tab != _LoginTab.qr ||
+            editingServer ||
+            accountToken != initialToken ||
+            currentApi != trimTrailingSlash(apiServerCtrl.text)) {
+          throw const QrLoginError('QR login request expired');
+        }
+        setState(() => isInProgress = true);
+        try {
+          await loginServer.prepare(currentApi, response);
+          if (closed || accountToken != initialToken) {
+            throw const QrLoginError('QR login request expired');
+          }
+          await gFFI.userModel.storeLogin(response);
+          if (closed) return;
+          setState(() {
+            signedInWithQr = true;
+            isInProgress = false;
+          });
+          successTimer = Timer(const Duration(seconds: 2), onDialogCancel);
+        } catch (_) {
+          if (!closed) setState(() => isInProgress = false);
+          rethrow;
+        }
+      }
+
+      Widget form(List<Widget> children) => ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: isDesktop ? 348 : 390),
+          child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: children));
+
+      Widget serverEditor() => form([
+            DesktopFieldLabel(translate('API Server')),
+            TextField(
+              controller: apiServerCtrl,
+              autofocus: true,
+              autocorrect: false,
+              textDirection: TextDirection.ltr,
+              onSubmitted: (_) => saveServer(),
+              style: TextStyle(
+                  fontSize: 13, fontFamily: 'monospace', color: p.title),
+              decoration: desktopInputDecoration(context,
+                  hintText: defaultLoginServer, errorText: apiServerMsg),
+            ).workaroundFreezeLinuxMint(),
+            const SizedBox(height: 9),
+            Text(
+                translate(tab == _LoginTab.enroll
+                    ? 'Enrollment applies the server settings before linking this computer.'
+                    : 'The server will be saved after a successful login.'),
+                style: TextStyle(fontSize: 12, height: 1.5, color: p.muted)),
+            const SizedBox(height: 20),
+            Wrap(
+                alignment: WrapAlignment.end,
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  DesktopButton(
+                      label: translate('Restore default'),
+                      onPressed: () => apiServerCtrl.text = defaultLoginServer,
+                      variant: DesktopButtonVariant.ghost,
+                      height: 36),
+                  DesktopButton(
+                      label: translate('Cancel'),
+                      onPressed: cancelServerEdit,
+                      height: 36),
+                  DesktopButton(
+                      label: translate('Save'),
+                      onPressed: saveServer,
+                      variant: DesktopButtonVariant.primary,
+                      height: 36),
+                ]),
+          ]);
+
+      Widget deploymentForm() => form([
+            DesktopFieldLabel(translate('Deployment code / Key')),
+            TextField(
+              controller: enrollTokenCtrl,
+              enabled: !isInProgress,
+              autofocus: true,
+              autocorrect: false,
+              enableSuggestions: false,
+              obscureText: true,
+              style: TextStyle(
+                  fontSize: 13, fontFamily: 'monospace', color: p.title),
+              onSubmitted: (_) => onEnroll(),
+              decoration: desktopInputDecoration(context,
+                  hintText: 'RD-XXXX-XXXX / rdt_…', errorText: enrollTokenMsg),
+            ).workaroundFreezeLinuxMint(),
+            const SizedBox(height: 15),
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Icon(Icons.check_box_rounded, size: 18, color: p.muted),
+              const SizedBox(width: 8),
+              Expanded(
+                  child: Text(
+                      translate(
+                          'Enrollment applies the server settings and links this computer to the account.'),
+                      style:
+                          TextStyle(fontSize: 13, height: 1.5, color: p.body))),
+            ]),
+            const SizedBox(height: 20),
+            DesktopButton(
+                label: translate('Enroll and link'),
+                height: 38,
+                variant: DesktopButtonVariant.primary,
+                expand: true,
+                onPressed: isInProgress ? null : onEnroll),
+          ]);
+
+      Widget accountForm() => form([
+            if (!hideAccountPasswordLogin) ...[
+              LoginCredentials(
+                username: username,
+                password: password,
+                userFocus: userFocusNode,
+                enabled: !isInProgress,
+                visible: passwordVisible,
+                usernameError: usernameMsg,
+                passwordError: passwordMsg,
+                onToggle: () =>
+                    setState(() => passwordVisible = !passwordVisible),
+                onSubmit: onLogin,
+              ),
+              if (offerBinding) ...[
+                const SizedBox(height: 12),
+                DesktopCheckboxRow(
+                  value: bindAfterLogin,
+                  label: translate('Sign in and link this computer'),
+                  subtitle:
+                      translate('Add this computer to your account devices.'),
+                  onChanged: isInProgress
+                      ? null
+                      : (value) => setState(() => bindAfterLogin = value),
+                ),
+              ],
+            ],
+            networkNotice(),
+            if (!hideAccountPasswordLogin) ...[
+              const SizedBox(height: 14),
+              Obx(() {
+                final submit =
+                    curOP.value.isEmpty && !isInProgress ? onLogin : null;
+                return isDesktop
+                    ? DesktopButton(
+                        label: translate('Login'),
+                        variant: DesktopButtonVariant.primary,
+                        height: 38,
+                        expand: true,
+                        onPressed: submit)
+                    : AccountAction(translate('Login'), onPressed: submit);
+              }),
+            ],
+            thirdAuthWidget(),
+          ]);
+
+      Widget success() => Column(mainAxisSize: MainAxisSize.min, children: [
+            Icon(Icons.check_circle_outline, size: 48, color: p.successFg),
+            const SizedBox(height: 14),
+            Text(translate('QR login complete'),
+                style: TextStyle(
+                    fontSize: 19, fontWeight: FontWeight.w700, color: p.title)),
+            const SizedBox(height: 8),
+            Text(gFFI.userModel.accountLabelWithHandle,
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 14, color: p.body)),
+            const SizedBox(height: 10),
+            Text(
+                translate(
+                    'Only signs you in. Does not link this device or start remote control.'),
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 12, color: p.muted)),
+            const SizedBox(height: 20),
+            DesktopButton(
+                label: translate('Done'),
+                onPressed: onDialogCancel,
+                variant: DesktopButtonVariant.primary,
+                height: 36),
+          ]);
+
+      final methods = canEnrollWithKey && !signedInWithQr;
+      return LoginPanel(
+        server: currentApi.isEmpty ? loginServer.current : currentApi,
+        onClose: onDialogCancel,
+        busy: isInProgress,
+        editing: editingServer,
+        onEdit: methods ? editServer : null,
+        labels: methods
+            ? [
+                translate('QR login'),
+                translate('Account login'),
+                translate('Deployment code / Key')
+              ]
+            : const [],
+        selected: tab.index,
+        onSelect: isInProgress ? null : changeTab,
+        child: signedInWithQr
+            ? success()
+            : editingServer
+                ? serverEditor()
+                : tab == _LoginTab.qr
+                    ? DesktopQrLogin(
+                        key: ValueKey(currentApi),
+                        api: currentApi,
+                        onLogin: finishQrLogin,
+                        onCancel: onDialogCancel)
+                    : tab == _LoginTab.enroll
+                        ? deploymentForm()
+                        : accountForm(),
+      );
+    }
 
     final title = Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1143,203 +1489,6 @@ Future<bool?> _openLoginDialog({bool initialEnrollMode = false}) async {
     );
     final titlePadding = EdgeInsets.fromLTRB(MyTheme.dialogPadding, 0, 0, 0);
 
-    final apiChanged = isDesktop &&
-        trimTrailingSlash(apiServerCtrl.text).isNotEmpty &&
-        trimTrailingSlash(apiServerCtrl.text) != initialSelfHostedApi;
-    final offerBinding = isDesktop && (!initiallyBound || apiChanged);
-
-    if (isDesktop) {
-      final p = DesktopUiPalette.of(context);
-      return DesktopDialogShell(
-        icon: enrollMode ? Icons.vpn_key_outlined : Icons.person_outline_rounded,
-        title: enrollMode ? '部署码 / Key 接入' : translate('Login'),
-        subtitle: enrollMode
-            ? '通过 API 服务器分配的短码或批量令牌自动配置并绑定本机'
-            : '登录账户以同步设备列表，或自动获取自建服务器配置',
-        width: 430,
-        loading: isInProgress,
-        onClose: onDialogCancel,
-        body: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (canEnrollWithKey) ...[
-              DesktopSegmentedTabs<bool>(
-                value: enrollMode,
-                expand: true,
-                enabled: !isInProgress,
-                options: const [
-                  DesktopSegmentOption(
-                    false,
-                    '账户登录',
-                    icon: Icons.person_outline_rounded,
-                  ),
-                  DesktopSegmentOption(
-                    true,
-                    '部署码 / Key 接入',
-                    icon: Icons.vpn_key_outlined,
-                  ),
-                ],
-                onChanged: (next) => setState(() => enrollMode = next),
-              ),
-              const SizedBox(height: 14),
-            ],
-            DesktopFieldLabel(translate('API Server')),
-            TextField(
-              controller: apiServerCtrl,
-              enabled: !isInProgress,
-              style: TextStyle(
-                fontSize: 12.5,
-                fontFamily: 'Consolas',
-                color: p.title,
-              ),
-              decoration: desktopInputDecoration(
-                context,
-                hintText: 'http://服务器:21114 或 https://域名',
-                errorText: apiServerMsg,
-                prefixIcon:
-                    Icon(Icons.cloud_outlined, size: 16, color: p.muted),
-              ),
-            ).workaroundFreezeLinuxMint(),
-            const SizedBox(height: 11),
-            if (enrollMode) ...[
-              const DesktopFieldLabel('部署码 / Key'),
-              TextField(
-                controller: enrollTokenCtrl,
-                enabled: !isInProgress,
-                autofocus: initialSelfHostedApi.isNotEmpty,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontFamily: 'Consolas',
-                  color: p.title,
-                ),
-                onSubmitted: (_) => onEnroll(),
-                decoration: desktopInputDecoration(
-                  context,
-                  hintText: 'RD-XXXX-XXXX 或 rdt_...',
-                  errorText: enrollTokenMsg,
-                  prefixIcon:
-                      Icon(Icons.vpn_key_outlined, size: 16, color: p.muted),
-                ),
-              ).workaroundFreezeLinuxMint(),
-              const SizedBox(height: 10),
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
-                decoration: BoxDecoration(
-                  color: p.primaryBg,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: p.primaryBorder, width: 1),
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.only(top: 1),
-                      child: Icon(Icons.info_outline_rounded,
-                          size: 14.5, color: p.primaryFg),
-                    ),
-                    const SizedBox(width: 7),
-                    Expanded(
-                      child: Text(
-                        '接入后将自动从 API 服务器获取 ID 服务器与公钥，并完成本机归属绑定。',
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          color: p.body,
-                          height: 1.4,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 14),
-              DesktopButton(
-                label: '接入并绑定',
-                icon: Icons.check_circle_outline_rounded,
-                variant: DesktopButtonVariant.primary,
-                height: 36,
-                expand: true,
-                onPressed: isInProgress ? null : onEnroll,
-              ),
-            ] else ...[
-              if (!hideAccountPasswordLogin) ...[
-                DesktopFieldLabel(translate(DialogTextField.kUsernameTitle)),
-                TextField(
-                  controller: username,
-                  focusNode: userFocusNode,
-                  enabled: !isInProgress,
-                  style: TextStyle(fontSize: 13, color: p.title),
-                  onSubmitted: (_) => onLogin(),
-                  decoration: desktopInputDecoration(
-                    context,
-                    hintText: translate(DialogTextField.kUsernameTitle),
-                    errorText: usernameMsg,
-                    prefixIcon: Icon(Icons.account_circle_outlined,
-                        size: 16, color: p.muted),
-                  ),
-                ).workaroundFreezeLinuxMint(),
-                const SizedBox(height: 11),
-                DesktopFieldLabel(translate(DialogTextField.kPasswordTitle)),
-                TextField(
-                  controller: password,
-                  enabled: !isInProgress,
-                  obscureText: !passwordVisible,
-                  style: TextStyle(fontSize: 13, color: p.title),
-                  onSubmitted: (_) => onLogin(),
-                  decoration: desktopInputDecoration(
-                    context,
-                    hintText: translate('Enter your password'),
-                    errorText: passwordMsg,
-                    prefixIcon:
-                        Icon(Icons.lock_outline_rounded, size: 16, color: p.muted),
-                    suffixIcon: IconButton(
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints(
-                        minWidth: 32,
-                        minHeight: 32,
-                      ),
-                      icon: Icon(
-                        passwordVisible
-                            ? Icons.visibility_outlined
-                            : Icons.visibility_off_outlined,
-                        size: 16,
-                        color: p.muted,
-                      ),
-                      onPressed: () =>
-                          setState(() => passwordVisible = !passwordVisible),
-                    ),
-                  ),
-                ).workaroundFreezeLinuxMint(),
-                if (offerBinding) ...[
-                  const SizedBox(height: 11),
-                  DesktopCheckboxRow(
-                    value: bindAfterLogin,
-                    label: '登录后同时将本机绑定到该账户',
-                    onChanged: isInProgress
-                        ? null
-                        : (value) => setState(() => bindAfterLogin = value),
-                  ),
-                ],
-                const SizedBox(height: 14),
-                Obx(() => DesktopButton(
-                      label: translate('Login'),
-                      icon: Icons.login_rounded,
-                      variant: DesktopButtonVariant.primary,
-                      height: 36,
-                      expand: true,
-                      onPressed: curOP.value.isEmpty && !isInProgress
-                          ? onLogin
-                          : null,
-                    )),
-              ],
-              thirdAuthWidget(),
-            ],
-          ],
-        ),
-      );
-    }
-
     return CustomAlertDialog(
       title: title,
       titlePadding: titlePadding,
@@ -1347,116 +1496,28 @@ Future<bool?> _openLoginDialog({bool initialEnrollMode = false}) async {
       content: Column(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          if (canEnrollWithKey) ...[
-            const SizedBox(height: 8.0),
-            Row(
-              children: [
-                Expanded(
-                  child: ChoiceChip(
-                    label: const Center(child: Text('账户登录')),
-                    selected: !enrollMode,
-                    onSelected: isInProgress
-                        ? null
-                        : (_) => setState(() => enrollMode = false),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: ChoiceChip(
-                    label: const Center(child: Text('部署码 / Key 接入')),
-                    selected: enrollMode,
-                    onSelected: isInProgress
-                        ? null
-                        : (_) => setState(() => enrollMode = true),
-                  ),
-                ),
-              ],
+          if (!hideAccountPasswordLogin)
+            LoginWidgetUserPass(
+              username: username,
+              pass: password,
+              usernameMsg: usernameMsg,
+              passMsg: passwordMsg,
+              isInProgress: isInProgress,
+              curOP: curOP,
+              onLogin: onLogin,
+              userFocusNode: userFocusNode,
             ),
-          ],
-          if (isDesktop) ...[
-            const SizedBox(height: 8.0),
-            DialogTextField(
-              title: translate('API Server'),
-              controller: apiServerCtrl,
-              prefixIcon: const Icon(Icons.cloud_outlined),
-              hintText: 'http://服务器:21114 或 https://域名',
-              errorText: apiServerMsg,
-            ),
-          ] else
-            const SizedBox(height: 8.0),
-          if (enrollMode) ...[
-            DialogTextField(
-              title: '部署码 / Key',
-              controller: enrollTokenCtrl,
-              prefixIcon: const Icon(Icons.vpn_key_outlined),
-              hintText: 'RD-XXXX-XXXX 或 rdt_...',
-              errorText: enrollTokenMsg,
-            ),
-            const Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                '将自动从 API 服务器获取 ID 服务器与公钥，并绑定本机到对应账户。',
-                style: TextStyle(fontSize: 12),
-              ),
-            ),
-            if (isInProgress) ...[
-              const SizedBox(height: 8.0),
-              const LinearProgressIndicator(),
-            ],
-            const SizedBox(height: 12.0),
-            FittedBox(
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  SizedBox(
-                    height: 38,
-                    width: 200,
-                    child: ElevatedButton(
-                      onPressed: isInProgress ? null : onEnroll,
-                      child: const Text(
-                        '接入并绑定',
-                        style: TextStyle(fontSize: 16),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ] else ...[
-            if (!hideAccountPasswordLogin)
-              LoginWidgetUserPass(
-                username: username,
-                pass: password,
-                usernameMsg: usernameMsg,
-                passMsg: passwordMsg,
-                isInProgress: isInProgress,
-                curOP: curOP,
-                onLogin: onLogin,
-                userFocusNode: userFocusNode,
-              ),
-            if (offerBinding)
-              CheckboxListTile(
-                value: bindAfterLogin,
-                dense: true,
-                contentPadding: EdgeInsets.zero,
-                controlAffinity: ListTileControlAffinity.leading,
-                onChanged: isInProgress
-                    ? null
-                    : (value) =>
-                        setState(() => bindAfterLogin = value == true),
-                title: const Text('登录后同时将本机绑定到该账户'),
-              ),
-            thirdAuthWidget(),
-          ],
+          networkNotice(),
+          thirdAuthWidget(),
         ],
       ),
       onCancel: onDialogCancel,
-      onSubmit: hideAccountPasswordLogin
-          ? null
-          : (enrollMode ? onEnroll : onLogin),
+      onSubmit: hideAccountPasswordLogin ? null : onLogin,
     );
   }).whenComplete(() async {
+    closed = true;
     focusTimer?.cancel();
+    successTimer?.cancel();
     await oidcAuth.close();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       apiServerCtrl.dispose();
@@ -1469,12 +1530,13 @@ Future<bool?> _openLoginDialog({bool initialEnrollMode = false}) async {
 
   if (res == true &&
       !enrolledWithKey &&
+      !signedInWithQr &&
       bindAfterLogin &&
       gFFI.userModel.isLogin &&
       Get.context != null) {
     await changeOwnership(Get.context!,
-        waitForRegistration: provisionedServerChanged ||
-            initialSelfHostedApi.isEmpty);
+        waitForRegistration:
+            provisionedServerChanged || initialSelfHostedApi.isEmpty);
   }
   if (res == true) {
     await localOwnership.refresh();
@@ -1491,13 +1553,21 @@ Future<bool?> verificationCodeDialog(
     {String? apiServer}) async {
   var autoLogin = true;
   var isInProgress = false;
+  var closed = false;
+  var saving = false;
+  final server = await LoginServer.load();
   String? errorText;
 
   final code = TextEditingController();
   final emailCtrl = TextEditingController(text: user?.email ?? '');
 
   final res = await gFFI.dialogManager.show<bool>((setState, close, context) {
+    void cancel() {
+      if (!saving && !closed) close();
+    }
+
     void onVerify() async {
+      if (closed || isInProgress) return;
       setState(() => isInProgress = true);
 
       try {
@@ -1513,46 +1583,32 @@ Future<bool?> verificationCodeDialog(
                 type: HttpType.kAuthReqTypeEmailCode),
             apiServer: apiServer);
 
+        if (closed) return;
         switch (resp.type) {
           case HttpType.kAuthResTypeToken:
             if (resp.access_token != null) {
-              if (isDesktop &&
-                  apiServer != null &&
-                  apiServer.isNotEmpty &&
-                  !isPublicApiServer(apiServer)) {
-                final cfg = resp.server_config ??
-                    await fetchClientServerConfig(
-                        apiServer, resp.access_token!);
-                try {
-                  await localOwnership.action({
-                    'action': 'apply-server-config',
-                    'api_server': apiServer,
-                    'id_server': (cfg?['id_server'] ?? '').toString().trim(),
-                    'relay_server':
-                        (cfg?['relay_server'] ?? '').toString().trim(),
-                    'key': (cfg?['key'] ?? '').toString().trim(),
-                  });
-                } catch (e) {
-                  debugPrint('apply-server-config after 2fa failed: $e');
-                }
-              }
-              await bind.mainSetLocalOption(
-                  key: 'access_token', value: resp.access_token!);
+              saving = true;
+              await server.prepare(apiServer ?? server.current, resp);
+              await gFFI.userModel.storeLogin(resp);
               close(true);
               return;
             }
             break;
           default:
-            errorText = "Failed, bad response from server";
+            errorText = translate('Invalid response from the login server.');
             break;
         }
+      } on QrLoginError catch (err) {
+        errorText = translate(err.message);
       } on RequestException catch (err) {
-        errorText = translate(err.cause);
-      } catch (err) {
-        errorText = "Unknown Error: $err";
+        errorText = _accountError(err, verifying: true);
+      } catch (_) {
+        errorText = translate(
+            'Cannot reach the login server. Check your network and try again.');
+      } finally {
+        saving = false;
+        if (!closed) setState(() => isInProgress = false);
       }
-
-      setState(() => isInProgress = false);
     }
 
     final codeField = isEmailVerification
@@ -1569,7 +1625,7 @@ Future<bool?> verificationCodeDialog(
             onChanged: () => errorText = null,
           );
 
-    getOnSubmit() => codeField.isReady ? onVerify : null;
+    getOnSubmit() => !isInProgress && codeField.isReady ? onVerify : null;
 
     return CustomAlertDialog(
         title: Text(translate("Verification code")),
@@ -1605,13 +1661,14 @@ Future<bool?> verificationCodeDialog(
             if (isInProgress) const LinearProgressIndicator(),
           ],
         ),
-        onCancel: close,
+        onCancel: cancel,
         onSubmit: getOnSubmit(),
         actions: [
-          dialogButton("Cancel", onPressed: close, isOutline: true),
+          dialogButton("Cancel", onPressed: cancel, isOutline: true),
           dialogButton("Verify", onPressed: getOnSubmit()),
         ]);
   }).whenComplete(() {
+    closed = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       code.dispose();
       emailCtrl.dispose();
