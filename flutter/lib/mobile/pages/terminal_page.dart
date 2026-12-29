@@ -3,6 +3,9 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import '../../common/widgets/client_palette.dart';
+import '../../common/formatter/id_formatter.dart';
+import '../widgets/android_session_toolbar.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/common/widgets/dialog.dart';
@@ -424,9 +427,28 @@ class _TerminalPageState extends State<TerminalPage>
   }
 
   Widget buildBody() {
+    final room = MediaQuery.sizeOf(context).height -
+        MediaQuery.viewInsetsOf(context).bottom -
+        MediaQuery.paddingOf(context).vertical;
     final scaffold = Scaffold(
-      resizeToAvoidBottomInset: false, // Disable automatic layout adjustment; manually control UI updates to prevent flickering when the keyboard shows/hides
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      appBar: isAndroid && room > kToolbarHeight + 130
+          ? SessionAppBar(
+              title: 'Terminal',
+              device: formatID(widget.id),
+              onClose: () => clientClose(sessionId, _ffi),
+              actions: [
+                  IconButton(
+                      tooltip: translate('Disconnect'),
+                      icon: const Icon(Icons.power_settings_new_rounded,
+                          color: Color(0xfff87171)),
+                      onPressed: () => clientClose(sessionId, _ffi)),
+                ])
+          : null,
+      resizeToAvoidBottomInset:
+          false, // Disable automatic layout adjustment; manually control UI updates to prevent flickering when the keyboard shows/hides
+      backgroundColor: isAndroid
+          ? ClientPalette.terminal
+          : Theme.of(context).scaffoldBackgroundColor,
       body: Stack(
         children: [
           Positioned.fill(
@@ -583,41 +605,47 @@ class _TerminalPageState extends State<TerminalPage>
       bottom: _sysKeyboardHeight,
       child: Container(
         key: _keyboardKey,
-        color: Theme.of(context).scaffoldBackgroundColor,
+        color: isAndroid
+            ? ClientPalette.session
+            : Theme.of(context).scaffoldBackgroundColor,
         padding: EdgeInsets.zero,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            // Row 1 follows the latest reviewed PR layout.
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: _buildKeyboardKeyButtons(terminalKeyboardRow1Keys),
-            ),
-            // Row 2 ends with the full-width Row3 collapse/expand toggle.
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                ..._buildKeyboardKeyButtons(terminalKeyboardRow2Keys),
-                const SizedBox(width: terminalKeyboardKeySpacing),
-                _buildCollapseButton(),
-              ],
-            ),
-            // Row 3 restores paging keys and trailing alignment placeholders.
-            if (_row3Expanded)
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 6),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              // Keep all hardware key sequences available at narrow widths.
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: _buildKeyboardKeyButtons(terminalKeyboardRow1Keys),
+              ),
+              // Row 2 ends with the full-width Row3 collapse/expand toggle.
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  ..._buildKeyboardKeyButtons(terminalKeyboardRow3Keys),
-                  for (var i = 0;
-                      i < terminalKeyboardRow3TrailingPlaceholderCount;
-                      i++) ...[
-                    const SizedBox(width: terminalKeyboardKeySpacing),
-                    const SizedBox(width: terminalKeyboardKeyWidth),
-                  ],
+                  ..._buildKeyboardKeyButtons(terminalKeyboardRow2Keys),
+                  const SizedBox(width: terminalKeyboardKeySpacing),
+                  _buildCollapseButton(),
                 ],
               ),
-          ],
+              // Row 3 restores paging keys and trailing alignment placeholders.
+              if (_row3Expanded)
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    ..._buildKeyboardKeyButtons(terminalKeyboardRow3Keys),
+                    for (var i = 0;
+                        i < terminalKeyboardRow3TrailingPlaceholderCount;
+                        i++) ...[
+                      const SizedBox(width: terminalKeyboardKeySpacing),
+                      const SizedBox(width: terminalKeyboardKeyWidth),
+                    ],
+                  ],
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -679,12 +707,16 @@ class _TerminalPageState extends State<TerminalPage>
         onPressed: _toggleRow3Expanded,
         child: Text(_row3Expanded ? '∧' : '∨'),
         style: ElevatedButton.styleFrom(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
           minimumSize: const Size(terminalKeyboardKeyWidth, 32),
           padding: EdgeInsets.zero,
           textStyle: const TextStyle(fontSize: 12),
-          backgroundColor:
-              Theme.of(context).colorScheme.surfaceContainerHighest,
-          foregroundColor: Theme.of(context).colorScheme.onSurfaceVariant,
+          backgroundColor: (isAndroid
+              ? const ClientPalette(true).trackSurface
+              : Theme.of(context).colorScheme.surfaceContainerHighest),
+          foregroundColor: isAndroid
+              ? Colors.white
+              : Theme.of(context).colorScheme.onSurfaceVariant,
         ),
       ),
     );
@@ -718,15 +750,20 @@ class _TerminalPageState extends State<TerminalPage>
         onPressed: onPressed,
         child: Text(text),
         style: ElevatedButton.styleFrom(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
           minimumSize: const Size(terminalKeyboardKeyWidth, 32),
           padding: EdgeInsets.zero,
           textStyle: const TextStyle(fontSize: 12),
           backgroundColor: isLocked
               ? Colors.blue
-              : Theme.of(context).colorScheme.surfaceContainerHighest,
+              : (isAndroid
+                  ? const ClientPalette(true).trackSurface
+                  : Theme.of(context).colorScheme.surfaceContainerHighest),
           foregroundColor: isLocked
               ? Colors.white
-              : Theme.of(context).colorScheme.onSurfaceVariant,
+              : isAndroid
+                  ? Colors.white
+                  : Theme.of(context).colorScheme.onSurfaceVariant,
         ),
       ),
     );
@@ -742,12 +779,16 @@ class _TerminalPageState extends State<TerminalPage>
       },
       child: Text(label),
       style: ElevatedButton.styleFrom(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
         minimumSize: const Size(terminalKeyboardKeyWidth, 32),
         padding: EdgeInsets.zero,
         textStyle: const TextStyle(fontSize: 12),
-        backgroundColor:
-            Theme.of(context).colorScheme.surfaceContainerHighest,
-        foregroundColor: Theme.of(context).colorScheme.onSurfaceVariant,
+        backgroundColor: (isAndroid
+            ? const ClientPalette(true).trackSurface
+            : Theme.of(context).colorScheme.surfaceContainerHighest),
+        foregroundColor: isAndroid
+            ? Colors.white
+            : Theme.of(context).colorScheme.onSurfaceVariant,
       ),
     );
   }

@@ -2,6 +2,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common.dart';
+import 'package:flutter_hbb/common/widgets/client_palette.dart';
+import 'package:flutter_hbb/desktop/widgets/session_header.dart';
+import 'package:flutter_hbb/consts.dart';
+import 'package:xterm/xterm.dart' show TerminalStyle;
 import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';
 import 'package:flutter_hbb/models/model.dart';
 import 'package:flutter_hbb/models/terminal_model.dart';
@@ -51,11 +55,15 @@ class TerminalPage extends StatefulWidget {
 class _TerminalPageState extends State<TerminalPage>
     with AutomaticKeepAliveClientMixin {
   static const EdgeInsets _defaultTerminalPadding =
-      EdgeInsets.symmetric(horizontal: 5.0, vertical: 2.0);
+      EdgeInsets.symmetric(horizontal: 15.0, vertical: 4.0);
 
   late FFI _ffi;
   late TerminalModel _terminalModel;
   double? _cellHeight;
+  final _line = TextEditingController();
+  final _lineFocus = FocusNode();
+  bool _submitting = false;
+
   final FocusNode _terminalFocusNode = FocusNode(canRequestFocus: false);
   StreamSubscription<DesktopTabState>? _tabStateSubscription;
 
@@ -113,6 +121,7 @@ class _TerminalPageState extends State<TerminalPage>
 
     // Initialize terminal connection
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       widget.tabController.onSelected?.call(widget.id);
 
       // Check if this is a new connection or additional terminal
@@ -140,6 +149,8 @@ class _TerminalPageState extends State<TerminalPage>
     // Unregister terminal model from FFI
     _ffi.unregisterTerminalModel(widget.terminalId);
     _terminalModel.dispose();
+    _line.dispose();
+    _lineFocus.dispose();
     _terminalFocusNode.dispose();
     // Release connection reference instead of closing directly
     TerminalConnectionManager.releaseConnection(widget.id);
@@ -157,11 +168,18 @@ class _TerminalPageState extends State<TerminalPage>
   }
 
   void _requestFocusIfSelected() {
-    if (!mounted || !_terminalFocusNode.canRequestFocus) return;
+    if (!mounted ||
+        _lineFocus.hasFocus ||
+        !_terminalFocusNode.canRequestFocus) {
+      return;
+    }
     // Use post-frame callback to ensure widget is fully laid out in focus tree
     WidgetsBinding.instance.addPostFrameCallback((_) {
       // Re-check conditions after frame: mounted, focusable, still selected, not already focused
-      if (!mounted || !_terminalFocusNode.canRequestFocus || _terminalFocusNode.hasFocus) return;
+      if (!mounted ||
+          !_terminalFocusNode.canRequestFocus ||
+          _terminalFocusNode.hasFocus ||
+          _lineFocus.hasFocus) return;
       final state = widget.tabController.state.value;
       if (state.selected >= 0 && state.selected < state.tabs.length) {
         if (state.tabs[state.selected].key == widget.tabKey) {
@@ -198,40 +216,141 @@ class _TerminalPageState extends State<TerminalPage>
     );
   }
 
+  void _suggest(String line) {
+    if (_submitting || !_terminalModel.terminalOpened) return;
+    _line.value = TextEditingValue(
+        text: line, selection: TextSelection.collapsed(offset: line.length));
+    _lineFocus.requestFocus();
+  }
+
+  Future<void> _submit() async {
+    if (_submitting ||
+        !_terminalModel.terminalOpened ||
+        _line.text.trim().isEmpty ||
+        widget.tabController.state.value.selectedTabInfo.key != widget.tabKey) {
+      return;
+    }
+    final line = _line.text;
+    setState(() => _submitting = true);
+    try {
+      await _terminalModel.sendLine(line);
+      if (mounted && _line.text == line) _line.clear();
+    } finally {
+      if (mounted) {
+        setState(() => _submitting = false);
+        _requestFocusIfSelected();
+      }
+    }
+  }
+
+  Widget _header() => ListenableBuilder(
+      listenable: _terminalModel,
+      builder: (context, _) {
+        final windows = _ffi.ffiModel.pi.platform == kPeerPlatformWindows;
+        final enabled = _terminalModel.terminalOpened && !_submitting;
+        Widget preset(String label, String value) => Tooltip(
+            message: value,
+            child: TextButton(
+                onPressed: enabled ? () => _suggest(value) : null,
+                child: Text(translate(label),
+                    style: const TextStyle(fontSize: 12))));
+        return DesktopSessionHeader(
+            controller: widget.tabController,
+            tabKey: widget.tabKey,
+            peerId: widget.id,
+            title: 'Terminal',
+            icon: Icons.terminal_rounded,
+            actions: [
+              preset('System status', windows ? 'ver' : 'uptime'),
+              preset('List directory', windows ? 'dir' : 'ls'),
+              preset('Clear screen', windows ? 'cls' : 'clear'),
+            ]);
+      });
+
+  Widget _composer() => ListenableBuilder(
+      listenable: _terminalModel,
+      builder: (context, _) {
+        final p = ClientPalette.of(context);
+        final enabled = _terminalModel.terminalOpened && !_submitting;
+        return Container(
+            height: 52,
+            color: p.surface,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Row(children: [
+              Expanded(
+                  child: TextField(
+                focusNode: _lineFocus,
+                controller: _line,
+                enabled: enabled,
+                maxLines: 1,
+                inputFormatters: [
+                  FilteringTextInputFormatter.deny(RegExp(r'[\x00-\x1f\x7f]'),
+                      replacementString: ' ')
+                ],
+                autocorrect: false,
+                enableSuggestions: false,
+                style: TextStyle(
+                    fontSize: 13, color: p.title, fontFamily: 'monospace'),
+                decoration: InputDecoration(
+                    isDense: true,
+                    prefixIcon: Icon(Icons.chevron_right_rounded,
+                        size: 18, color: p.primaryFg),
+                    hintText: translate(
+                        'Enter a command or type directly in the terminal'),
+                    contentPadding: const EdgeInsets.symmetric(
+                        vertical: 10, horizontal: 10)),
+                onSubmitted: (_) => _submit(),
+              ).workaroundFreezeLinuxMint()),
+              const SizedBox(width: 9),
+              ValueListenableBuilder(
+                  valueListenable: _line,
+                  builder: (context, value, child) => FilledButton(
+                      onPressed: enabled && value.text.trim().isNotEmpty
+                          ? _submit
+                          : null,
+                      child: Text(translate('Run')))),
+            ]));
+      });
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
     return Scaffold(
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-      body: LayoutBuilder(
-        builder: (context, constraints) {
-          final heightPx = constraints.maxHeight;
-          return TerminalMouseInteraction(
-            _terminalModel.terminal,
-            controller: _terminalModel.terminalController,
-            focusNode: _terminalFocusNode,
-            // Note: autofocus is not used here because focus is managed manually
-            // via _onTabStateChanged() to handle tab switching properly.
-            backgroundOpacity: 1.0,
-            padding: _calculatePadding(heightPx),
-            onSecondaryTapDown: (details, offset) async {
-              final selection = _terminalModel.terminalController.selection;
-              if (selection != null) {
-                final text = _terminalModel.terminal.buffer.getText(selection);
-                _terminalModel.terminalController.clearSelection();
-                await Clipboard.setData(ClipboardData(text: text));
-              } else {
-                final data = await Clipboard.getData('text/plain');
-                final text = data?.text;
-                if (text != null) {
-                  _terminalModel.terminal.paste(text);
-                }
-              }
+        backgroundColor: ClientPalette.terminal,
+        body: Column(children: [
+          _header(),
+          Expanded(child: LayoutBuilder(
+            builder: (context, constraints) {
+              final heightPx = constraints.maxHeight;
+              return TerminalMouseInteraction(
+                _terminalModel.terminal,
+                controller: _terminalModel.terminalController,
+                focusNode: _terminalFocusNode,
+                // Note: autofocus is not used here because focus is managed manually
+                // via _onTabStateChanged() to handle tab switching properly.
+                backgroundOpacity: 0.0,
+                textStyle: const TerminalStyle(fontSize: 14),
+                padding: _calculatePadding(heightPx),
+                onSecondaryTapDown: (details, offset) async {
+                  final selection = _terminalModel.terminalController.selection;
+                  if (selection != null) {
+                    final text =
+                        _terminalModel.terminal.buffer.getText(selection);
+                    _terminalModel.terminalController.clearSelection();
+                    await Clipboard.setData(ClipboardData(text: text));
+                  } else {
+                    final data = await Clipboard.getData('text/plain');
+                    final text = data?.text;
+                    if (mounted && text != null) {
+                      _terminalModel.terminal.paste(text);
+                    }
+                  }
+                },
+              );
             },
-          );
-        },
-      ),
-    );
+          )),
+          _composer(),
+        ]));
   }
 
   @override

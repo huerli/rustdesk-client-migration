@@ -16,7 +16,13 @@ class LoginServer {
   const LoginServer._(this.current, this.suggested);
 
   static Future<LoginServer> load() async {
-    final current = trimTrailingSlash(await bind.mainGetApiServer());
+    return fromCurrent(await bind.mainGetApiServer());
+  }
+
+  /// Present the same proposed endpoint in settings and in a fresh login.
+  /// Viewing it does not update any configured server or redirect a session.
+  static LoginServer fromCurrent(String raw) {
+    final current = trimTrailingSlash(raw);
     if ((!isDesktop && !isAndroid) ||
         bind.isDisableAccount() ||
         bind.mainGetBuildinOption(key: kOptionHideAccountPasswordLogin) ==
@@ -55,7 +61,12 @@ class LoginServer {
     final keep = api == suggested || api == active;
     String choose(String value, String key) {
       if (keep && value.isNotEmpty) return value;
-      return (cfg?[key] as String?)?.trim() ?? '';
+      final field = cfg?[key];
+      if (field == null) return '';
+      if (field is! String) {
+        throw const QrLoginError('Could not save the login server');
+      }
+      return field.trim();
     }
 
     final id = choose(old.idServer, 'id_server');
@@ -80,11 +91,18 @@ class LoginServer {
       }
       changed = result['changed'] == true;
     } else {
+      bool validKey(String key) {
+        try {
+          return base64Decode(key).length == 32;
+        } on FormatException {
+          return false;
+        }
+      }
+
       if (id.isEmpty ||
           id.contains(RegExp(r'[\s/@?#\\]')) ||
           relay.contains(RegExp(r'[\s/@?#\\]')) ||
-          key.isEmpty ||
-          base64Decode(key).length != 32) {
+          !validKey(key)) {
         throw const QrLoginError('Could not save the login server');
       }
       // Only fill empty fields. Do not rewrite Android permission options.

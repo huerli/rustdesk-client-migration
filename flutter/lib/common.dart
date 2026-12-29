@@ -13,7 +13,6 @@ import 'package:flutter_hbb/desktop/widgets/refresh_wrapper.dart';
 import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';
 import 'package:flutter_hbb/main.dart';
 import 'package:flutter_hbb/mobile/widgets/android_session_toolbar.dart';
-import 'package:flutter_hbb/models/peer_model.dart';
 import 'package:flutter_hbb/models/peer_tab_model.dart';
 import 'package:flutter_hbb/models/state_model.dart';
 import 'package:flutter_hbb/utils/multi_window_manager.dart';
@@ -21,7 +20,6 @@ import 'package:flutter_hbb/utils/platform_channel.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:get/get.dart';
 import 'package:get/get_rx/src/rx_workers/utils/debouncer.dart';
-import 'package:provider/provider.dart';
 import 'package:uni_links/uni_links.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
@@ -30,6 +28,7 @@ import 'package:window_manager/window_manager.dart';
 import 'package:window_size/window_size.dart' as window_size;
 
 import '../consts.dart';
+import 'common/widgets/client_palette.dart';
 import 'common/widgets/overlay.dart';
 import 'mobile/pages/file_manager_page.dart';
 import 'mobile/pages/remote_page.dart';
@@ -251,16 +250,16 @@ class MyTheme {
   MyTheme._();
 
   static const Color grayBg = Color(0xFFEFEFF2);
-  static const Color accent = Color(0xFF0071FF);
-  static const Color accent50 = Color(0x770071FF);
-  static const Color accent80 = Color(0xAA0071FF);
-  static const Color canvasLight = Color(0xFFF6F7F9);
+  static const Color accent = ClientPalette.accent;
+  static const Color accent50 = Color(0x77024EFF);
+  static const Color accent80 = Color(0xAA024EFF);
+  static const Color canvasLight = Color(0xFFF6F8FB);
   static const Color surfaceLight = Color(0xFFFFFFFF);
-  static const Color borderLight = Color(0xFFE5EAF2);
-  static const Color textMutedLight = Color(0xFF64748B);
-  static const Color canvasDark = Color(0xFF14161B);
-  static const Color surfaceDark = Color(0xFF1C1F26);
-  static const Color borderDark = Color(0xFF2C313C);
+  static const Color borderLight = Color(0xFFE6EAF0);
+  static const Color textMutedLight = ClientPalette.mutedLight;
+  static const Color canvasDark = Color(0xFF090D14);
+  static const Color surfaceDark = Color(0xFF131924);
+  static const Color borderDark = Color(0xFF28303D);
   static const Color textMutedDark = Color(0xFF94A3B8);
   static const Color canvasColor = Color(0xFF212121);
   static const Color border = Color(0xFFCCCCCC);
@@ -268,7 +267,7 @@ class MyTheme {
   static const Color darkGray = Color.fromARGB(255, 148, 148, 148);
   static const Color cmIdColor = Color(0xFF21790B);
   static const Color dark = Colors.black87;
-  static const Color button = Color(0xFF2C8CFF);
+  static const Color button = ClientPalette.accent;
   static const Color hoverBorder = Color(0xFF999999);
 
   // ListTile
@@ -407,7 +406,103 @@ class MyTheme {
     }),
   );
 
-  static ThemeData lightTheme = ThemeData(
+  // Apply the shared chrome at the app boundary. Session surfaces use their
+  // own contrast targets and explicit video, camera and terminal backgrounds.
+  static ThemeData _clientTheme(ThemeData theme) {
+    if (!isAndroid && !isDesktop) return theme;
+    final p = ClientPalette(theme.brightness == Brightness.dark);
+    final action = p.primaryFg;
+    return theme.copyWith(
+      primaryColor: p.brand,
+      canvasColor: p.surface,
+      scaffoldBackgroundColor: p.surface,
+      cardColor: p.surface,
+      dialogBackgroundColor: p.surface,
+      hoverColor: p.controlHover,
+      dividerColor: p.border,
+      hintColor: p.muted,
+      colorScheme: theme.colorScheme.copyWith(
+        primary: p.brand,
+        onPrimary: Colors.white,
+        secondary: action,
+        surface: p.surface,
+        onSurface: p.title,
+        onSurfaceVariant: p.label,
+        error: p.danger,
+        outline: p.strongBorder,
+      ),
+      textTheme: theme.textTheme.apply(
+        bodyColor: p.title,
+        displayColor: p.title,
+      ),
+      iconTheme: theme.iconTheme.copyWith(color: p.label),
+      appBarTheme: theme.appBarTheme.copyWith(
+        foregroundColor: p.title,
+        backgroundColor: p.surface,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        centerTitle: false,
+        titleSpacing: 16,
+        titleTextStyle: TextStyle(
+          color: p.title,
+          fontSize: isAndroid ? 18 : 15,
+          fontWeight: FontWeight.w700,
+        ),
+        iconTheme: IconThemeData(color: p.title, size: 22),
+      ),
+      dividerTheme: theme.dividerTheme.copyWith(color: p.border),
+      cardTheme: theme.cardTheme.copyWith(
+        color: p.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+          side: BorderSide(color: p.border),
+        ),
+      ),
+      tabBarTheme: theme.tabBarTheme.copyWith(
+        labelColor: action,
+        unselectedLabelColor: p.label,
+        labelStyle: TextStyle(
+            fontSize: isAndroid ? 14 : 13, fontWeight: FontWeight.w600),
+        unselectedLabelStyle: TextStyle(
+            fontSize: isAndroid ? 14 : 13, fontWeight: FontWeight.w400),
+        indicatorColor: action,
+        indicatorSize: TabBarIndicatorSize.label,
+      ),
+      textSelectionTheme: TextSelectionThemeData(
+        cursorColor: action,
+        selectionColor: action.withOpacity(.22),
+        selectionHandleColor: action,
+      ),
+      tooltipTheme: theme.tooltipTheme.copyWith(
+        decoration: BoxDecoration(
+          color: const Color(0xF11A2230),
+          borderRadius: BorderRadius.circular(7),
+        ),
+        textStyle: const TextStyle(color: Colors.white, fontSize: 12),
+      ),
+      popupMenuTheme: theme.popupMenuTheme.copyWith(
+        color: p.surface,
+        surfaceTintColor: Colors.transparent,
+        elevation: 6,
+        shape: RoundedRectangleBorder(
+          side: BorderSide(color: p.border),
+          borderRadius: BorderRadius.circular(10),
+        ),
+      ),
+      bottomSheetTheme: theme.bottomSheetTheme.copyWith(
+        backgroundColor: p.surface,
+        modalBackgroundColor: p.surface,
+        surfaceTintColor: Colors.transparent,
+        shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+      ),
+    );
+  }
+
+  static final ThemeData lightTheme = _clientTheme(_lightTheme());
+
+  static ThemeData _lightTheme() => ThemeData(
     // https://stackoverflow.com/questions/77537315/after-upgrading-to-flutter-3-16-the-app-bar-background-color-button-size-and
     useMaterial3: false,
     brightness: Brightness.light,
@@ -425,7 +520,7 @@ class MyTheme {
           ? const TextStyle(
               fontSize: 15,
               fontWeight: FontWeight.w700,
-              color: Color(0xFF0F172A),
+              color: Color(0xFF111827),
             )
           : null,
       contentTextStyle: (isDesktop || isWebDesktop)
@@ -441,7 +536,7 @@ class MyTheme {
         side: BorderSide(
           width: 1,
           color: (isDesktop || isWebDesktop)
-              ? const Color(0xFFE2E8F0)
+              ? const Color(0xFFE6EAF0)
               : borderLight,
         ),
       ),
@@ -449,7 +544,7 @@ class MyTheme {
     scrollbarTheme: scrollbarTheme,
     inputDecorationTheme: isDesktop
         ? InputDecorationTheme(
-            fillColor: const Color(0xFFF4F7FB),
+            fillColor: const Color(0xFFF6F8FB),
             hintStyle: const TextStyle(
               fontSize: 12.5,
               color: Color(0xFF94A3B8),
@@ -460,16 +555,16 @@ class MyTheme {
             isDense: true,
             border: OutlineInputBorder(
               borderRadius: BorderRadius.circular(7),
-              borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+              borderSide: const BorderSide(color: Color(0xFFD0D7E2)),
             ),
             enabledBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(7),
-              borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+              borderSide: const BorderSide(color: Color(0xFFD0D7E2)),
             ),
             focusedBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(7),
               borderSide:
-                  const BorderSide(color: Color(0xFF2563EB), width: 1.3),
+                  const BorderSide(color: Color(0xFF024EFF), width: 1.3),
             ),
           )
         : null,
@@ -538,7 +633,7 @@ class MyTheme {
     filledButtonTheme: (isDesktop || isWebDesktop)
         ? FilledButtonThemeData(
             style: FilledButton.styleFrom(
-              backgroundColor: const Color(0xFF2563EB),
+              backgroundColor: const Color(0xFF024EFF),
               foregroundColor: Colors.white,
               elevation: 0,
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
@@ -554,7 +649,7 @@ class MyTheme {
     elevatedButtonTheme: ElevatedButtonThemeData(
       style: ElevatedButton.styleFrom(
         backgroundColor: (isDesktop || isWebDesktop)
-            ? const Color(0xFF2563EB)
+            ? const Color(0xFF024EFF)
             : MyTheme.accent,
         foregroundColor: Colors.white,
         elevation: 0,
@@ -575,11 +670,11 @@ class MyTheme {
       style: OutlinedButton.styleFrom(
         backgroundColor: (isDesktop || isWebDesktop) ? surfaceLight : grayBg,
         foregroundColor: (isDesktop || isWebDesktop)
-            ? const Color(0xFF0F172A)
+            ? const Color(0xFF111827)
             : Colors.black87,
         side: BorderSide(
           color: (isDesktop || isWebDesktop)
-              ? const Color(0xFFCBD5E1)
+              ? const Color(0xFFD0D7E2)
               : borderLight,
         ),
         padding: (isDesktop || isWebDesktop)
@@ -614,7 +709,7 @@ class MyTheme {
         shape: RoundedRectangleBorder(
           side: BorderSide(
             color: (isDesktop || isWebDesktop)
-                ? const Color(0xFFE2E8F0)
+                ? const Color(0xFFE6EAF0)
                 : Colors.transparent,
             width: 1,
           ),
@@ -626,7 +721,9 @@ class MyTheme {
       TabbarTheme.light,
     ],
   );
-  static ThemeData darkTheme = ThemeData(
+  static final ThemeData darkTheme = _clientTheme(_darkTheme());
+
+  static ThemeData _darkTheme() => ThemeData(
     useMaterial3: false,
     brightness: Brightness.dark,
     hoverColor: Color(0xFF262A33),
@@ -639,7 +736,7 @@ class MyTheme {
     dialogTheme: DialogTheme(
       elevation: 18,
       backgroundColor: (isDesktop || isWebDesktop)
-          ? const Color(0xFF181E29)
+          ? const Color(0xFF131924)
           : surfaceDark,
       titleTextStyle: (isDesktop || isWebDesktop)
           ? const TextStyle(
@@ -669,7 +766,7 @@ class MyTheme {
     scrollbarTheme: scrollbarThemeDark,
     inputDecorationTheme: (isDesktop || isWebDesktop)
         ? InputDecorationTheme(
-            fillColor: const Color(0xFF11151D),
+            fillColor: const Color(0xFF1A2230),
             hintStyle: const TextStyle(
               fontSize: 12.5,
               color: Color(0xFF64748B),
@@ -792,7 +889,7 @@ class MyTheme {
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
         backgroundColor: (isDesktop || isWebDesktop)
-            ? const Color(0xFF1E2533)
+            ? const Color(0xFF1A2230)
             : const Color(0xFF24252B),
         side: BorderSide(
           color: (isDesktop || isWebDesktop)
@@ -831,10 +928,10 @@ class MyTheme {
       background: canvasDark,
     ),
     popupMenuTheme: PopupMenuThemeData(
-        color: const Color(0xFF181E29),
+        color: const Color(0xFF131924),
         elevation: 8,
         shape: RoundedRectangleBorder(
-          side: const BorderSide(color: Color(0xFF2A3446), width: 1),
+          side: const BorderSide(color: Color(0xFF28303D), width: 1),
           borderRadius: const BorderRadius.all(Radius.circular(10.0)),
         )),
   ).copyWith(
@@ -1203,7 +1300,7 @@ class OverlayDialogManager {
                           style: const TextStyle(fontSize: 15))),
                   if (extra != null) ...[
                     const SizedBox(height: 14),
-                    Center(child: extra!),
+                    Center(child: extra),
                   ],
                   const SizedBox(height: 20),
                   Offstage(
@@ -1252,6 +1349,7 @@ class OverlayDialogManager {
   void hideMobileActionsOverlay({store = true}) {
     if (_mobileActionsOverlayEntry != null) {
       _mobileActionsOverlayEntry!.remove();
+      _mobileActionsOverlayEntry!.dispose();
       _mobileActionsOverlayEntry = null;
       setMobileActionsOverlayVisible(false, store: store);
       return;
@@ -1272,16 +1370,21 @@ class OverlayDialogManager {
 }
 
 makeMobileActionsOverlayEntry(VoidCallback? onHide, {FFI? ffi}) {
-  makeMobileActions(BuildContext context, double s) {
-    final scale = s < 0.85 ? 0.85 : s;
-    final session = ffi ?? gFFI;
+  final session = ffi ?? gFFI;
+  final model = session.ffiModel;
+
+  Widget makeMobileActions(BuildContext context) {
+    // These are local controls. Zooming the remote screen should not resize them.
+    const scale = 1.0;
     const double overlayW = 200;
     const double overlayH = 45;
     computeOverlayPosition() {
       final screenW = MediaQuery.of(context).size.width;
       final screenH = MediaQuery.of(context).size.height;
-      final left = (screenW - overlayW * scale) / 2;
-      final top = screenH - (overlayH + 80) * scale;
+      final left = isDesktop
+          ? max(0.0, screenW - overlayW - 16)
+          : (screenW - overlayW) / 2;
+      final top = max(0.0, screenH - overlayH - (isDesktop ? 56 : 80));
       return Offset(left, top);
     }
 
@@ -1316,15 +1419,16 @@ makeMobileActionsOverlayEntry(VoidCallback? onHide, {FFI? ffi}) {
     );
   }
 
-  return OverlayEntry(builder: (context) {
-    if (isDesktop) {
-      final c = Provider.of<CanvasModel>(context);
-      return makeMobileActions(context, c.scale * 2.0);
-    } else {
-      return makeMobileActions(
-          isAndroid ? context : globalKey.currentContext!, 1.0);
-    }
-  });
+  return OverlayEntry(
+    builder: (context) => ListenableBuilder(
+      listenable: model,
+      builder: (context, _) {
+        if (!model.canNavigateAndroid) return const SizedBox.shrink();
+        return makeMobileActions(
+            isAndroid || isDesktop ? context : globalKey.currentContext!);
+      },
+    ),
+  );
 }
 
 void showToast(String text,
@@ -1405,6 +1509,36 @@ class _CustomAlertDialogState extends State<CustomAlertDialog> {
   late final FocusScopeNode _scopeNode = FocusScopeNode();
   bool _tabTapped = false;
 
+  Timer? _revealFieldDelay;
+  double _keyboardHeight = 0;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!isAndroid) return;
+    final media = MediaQuery.of(context);
+    if (_keyboardHeight == media.viewInsets.bottom) return;
+    _keyboardHeight = media.viewInsets.bottom;
+    _revealFieldDelay?.cancel();
+    if (!_hasLimitedInputSpace(media)) return;
+    // Wait for Dialog's inset animation before centering the focused input.
+    _revealFieldDelay = Timer(const Duration(milliseconds: 140), () {
+      if (!mounted || !_scopeNode.hasFocus) return;
+      final field = FocusManager.instance.primaryFocus?.context;
+      if (field == null || !field.mounted) return;
+      if (field.widget is! EditableText &&
+          field.findAncestorStateOfType<EditableTextState>() == null) return;
+      Scrollable.ensureVisible(field, alignment: 0.5);
+    });
+  }
+
+  bool _hasLimitedInputSpace(MediaQueryData media) {
+    final height = media.size.height - media.viewInsets.vertical;
+    return isAndroid &&
+        media.viewInsets.bottom > 0 &&
+        height - media.padding.vertical < 200;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -1420,6 +1554,7 @@ class _CustomAlertDialogState extends State<CustomAlertDialog> {
 
   @override
   void dispose() {
+    _revealFieldDelay?.cancel();
     _scopeNode.dispose();
     super.dispose();
   }
@@ -1467,6 +1602,7 @@ class _CustomAlertDialogState extends State<CustomAlertDialog> {
     }
 
     if (!(isDesktop || isWebDesktop)) {
+      final compactInsets = _hasLimitedInputSpace(MediaQuery.of(context));
       final mobileActions = <Widget>[
         if (widget.leadingActions != null) ...widget.leadingActions!,
         if (widget.actions != null) ...widget.actions!,
@@ -1474,6 +1610,9 @@ class _CustomAlertDialogState extends State<CustomAlertDialog> {
       return wrapFocusScope(
         AlertDialog(
           scrollable: true,
+          insetPadding: compactInsets
+              ? const EdgeInsets.symmetric(horizontal: 16, vertical: 2)
+              : null,
           title: widget.title,
           content: ConstrainedBox(
             constraints: widget.contentBoxConstraints,
@@ -1485,7 +1624,9 @@ class _CustomAlertDialogState extends State<CustomAlertDialog> {
           titlePadding: widget.titlePadding ?? MyTheme.dialogTitlePadding(),
           contentPadding: MyTheme.dialogContentPadding(
               actions: mobileActions.isNotEmpty || widget.actions is List),
-          actionsPadding: MyTheme.dialogActionsPadding(),
+          actionsPadding: compactInsets
+              ? const EdgeInsets.symmetric(horizontal: 12)
+              : MyTheme.dialogActionsPadding(),
           buttonPadding: MyTheme.dialogButtonPadding,
         ),
       );
@@ -2278,28 +2419,6 @@ bool mainGetPeerBoolOptionSync(String id, String key) {
 // Don't use `option2bool()` and `bool2option()` to convert the session option.
 // Use `sessionGetToggleOption()` and `sessionToggleOption()` instead.
 // Because all session options use `Y` and `<Empty>` as values.
-
-Future<bool> matchPeer(
-    String searchText, Peer peer, PeerTabIndex peerTabIndex) async {
-  if (searchText.isEmpty) {
-    return true;
-  }
-  if (peer.id.toLowerCase().contains(searchText)) {
-    return true;
-  }
-  if (peer.hostname.toLowerCase().contains(searchText) ||
-      peer.username.toLowerCase().contains(searchText)) {
-    return true;
-  }
-  if (peer.alias.toLowerCase().contains(searchText)) {
-    return true;
-  }
-  if (peerTabShowNote(peerTabIndex) &&
-      peer.note.toLowerCase().contains(searchText)) {
-    return true;
-  }
-  return false;
-}
 
 /// Get the image for the current [platform].
 Widget getPlatformImage(String platform, {double size = 50}) {

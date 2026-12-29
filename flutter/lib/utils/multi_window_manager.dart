@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'dart:math' as math;
+import 'package:window_size/window_size.dart' as window_size;
 
 import 'package:desktop_multi_window/desktop_multi_window.dart';
 import 'package:flutter/foundation.dart';
@@ -144,6 +146,26 @@ class RustDeskMultiWindowManager {
     );
   }
 
+  // The native multi-window plugin and window_size use the same coordinate
+  // space on each desktop. Keep room for the window border on smaller screens.
+  Future<Size> _initialSessionSize() async {
+    const preferred = Size(1280, 720);
+    try {
+      final screen = (await window_size.getWindowInfo()).screen;
+      final area = screen?.visibleFrame;
+      if (area != null &&
+          area.isFinite &&
+          area.width > 32 &&
+          area.height > 32) {
+        return Size(math.min(preferred.width, area.width - 32),
+            math.min(preferred.height, area.height - 32));
+      }
+    } catch (e) {
+      debugPrint('Cannot determine the session work area: $e');
+    }
+    return preferred;
+  }
+
   Future<int> newSessionWindow(
     WindowType type,
     String remoteId,
@@ -151,15 +173,15 @@ class RustDeskMultiWindowManager {
     List<int> windows,
     bool withScreenRect,
   ) async {
+    final initialSize = withScreenRect ? null : await _initialSessionSize();
     final windowController = await DesktopMultiWindow.createWindow(msg);
     if (isWindows) {
       windowController.setInitBackgroundColor(Colors.black);
     }
     final windowId = windowController.windowId;
-    if (!withScreenRect) {
+    if (initialSize != null) {
       windowController
-        ..setFrame(const Offset(0, 0) &
-            Size(1280 + windowId * 20, 720 + windowId * 20))
+        ..setFrame(Offset.zero & initialSize)
         ..center()
         ..setTitle(getWindowNameWithId(
           remoteId,
@@ -359,6 +381,24 @@ class RustDeskMultiWindowManager {
     );
   }
 
+  Future<bool> _callTerminal(int id, String method, String message) async {
+    try {
+      return await DesktopMultiWindow.invokeMethod(id, method, message) == true;
+    } on MissingPluginException {
+      // An older terminal engine may not have a new_terminal handler.
+    } on PlatformException {
+      debugPrint('Terminal window $id unavailable for $method');
+    }
+    // Never drop ownership of a live engine when a channel is temporarily
+    // unavailable. The main window must still close it during shutdown.
+    if (!(await getAllSubWindowIds()).contains(id)) {
+      _terminalWindows.remove(id);
+      _inactiveWindows.remove(id);
+      _activeWindows.remove(id);
+    }
+    return false;
+  }
+
   Future<MultiWindowCallResult> newTerminal(
     String remoteId, {
     String? password,
@@ -367,19 +407,14 @@ class RustDeskMultiWindowManager {
     bool? forceRelay,
     String? connToken,
   }) async {
-    // Iterate through terminal windows in reverse order to prioritize
-    // the most recently added or used windows, as they are more likely
-    // to have an active session.
-    for (final windowId in _terminalWindows.reversed) {
-      if (await DesktopMultiWindow.invokeMethod(
-          windowId, kWindowEventActiveSession, remoteId)) {
-        return MultiWindowCallResult(windowId, null);
+    final windows = _terminalWindows.reversed.toList();
+    for (final id in windows) {
+      if (_activeWindows.contains(id) &&
+          await _callTerminal(id, kWindowEventActiveSession, remoteId)) {
+        return MultiWindowCallResult(id, null);
       }
     }
 
-    // Terminal windows should always create new windows, not reuse
-    // This avoids the MissingPluginException when trying to invoke
-    // new_terminal on an inactive window
     var params = {
       "type": WindowType.Terminal.index,
       "id": remoteId,
@@ -393,7 +428,22 @@ class RustDeskMultiWindowManager {
     }
     final msg = jsonEncode(params);
 
-    // Always create a new window for terminal
+    // The plugin hides session windows on close. Reserve an idle window
+    // before awaiting its reply so two opens cannot take the same engine.
+    for (final id in windows) {
+      if (!_inactiveWindows.remove(id)) continue;
+      if (await _callTerminal(id, kWindowEventNewTerminal, msg)) {
+        await registerActiveWindow(id);
+        final window = WindowController.fromWindowId(id);
+        await window.show();
+        await window.focus();
+        return MultiWindowCallResult(id, null);
+      }
+      if (_terminalWindows.contains(id) && !_activeWindows.contains(id)) {
+        _inactiveWindows.add(id);
+      }
+    }
+
     final windowId = await newSessionWindow(
         WindowType.Terminal, remoteId, msg, _terminalWindows, false);
     return MultiWindowCallResult(windowId, null);

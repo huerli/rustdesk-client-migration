@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common.dart';
+import 'package:flutter_hbb/common/widgets/client_palette.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_home_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_setting_page.dart';
@@ -14,9 +15,6 @@ import '../../common/shared_state.dart';
 
 class DesktopTabPage extends StatefulWidget {
   const DesktopTabPage({Key? key}) : super(key: key);
-
-  static bool get _showPermanentSettingsTab =>
-      !bind.isIncomingOnly() && !bind.isDisableSettings();
 
   @override
   State<DesktopTabPage> createState() => _DesktopTabPageState();
@@ -35,7 +33,7 @@ class DesktopTabPage extends StatefulWidget {
             label: kTabLabelSettingPage,
             selectedIcon: Icons.settings_rounded,
             unselectedIcon: Icons.settings_outlined,
-            closable: bind.isIncomingOnly(),
+            closable: true,
             page: DesktopSettingPage(
               key: const ValueKey(kTabLabelSettingPage),
               initialTabkey: initialPage,
@@ -50,6 +48,19 @@ class DesktopTabPage extends StatefulWidget {
 class _DesktopTabPageState extends State<DesktopTabPage> {
   final tabController = DesktopTabController(tabType: DesktopTabType.main);
 
+  final _connectionFocus = FocusNode(debugLabel: 'Remote ID');
+
+  void _newConnection() {
+    final state = tabController.state.value;
+    if (state.selected == 0) {
+      _connectionFocus.requestFocus();
+      return;
+    }
+    tabController.jumpTo(0, onShown: () {
+      if (mounted && state.selected == 0) _connectionFocus.requestFocus();
+    });
+  }
+
   _DesktopTabPageState() {
     RemoteCountState.init();
     Get.put<DesktopTabController>(tabController);
@@ -61,20 +72,9 @@ class _DesktopTabPageState extends State<DesktopTabPage> {
         unselectedIcon: Icons.home_outlined,
         closable: false,
         page: DesktopHomePage(
+          connectionFocus: _connectionFocus,
           key: const ValueKey(kTabLabelHomePage),
         )));
-    if (DesktopTabPage._showPermanentSettingsTab) {
-      tabState.tabs.add(TabInfo(
-          key: kTabLabelSettingPage,
-          label: kTabLabelSettingPage,
-          selectedIcon: Icons.settings_rounded,
-          unselectedIcon: Icons.settings_outlined,
-          closable: false,
-          page: DesktopSettingPage(
-            key: const ValueKey(kTabLabelSettingPage),
-            initialTabkey: SettingsTabKey.general,
-          )));
-    }
     tabState.scrollController.itemCount = tabState.tabs.length;
     tabState.selected = 0;
     if (bind.isIncomingOnly()) {
@@ -109,6 +109,7 @@ class _DesktopTabPageState extends State<DesktopTabPage> {
   @override
   void dispose() {
     // HardwareKeyboard.instance.removeHandler(_handleKeyEvent);
+    _connectionFocus.dispose();
     Get.delete<DesktopTabController>();
 
     super.dispose();
@@ -116,12 +117,34 @@ class _DesktopTabPageState extends State<DesktopTabPage> {
 
   @override
   Widget build(BuildContext context) {
-    final tabWidget = Container(
-        child: Scaffold(
-            backgroundColor: Theme.of(context).colorScheme.background,
-            body: DesktopTab(
-              controller: tabController,
-            )));
+    final p = ClientPalette.of(context);
+    final tabWidget = Scaffold(
+      backgroundColor: p.subtleSurface,
+      body: DesktopTab(
+        controller: tabController,
+        afterTabs: bind.isIncomingOnly()
+            ? null
+            : ActionIcon(
+                message: 'New Connection',
+                icon: Icons.add_rounded,
+                iconSize: 17,
+                onTap: _newConnection,
+                isClose: false,
+              ),
+        tail: bind.isDisableSettings() || bind.isIncomingOnly()
+            ? null
+            : Row(mainAxisSize: MainAxisSize.min, children: [
+                ActionIcon(
+                    message: 'Settings',
+                    icon: Icons.settings_outlined,
+                    iconSize: 16,
+                    isClose: false,
+                    onTap: DesktopTabPage.onAddSetting),
+                VerticalDivider(
+                    color: p.border, width: 12, indent: 6, endIndent: 6),
+              ]),
+      ),
+    );
     return isMacOS || kUseCompatibleUiMode
         ? tabWidget
         : Obx(

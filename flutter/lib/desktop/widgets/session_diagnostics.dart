@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../common.dart';
+import '../../common/widgets/client_palette.dart';
 import '../../common/widgets/overlay.dart';
 import '../../models/model.dart';
 import '../../models/video_timing.dart';
@@ -60,7 +61,9 @@ class SessionDiagnosticsButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final model = ffi.qualityMonitorModel;
     final showDuration = MediaQuery.sizeOf(context).width >= 480;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final p = ClientPalette.of(context);
+    final isDark = p.dark;
+    final showLatency = MediaQuery.sizeOf(context).width >= 780;
     return MenuAnchor(
       consumeOutsideTap: true,
       crossAxisUnconstrained: false,
@@ -104,13 +107,11 @@ class SessionDiagnosticsButton extends StatelessWidget {
           listenable: model,
           builder: (context, _) {
             final isOpen = controller.isOpen;
-            final dotColor = _rttHealthDotColor(_rttMs(model.data));
-            final iconColor = isOpen
-                ? (isDark ? const Color(0xFF60A5FA) : const Color(0xFF2563EB))
-                : (isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569));
-            final textColor = isOpen
-                ? (isDark ? const Color(0xFF93C5FD) : const Color(0xFF1D4ED8))
-                : (isDark ? const Color(0xFFE2E8F0) : const Color(0xFF1E293B));
+            final latency = _rttMs(model.data);
+            final dotColor =
+                latency == null ? p.muted : _rttHealthDotColor(latency);
+            final iconColor = isOpen ? p.primaryFg : p.label;
+            final textColor = isOpen ? p.primaryFg : p.title;
             return Padding(
               padding: const EdgeInsets.symmetric(horizontal: 4),
               child: SizedBox(
@@ -161,7 +162,7 @@ class SessionDiagnosticsButton extends StatelessWidget {
                     }),
                     shape: WidgetStatePropertyAll(
                       RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(999),
+                        borderRadius: BorderRadius.circular(6),
                       ),
                     ),
                   ),
@@ -185,6 +186,21 @@ class SessionDiagnosticsButton extends StatelessWidget {
                         size: 13.5,
                         color: iconColor,
                       ),
+                      if (showLatency && latency != null) ...[
+                        const SizedBox(width: 4),
+                        Text('${latency.round()} ms',
+                            style: TextStyle(
+                                fontSize: 11.5,
+                                color: textColor,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures()
+                                ])),
+                        VerticalDivider(
+                            width: 13,
+                            indent: 5,
+                            endIndent: 5,
+                            color: p.strongBorder)
+                      ],
                       if (showDuration) ...[
                         const SizedBox(width: 4),
                         Text(

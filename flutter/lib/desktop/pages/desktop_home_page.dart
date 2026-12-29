@@ -5,7 +5,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common.dart';
-import 'package:flutter_hbb/common/widgets/animated_rotation_widget.dart';
+import 'package:flutter_hbb/common/widgets/client_palette.dart';
 import 'package:flutter_hbb/common/widgets/custom_password.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/pages/connection_page.dart';
@@ -25,7 +25,8 @@ import 'package:window_manager/window_manager.dart';
 import 'package:window_size/window_size.dart' as window_size;
 
 class DesktopHomePage extends StatefulWidget {
-  const DesktopHomePage({Key? key}) : super(key: key);
+  final FocusNode connectionFocus;
+  const DesktopHomePage({super.key, required this.connectionFocus});
 
   @override
   State<DesktopHomePage> createState() => _DesktopHomePageState();
@@ -34,7 +35,7 @@ class DesktopHomePage extends StatefulWidget {
 const borderColor = Color(0xFF2F65BA);
 
 class _DesktopHomePageState extends State<DesktopHomePage>
-    with AutomaticKeepAliveClientMixin, WidgetsBindingObserver {
+    with AutomaticKeepAliveClientMixin, WidgetsBindingObserver, WindowListener {
   final _leftPaneScrollController = ScrollController();
 
   @override
@@ -47,10 +48,17 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   var watchIsInputMonitoring = false;
   var watchIsCanRecordAudio = false;
   Timer? _updateTimer;
+  Timer? _recentRefresh;
   bool isCardClosed = false;
   String _localLanIp = '';
   String _localHostname = '';
   bool _hideCm = false;
+  bool _revealOtp = false;
+  bool _permanentPassword = false;
+  void _hideOtp() {
+    if (mounted && _revealOtp) setState(() => _revealOtp = false);
+  }
+
   bool _lanDiscoveryEnabled = true;
   bool _narrowLocalExpanded = false;
   bool _isNarrowLayout = false;
@@ -67,9 +75,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   Widget build(BuildContext context) {
     super.build(context);
     final isIncomingOnly = bind.isIncomingOnly();
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final dividerColor =
-        isDark ? const Color(0xFF283040) : const Color(0xFFE2E8F0);
+    final dividerColor = ClientPalette.of(context).border;
     if (isIncomingOnly) {
       _isNarrowLayout = false;
       return _buildBlock(
@@ -91,7 +97,11 @@ class _DesktopHomePageState extends State<DesktopHomePage>
               children: [
                 buildLeftPane(
                   context,
-                  sidebarWidth: constraints.maxWidth < 860 ? 202.0 : 216.0,
+                  sidebarWidth: constraints.maxWidth < 860
+                      ? 228.0
+                      : constraints.maxWidth < 1040
+                          ? 250.0
+                          : 276.0,
                 ),
                 VerticalDivider(width: 1, color: dividerColor),
                 Expanded(child: buildRightPane(context)),
@@ -144,162 +154,160 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   Widget buildLeftPane(BuildContext context, {double? sidebarWidth}) {
     final isIncomingOnly = bind.isIncomingOnly();
     final isOutgoingOnly = bind.isOutgoingOnly();
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final sidebarBg =
-        isDark ? const Color(0xFF12161E) : const Color(0xFFF3F6FA);
-    final borderColor =
-        isDark ? const Color(0xFF283040) : const Color(0xFFE2E8F0);
+    final p = ClientPalette.of(context);
+    final sidebarBg = p.subtleSurface;
     final hasUpdater = !isWeb &&
         (isWindows || isLinux || isMacOS) &&
         !bind.isCustomClient() &&
         bind.mainGetCommonSync(key: 'toolbox-updater') == 'true';
 
+    final showSettings = (isIncomingOnly || isOutgoingOnly) &&
+        !bind.isDisableSettings() &&
+        DesktopSettingPage.tabKeys.isNotEmpty;
+    final showAccount =
+        DesktopSettingPage.tabKeys.contains(SettingsTabKey.account);
+    final showNetwork = !bind.isDisableSettings() &&
+        DesktopSettingPage.tabKeys.contains(SettingsTabKey.network);
+    Widget network() => Container(
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
+          decoration: BoxDecoration(
+              color: p.surface,
+              borderRadius: BorderRadius.circular(11),
+              border: Border.all(color: p.border)),
+          child: Row(children: [
+            Expanded(
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                  OnlineStatusWidget(
+                      compact: true,
+                      onSvcStatusChanged: isIncomingOnly
+                          ? () {
+                              if (isInHomePage()) _scheduleWindowSize();
+                            }
+                          : null),
+                  if (showAccount && showNetwork)
+                    Obx(() {
+                      final loggedIn = gFFI.userModel.isLogin;
+                      final server = displayedLoginServer;
+                      final host = Uri.tryParse(server)?.host ?? '';
+                      if (host.isEmpty) return const SizedBox.shrink();
+                      return Padding(
+                          padding: const EdgeInsetsDirectional.only(
+                              start: 14, top: 2),
+                          child: Tooltip(
+                              message: [
+                                translate(loggedIn ? 'API Server' : 'Login server'),
+                                server
+                              ].join(' · '),
+                              child: Text(host,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                      fontSize: 11.5, color: p.muted))));
+                    }),
+                ])),
+            if (showNetwork)
+              ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 80),
+                  child: _link('Network', SettingsTabKey.network)),
+          ]),
+        );
+    Widget footer() => Container(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+          decoration: BoxDecoration(
+              color: sidebarBg,
+              border: Border(top: BorderSide(color: p.border))),
+          child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (showAccount)
+                  AccountEntry(
+                      open: () => DesktopSettingPage.switch2page(
+                          SettingsTabKey.account)),
+                if (hasUpdater || showSettings)
+                  Row(children: [
+                    if (showSettings)
+                      _SidebarIconButton(
+                          icon: Icons.settings_outlined,
+                          size: 17,
+                          tooltip: translate('Settings'),
+                          onTap: DesktopTabPage.onAddSetting),
+                    if (hasUpdater)
+                      const Expanded(child: ToolboxUpdateButton(compact: true)),
+                  ]),
+              ]),
+        );
     final topChildren = <Widget>[
       if (!isOutgoingOnly) buildPresetPasswordWarning(),
-      if (bind.isCustomClient())
-        Align(
-          alignment: Alignment.center,
-          child: loadPowered(context),
-        ),
-      Align(
-        alignment: Alignment.center,
-        child: loadLogo(),
-      ),
+      if (bind.isCustomClient()) ...[
+        Align(alignment: Alignment.center, child: loadPowered(context)),
+        Align(alignment: Alignment.center, child: loadLogo()),
+      ],
+      if (!isOutgoingOnly) network(),
+      const SizedBox(height: 16),
       buildTip(context),
-      if (DesktopSettingPage.tabKeys.contains(SettingsTabKey.account))
-        AccountEntry(open: () => DesktopSettingPage.switch2page(SettingsTabKey.account)),
       if (!isOutgoingOnly) ...[
-        const SizedBox(height: 8),
+        const SizedBox(height: 7),
         _buildLocalDesktopCard(context),
         buildActiveSessionPill(context),
       ],
       Obx(() {
         final card = buildHelpCards(stateGlobal.updateUrl.value);
-        if (isIncomingOnly && isInHomePage()) {
-          Future.delayed(const Duration(milliseconds: 300), () {
-            if (mounted) {
-              _updateWindowSize();
-            }
-          });
-        }
+        if (isIncomingOnly && isInHomePage()) _scheduleWindowSize();
         return card;
       }),
     ];
-
-    Widget buildOnlineStatus() => OnlineStatusWidget(
-          compact: true,
-          onSvcStatusChanged: isIncomingOnly
-              ? () {
-                  if (isInHomePage()) {
-                    Future.delayed(const Duration(milliseconds: 300), () {
-                      if (mounted) {
-                        _updateWindowSize();
-                      }
-                    });
-                  }
-                }
-              : null,
-        );
-
-    Widget buildFooter() {
-      return Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-        decoration: BoxDecoration(
-          color: sidebarBg,
-          border: Border(top: BorderSide(color: borderColor, width: 1)),
-        ),
-        child: Obx(() {
-          final stopped = svcStopped.value;
-          if (isOutgoingOnly) {
-            return SizedBox(
-              height: 28,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  _SidebarIconButton(
-                    icon: Icons.settings_outlined,
-                    size: 18,
-                    tooltip: translate('Settings'),
-                    onTap: () {
-                      if (DesktopSettingPage.tabKeys.isNotEmpty) {
-                        DesktopSettingPage.switch2page(
-                            DesktopSettingPage.tabKeys[0]);
-                      }
-                    },
-                  ),
-                  const Spacer(),
-                  if (hasUpdater) const ToolboxUpdateButton(compact: true),
-                ],
-              ),
-            );
-          }
-          if (hasUpdater && !stopped) {
-            return SizedBox(
-              height: 28,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  Expanded(child: buildOnlineStatus()),
-                  const SizedBox(width: 8),
-                  const ToolboxUpdateButton(compact: true),
-                ],
-              ),
-            );
-          }
-          if (hasUpdater && stopped) {
-            return Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                buildOnlineStatus(),
-                const SizedBox(height: 8),
-                const SizedBox(
-                  width: double.infinity,
-                  child: ToolboxUpdateButton(compact: true),
-                ),
-              ],
-            );
-          }
-          return ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 28),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: buildOnlineStatus(),
-            ),
-          );
-        }),
-      );
-    }
-
-    if (isIncomingOnly) {
-      topChildren.add(const SizedBox(height: 12));
-      topChildren.add(buildFooter());
-    }
-
+    final hasFooter = hasUpdater || showSettings || showAccount;
     return ChangeNotifierProvider.value(
       value: gFFI.serverModel,
       child: Container(
-        width: sidebarWidth ?? (isIncomingOnly ? 280.0 : 216.0),
+        width: sidebarWidth ?? (isIncomingOnly ? 280.0 : 276.0),
         color: sidebarBg,
-        child: Column(
-          children: [
+        child: LayoutBuilder(builder: (context, space) {
+          final pinned = !isIncomingOnly && space.maxHeight > 390 && hasFooter;
+          return Column(children: [
             Expanded(
-              child: SingleChildScrollView(
-                controller: _leftPaneScrollController,
-                padding: isIncomingOnly
-                    ? const EdgeInsets.fromLTRB(12, 12, 12, 8)
-                    : const EdgeInsets.fromLTRB(12, 12, 12, 10),
-                child: Column(
+                child: SingleChildScrollView(
+              controller: _leftPaneScrollController,
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 10),
+              child: Column(
                   key: _childKey,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: topChildren,
-                ),
-              ),
-            ),
-            if (!isIncomingOnly) buildFooter(),
-          ],
-        ),
+                  children: [
+                    ...topChildren,
+                    if (!pinned && hasFooter) footer()
+                  ]),
+            )),
+            if (pinned) footer(),
+          ]);
+        }),
       ),
+    );
+  }
+
+  Timer? _resizeDelay;
+  void _scheduleWindowSize() {
+    _resizeDelay?.cancel();
+    _resizeDelay = Timer(const Duration(milliseconds: 300), () {
+      if (mounted && isInHomePage()) _updateWindowSize();
+    });
+  }
+
+  Widget _link(String label, SettingsTabKey tab) {
+    final p = ClientPalette.of(context);
+    return TextButton(
+      style: TextButton.styleFrom(
+          foregroundColor: p.primaryFg,
+          padding: const EdgeInsets.symmetric(horizontal: 3),
+          minimumSize: const Size(0, 26),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+      onPressed: () => DesktopSettingPage.switch2page(tab),
+      child: Text(translate(label),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500)),
     );
   }
 
@@ -515,366 +523,158 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   }
 
   buildRightPane(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return Container(
-      color: isDark ? const Color(0xFF0F141D) : const Color(0xFFF6F8FB),
-      child: ConnectionPage(key: _rightPaneKey),
-    );
+    return ConnectionPage(
+        key: _rightPaneKey, connectionFocus: widget.connectionFocus);
   }
 
   Widget _buildLocalDesktopCard(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final cardBorderColor =
-        isDark ? const Color(0xFF283040) : const Color(0xFFE2E8F0);
-
-    return Container(
-      decoration: BoxDecoration(
-        color: theme.cardColor,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: cardBorderColor, width: 1),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _buildIdSection(context),
-          Divider(height: 1, thickness: 1, color: cardBorderColor),
-          _buildSecuritySection(context),
-          Divider(height: 1, thickness: 1, color: cardBorderColor),
-          _buildLanSection(context),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildIdSection(BuildContext context) {
+    final p = ClientPalette.of(context);
     final model = gFFI.serverModel;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final textColor =
-        isDark ? const Color(0xFFF1F5F9) : const Color(0xFF0F172A);
-    final mutedColor =
-        isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+    final safety = !bind.isDisableSettings() &&
+        DesktopSettingPage.tabKeys.contains(SettingsTabKey.safety);
+    Widget field(TextEditingController controller, {bool otp = false}) {
+      return ValueListenableBuilder<TextEditingValue>(
+        valueListenable: controller,
+        builder: (context, value, _) {
+          final text = value.text;
+          final canCopy = text.trim().isNotEmpty &&
+              text != '-' &&
+              text != translate('Generating ...');
+          void copy() {
+            if (!canCopy) return;
+            Clipboard.setData(ClipboardData(text: text));
+            showToast(translate('Copied'));
+          }
 
-    void copyId() {
-      final idText = model.serverId.text;
-      if (idText.isNotEmpty) {
-        Clipboard.setData(ClipboardData(text: idText));
-        showToast(translate("Copied"));
-      }
+          return Container(
+            padding: const EdgeInsetsDirectional.only(
+                start: 12, end: 8, top: 8, bottom: 8),
+            constraints: BoxConstraints(minHeight: otp ? 45 : 53),
+            decoration: BoxDecoration(
+                color: p.surface,
+                borderRadius: BorderRadius.circular(11),
+                border: Border.all(color: p.border)),
+            child: Row(children: [
+              Expanded(
+                  child: InkWell(
+                      onTap: canCopy ? copy : null,
+                      child: Tooltip(
+                          message: translate('Copy to clipboard'),
+                          child: Align(
+                              alignment: AlignmentDirectional.centerStart,
+                              child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                      otp && canCopy && !_revealOtp
+                                          ? '••••••'
+                                          : text,
+                                      maxLines: 1,
+                                      style: TextStyle(
+                                          fontSize: otp ? 19 : 23,
+                                          color: p.title,
+                                          fontWeight: FontWeight.w700,
+                                          letterSpacing: otp ? 1.5 : .65,
+                                          fontFeatures: const [
+                                            FontFeature.tabularFigures()
+                                          ]))))))),
+              if (otp) ...[
+                if (canCopy)
+                  _SidebarIconButton(
+                      icon: _revealOtp
+                          ? Icons.visibility_off_outlined
+                          : Icons.visibility_outlined,
+                      size: 15,
+                      tooltip: translate(
+                          _revealOtp ? 'Hide password' : 'Show password'),
+                      onTap: () => setState(() => _revealOtp = !_revealOtp)),
+                _SidebarIconButton(
+                    icon: Icons.refresh_rounded,
+                    size: 15,
+                    tooltip: translate('Refresh Password'),
+                    onTap: () {
+                      _hideOtp();
+                      bind.mainUpdateTemporaryPassword();
+                    }),
+              ],
+              if (canCopy)
+                _SidebarIconButton(
+                    icon: Icons.copy_rounded,
+                    size: 15,
+                    tooltip: translate('Copy to clipboard'),
+                    onTap: copy),
+            ]),
+          );
+        },
+      );
     }
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  translate("ID"),
-                  maxLines: 1,
+    Widget line(String title, String label) => Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Row(children: [
+          Flexible(
+              child: Text(translate(title),
+                  style: TextStyle(fontSize: 12, color: p.label))),
+          const SizedBox(width: 10),
+          Expanded(
+              flex: 2,
+              child: Text(translate(label),
+                  textAlign: TextAlign.end,
+                  style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: p.title))),
+        ]));
+    return Consumer<ServerModel>(builder: (context, server, _) {
+      final temporary = server.approveMode != 'click' &&
+          server.verificationMethod != kUsePermanentPassword;
+      final permanent = _permanentPassword &&
+          server.verificationMethod != kUseTemporaryPassword &&
+          server.approveMode != 'click';
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        field(model.serverId),
+        const SizedBox(height: 13),
+        Row(children: [
+          Expanded(
+              child: Text(
+                  translate(temporary ? 'One-time Password' : 'Security'),
+                  maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w600,
-                    color: mutedColor,
-                  ),
-                ),
-              ),
-              _SidebarIconButton(
-                icon: Icons.copy_rounded,
-                size: 13.5,
-                boxed: true,
-                tooltip: translate('Copy to clipboard'),
-                onTap: copyId,
-              ),
-              const SizedBox(width: 4),
-              _SidebarIconButton(
-                icon: Icons.more_horiz_rounded,
-                size: 15,
-                boxed: true,
-                tooltip: translate('Settings'),
-                onTap: DesktopTabPage.onAddSetting,
-              ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          ValueListenableBuilder<TextEditingValue>(
-            valueListenable: model.serverId,
-            builder: (context, value, _) {
-              return MouseRegion(
-                cursor: SystemMouseCursors.click,
-                child: GestureDetector(
-                  onTap: copyId,
-                  onDoubleTap: copyId,
-                  child: Tooltip(
-                    message: translate('Copy to clipboard'),
-                    child: Text(
-                      value.text,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 19,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.4,
-                        color: textColor,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ),
-                ),
-              );
-            },
-          ),
+                      fontSize: 12,
+                      color: p.muted,
+                      fontWeight: FontWeight.w600))),
+          if (safety)
+            Flexible(child: _link('Security settings', SettingsTabKey.safety)),
+        ]),
+        if (temporary) ...[
+          const SizedBox(height: 6),
+          field(model.serverPasswd, otp: true),
         ],
-      ),
-    );
-  }
-
-  Widget _buildSecuritySection(BuildContext context) {
-    return Consumer<ServerModel>(
-      builder: (context, model, child) {
-        final theme = Theme.of(context);
-        final isDark = theme.brightness == Brightness.dark;
-        final primary = theme.colorScheme.primary;
-        final textColor =
-            isDark ? const Color(0xFFF1F5F9) : const Color(0xFF0F172A);
-        final mutedColor =
-            isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
-        final slatePillBg =
-            isDark ? const Color(0xFF1E2636) : const Color(0xFFF1F5F9);
-        final slatePillBorder =
-            isDark ? const Color(0xFF2E3A50) : const Color(0xFFE2E8F0);
-        final slatePillFg =
-            isDark ? const Color(0xFFCBD5E1) : const Color(0xFF475569);
-
-        final showOneTime = model.approveMode != 'click' &&
-            model.verificationMethod != kUsePermanentPassword;
-        final hideCm = _hideCm;
-
-        void copyOtp() {
-          if (showOneTime && model.serverPasswd.text.isNotEmpty) {
-            Clipboard.setData(ClipboardData(text: model.serverPasswd.text));
-            showToast(translate("Copied"));
-          }
-        }
-
-        Widget buildPill({
-          required String text,
-          required Color bg,
-          required Color fg,
-          Color? border,
-          IconData? icon,
-        }) {
-          return Container(
-            height: 25,
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            decoration: BoxDecoration(
-              color: bg,
-              borderRadius: BorderRadius.circular(6),
-              border:
-                  border != null ? Border.all(color: border, width: 1) : null,
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (icon != null) ...[
-                  Icon(icon, size: 11.5, color: fg),
-                  const SizedBox(width: 4),
-                ],
-                Flexible(
-                  child: Text(
-                    text,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: fg,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          );
-        }
-
-        if (!showOneTime) {
-          final modeLabel = translate(model.approveMode == 'click'
-              ? 'Accept sessions via click'
-              : 'Permanent password');
-          return Padding(
-            padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Text(
-                      translate("Security"),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                        color: mutedColor,
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Align(
-                        alignment: Alignment.centerRight,
-                        child: Tooltip(
-                          message: modeLabel,
-                          child: buildPill(
-                            icon: Icons.lock_outline_rounded,
-                            text: modeLabel,
-                            bg: primary.withOpacity(isDark ? 0.18 : 0.08),
-                            fg: isDark ? const Color(0xFF93C5FD) : primary,
-                            border: primary.withOpacity(isDark ? 0.40 : 0.22),
-                          ),
-                        ),
-                      ),
-                    ),
-                    if (!bind.isDisableSettings()) ...[
-                      const SizedBox(width: 5),
-                      _SidebarIconButton(
-                        icon: Icons.edit_outlined,
-                        size: 13.5,
-                        boxed: true,
-                        tooltip: translate('Change Password'),
-                        onTap: () => DesktopSettingPage.switch2page(
-                            SettingsTabKey.safety),
-                      ),
-                    ],
-                  ],
-                ),
-                if (hideCm) ...[
-                  const SizedBox(height: 6),
-                  buildPill(
-                    text: translate('CM hidden'),
-                    bg: slatePillBg,
-                    fg: slatePillFg,
-                    border: slatePillBorder,
-                  ),
-                ],
-              ],
-            ),
-          );
-        }
-
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      translate("One-time Password"),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                        color: mutedColor,
-                      ),
-                    ),
-                  ),
-                  _SidebarIconButton(
-                    icon: Icons.copy_rounded,
-                    size: 13.5,
-                    boxed: true,
-                    tooltip: translate('Copy to clipboard'),
-                    onTap: copyOtp,
-                  ),
-                  const SizedBox(width: 4),
-                  AnimatedRotationWidget(
-                    onPressed: () => bind.mainUpdateTemporaryPassword(),
-                    child: Tooltip(
-                      message: translate('Refresh Password'),
-                      child: Container(
-                        width: 25,
-                        height: 25,
-                        decoration: BoxDecoration(
-                          color: isDark
-                              ? const Color(0xFF1B2230)
-                              : const Color(0xFFF8FAFC),
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(
-                            color: isDark
-                                ? const Color(0xFF283040)
-                                : const Color(0xFFE2E8F0),
-                            width: 1,
-                          ),
-                        ),
-                        child: Center(
-                          child: Icon(
-                            Icons.refresh_rounded,
-                            color: mutedColor,
-                            size: 14.5,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  if (!bind.isDisableSettings()) ...[
-                    const SizedBox(width: 4),
-                    _SidebarIconButton(
-                      icon: Icons.edit_outlined,
-                      size: 13.5,
-                      boxed: true,
-                      tooltip: translate('Change Password'),
-                      onTap: () =>
-                          DesktopSettingPage.switch2page(SettingsTabKey.safety),
-                    ),
-                  ],
-                ],
-              ),
-              const SizedBox(height: 4),
-              ValueListenableBuilder<TextEditingValue>(
-                valueListenable: model.serverPasswd,
-                builder: (context, value, _) {
-                  return MouseRegion(
-                    cursor: SystemMouseCursors.click,
-                    child: GestureDetector(
-                      onTap: copyOtp,
-                      onDoubleTap: copyOtp,
-                      child: Tooltip(
-                        message: translate('Copy to clipboard'),
-                        child: Text(
-                          value.text,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 16.5,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 0.6,
-                            color: textColor,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                      ),
-                    ),
-                  );
-                },
-              ),
-              if (hideCm) ...[
-                const SizedBox(height: 6),
-                buildPill(
-                  text: translate('CM hidden'),
-                  bg: slatePillBg,
-                  fg: slatePillFg,
-                  border: slatePillBorder,
-                ),
-              ],
-            ],
-          ),
-        );
-      },
-    );
+        Divider(color: p.border, height: 31),
+        line(
+            'Connection approval',
+            server.approveMode == 'click'
+                ? 'Manual approval'
+                : server.approveMode == 'password'
+                    ? 'Password only'
+                    : 'Password or approval'),
+        line('Permanent password', permanent ? 'On' : 'Off'),
+        if (_hideCm)
+          Text(translate('CM hidden'),
+              style: TextStyle(color: p.warningFg, fontSize: 12)),
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Icon(Icons.verified_user_outlined, size: 15, color: p.primaryFg),
+          const SizedBox(width: 6),
+          Expanded(
+              child: Text(
+                  translate('Only accept requests from people you trust.'),
+                  style:
+                      TextStyle(fontSize: 12, color: p.muted, height: 1.45))),
+        ]),
+        const SizedBox(height: 11),
+        _buildLanSection(context),
+      ]);
+    });
   }
 
   Widget _buildLanSection(BuildContext context) {
@@ -988,7 +788,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
       if (count <= 0) {
         return const SizedBox.shrink();
       }
-      final label = translate('{} sessions').replaceFirst('{}', '$count');
+      final label = translate('{$count} sessions');
       return Container(
         margin: const EdgeInsets.only(top: 10),
         padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
@@ -1039,9 +839,9 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     return Row(
       children: [
         Text(
-          translate("Your Desktop"),
+          translate("Your desktop ID"),
           style: TextStyle(
-            fontSize: 13.5,
+            fontSize: 12,
             fontWeight: FontWeight.w700,
             color: titleColor,
           ),
@@ -1396,13 +1196,25 @@ class _DesktopHomePageState extends State<DesktopHomePage>
         bind.mainDiscover();
       }
     });
+    windowManager.addListener(this);
+    gFFI.serverModel.serverPasswd.addListener(_hideOtp);
+    _permanentPassword =
+        bind.mainGetCommonSync(key: 'permanent-password-set') == 'true';
     _updateTimer = periodic_immediate(const Duration(seconds: 1), () async {
       await gFFI.serverModel.fetchID();
       final tick = _updateTimer?.tick ?? 0;
       final inHome = isInHomePage();
+      if (!mounted) return;
+      if (!inHome) _hideOtp();
       final enteredHome = inHome && !_wasInHomePage;
       _wasInHomePage = inHome;
+      if (enteredHome) _scheduleRecentRefresh();
       if (tick == 1 || tick % 3 == 0 || enteredHome) {
+        final permanent =
+            bind.mainGetCommonSync(key: 'permanent-password-set') == 'true';
+        if (_permanentPassword != permanent) {
+          setState(() => _permanentPassword = permanent);
+        }
         await _refreshLocalLanIp(discoverOnChange: true);
       }
       final nextHideCm = bind.mainGetOptionSync(key: 'allow-hide-cm') == 'Y';
@@ -1515,6 +1327,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
       }
       if (call.method == kWindowMainWindowOnTop) {
         windowOnTop(null);
+        _scheduleRecentRefresh();
       } else if (call.method == kWindowRefreshCurrentUser) {
         gFFI.userModel.refreshCurrentUser();
       } else if (call.method == kWindowGetScreenList) {
@@ -1526,6 +1339,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
         await rustDeskWinManager.registerActiveWindow(call.arguments["id"]);
       } else if (call.method == kWindowEventHide) {
         await rustDeskWinManager.unregisterActiveWindow(call.arguments['id']);
+        _scheduleRecentRefresh();
       } else if (call.method == kWindowConnect) {
         await connectMainDesktop(
           call.arguments['id'],
@@ -1607,6 +1421,10 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     platformFFI.unregisterEventHandler(
         _networkStateEventKey, _networkStateHandlerName);
     _uniLinksSubscription?.cancel();
+    gFFI.serverModel.serverPasswd.removeListener(_hideOtp);
+    windowManager.removeListener(this);
+    _recentRefresh?.cancel();
+    _resizeDelay?.cancel();
     _leftPaneScrollController.dispose();
     rustDeskWinManager.unregisterActiveWindowListener(onActiveWindowChanged);
     Get.delete<RxBool>(tag: 'stop-service');
@@ -1615,13 +1433,31 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     super.dispose();
   }
 
+  // Session windows and external launches can write recent peers in
+  // another process. Coalesce hide, focus and resume on the way back.
+  void _scheduleRecentRefresh() {
+    if (!mounted || bind.isIncomingOnly()) return;
+    _recentRefresh?.cancel();
+    _recentRefresh = Timer(const Duration(milliseconds: 180), () {
+      if (mounted && isInHomePage()) bind.mainLoadRecentPeers();
+    });
+  }
+
+  @override
+  void onWindowFocus() => _scheduleRecentRefresh();
+
+  @override
+  void onWindowBlur() => _hideOtp();
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
+    if (state != AppLifecycleState.resumed) _hideOtp();
     if (state == AppLifecycleState.resumed) {
       shouldBeBlocked(_block, canBeBlocked);
       _refreshLocalLanIp(discoverOnChange: true);
       if (!bind.isIncomingOnly() && isInHomePage()) {
+        _scheduleRecentRefresh();
         bind.mainDiscover();
       }
     }

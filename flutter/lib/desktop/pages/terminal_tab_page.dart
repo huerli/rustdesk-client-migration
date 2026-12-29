@@ -505,14 +505,19 @@ class _TerminalTabPageState extends State<TerminalTabPage> {
     HardwareKeyboard.instance.addHandler(_handleKeyEvent);
 
     rustDeskWinManager.setMethodHandler((call, fromWindowId) async {
-      print(
-          "[Remote Terminal] call ${call.method} with args ${call.arguments} from window $fromWindowId");
       if (call.method == kWindowEventNewTerminal) {
+        // Only an empty, fully released window can switch to a new peer.
+        if (!mounted ||
+            tabController.length != 0 ||
+            _closingTabs.isNotEmpty ||
+            TerminalConnectionManager.getConnectionCount() != 0) {
+          return false;
+        }
         final args = jsonDecode(call.arguments);
         final id = args['id'];
-        windowOnTop(windowId());
-        // Allow multiple terminals for the same connection
-        final terminalId = args['terminalId'] ?? _nextTerminalId++;
+        _windowClosing = false;
+        final int terminalId = args['terminalId'] ?? 1;
+        _nextTerminalId = terminalId + 1;
         tabController.add(_createTerminalTab(
           peerId: id,
           terminalId: terminalId,
@@ -522,6 +527,7 @@ class _TerminalTabPageState extends State<TerminalTabPage> {
           forceRelay: args['forceRelay'],
           connToken: args['connToken'],
         ));
+        return true;
       } else if (call.method == kWindowEventRestoreTerminalSessions) {
         _restoreSessions(call.arguments);
       } else if (call.method == "onDestroy") {
@@ -530,7 +536,7 @@ class _TerminalTabPageState extends State<TerminalTabPage> {
       } else if (call.method == kWindowActionRebuild) {
         reloadCurrentWindow();
       } else if (call.method == kWindowEventActiveSession) {
-        if (tabController.state.value.tabs.isEmpty) {
+        if (_windowClosing || tabController.state.value.tabs.isEmpty) {
           return false;
         }
         final currentTab = tabController.state.value.selectedTabInfo;
@@ -593,7 +599,13 @@ class _TerminalTabPageState extends State<TerminalTabPage> {
           '[TerminalTabPage] Skip restore: no seed tab for peer $peerId');
       return;
     }
+    final connection = TerminalConnectionManager.getExistingConnection(peerId);
     for (final terminalId in sortedSessions) {
+      if (!mounted ||
+          _windowClosing ||
+          connection != TerminalConnectionManager.getExistingConnection(peerId)) {
+        return;
+      }
       if (!existingTerminalIds.add(terminalId)) {
         continue;
       }
@@ -770,12 +782,14 @@ class _TerminalTabPageState extends State<TerminalTabPage> {
   }
 
   void onRemoveId(String id) {
-    if (tabController.state.value.tabs.isEmpty) {
+    if (!_windowClosing && tabController.state.value.tabs.isEmpty) {
+      _windowClosing = true;
       WindowController.fromWindowId(windowId()).close();
     }
   }
 
   Future<void> _closeWindowFromConnection() async {
+    if (_windowClosing) return;
     await _closeAllTabs();
     await WindowController.fromWindowId(windowId()).close();
   }

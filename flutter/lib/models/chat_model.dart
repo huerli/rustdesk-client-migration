@@ -58,6 +58,8 @@ class MessageBody {
 class ChatModel with ChangeNotifier {
   static final clientModeID = -1;
 
+  StreamSubscription<bool>? _overlaySubscription;
+  Timer? _focusTimer;
   OverlayEntry? chatIconOverlayEntry;
   OverlayEntry? chatWindowOverlayEntry;
 
@@ -85,8 +87,13 @@ class ChatModel with ChangeNotifier {
 
   @override
   void dispose() {
+    _overlaySubscription?.cancel();
+    _focusTimer?.cancel();
+    hideChatIconOverlay();
+    hideChatWindowOverlay();
     inputNode.removeListener(_updateChatInputControl);
     _restoreChatInputControl();
+    inputNode.dispose();
     textController.dispose();
     super.dispose();
   }
@@ -108,15 +115,12 @@ class ChatModel with ChangeNotifier {
   bool get isShowCMSidePage => _isShowCMSidePage;
 
   void setOverlayState(BlockableOverlayState blockableOverlayState) {
+    if (_overlaySubscription != null &&
+        identical(blockableOverlayState, _blockableOverlayState)) return;
+    _overlaySubscription?.cancel();
     _blockableOverlayState = blockableOverlayState;
-
-    _blockableOverlayState.addMiddleBlockedListener((v) {
-      if (!v) {
-        isWindowFocus.value = false;
-        if (isWindowFocus.value) {
-          isWindowFocus.toggle();
-        }
-      }
+    _overlaySubscription = blockableOverlayState.middleBlocked.listen((v) {
+      if (!v) isWindowFocus.value = false;
     });
   }
 
@@ -163,39 +167,34 @@ class ChatModel with ChangeNotifier {
   ChatUser? get currentUser => _messages[_currentKey]?.chatUser;
 
   showChatIconOverlay({Offset offset = const Offset(200, 50)}) {
-    if (chatIconOverlayEntry != null) {
-      chatIconOverlayEntry!.remove();
-    }
-    // mobile check navigationBar
-    final bar = navigationBarKey.currentWidget;
-    if (bar != null) {
-      if ((bar as BottomNavigationBar).currentIndex == 1) {
-        return;
-      }
-    }
+    if (chatIconOverlayEntry != null) return;
+    if (!currentKey.isOut &&
+        HomePage.homeKey.currentState?.isChatPageCurrentTab == true) return;
 
     final overlayState = _blockableOverlayState.state;
-    if (overlayState == null) return;
+    if (overlayState == null || !overlayState.mounted) return;
 
     final overlay = OverlayEntry(builder: (context) {
-      return DraggableFloatWidget(
-        config: DraggableFloatWidgetBaseConfig(
-          initPositionYInTop: false,
-          initPositionYMarginBorder: 100,
-          borderTopContainTopBar: true,
-        ),
-        child: FloatingActionButton(
-          onPressed: () {
-            if (chatWindowOverlayEntry == null) {
-              showChatWindowOverlay();
-            } else {
-              hideChatWindowOverlay();
-            }
-          },
-          backgroundColor: Theme.of(context).colorScheme.primary,
-          child: SvgPicture.asset('assets/chat2.svg'),
-        ),
-      );
+      return Offstage(
+          offstage: chatWindowOverlayEntry != null,
+          child: DraggableFloatWidget(
+            config: DraggableFloatWidgetBaseConfig(
+              initPositionYInTop: false,
+              initPositionYMarginBorder: 100,
+              borderTopContainTopBar: true,
+            ),
+            child: FloatingActionButton(
+              onPressed: () {
+                if (chatWindowOverlayEntry == null) {
+                  showChatWindowOverlay();
+                } else {
+                  hideChatWindowOverlay();
+                }
+              },
+              backgroundColor: Theme.of(context).colorScheme.primary,
+              child: SvgPicture.asset('assets/chat2.svg'),
+            ),
+          ));
     });
     overlayState.insert(overlay);
     chatIconOverlayEntry = overlay;
@@ -203,7 +202,9 @@ class ChatModel with ChangeNotifier {
 
   hideChatIconOverlay() {
     if (chatIconOverlayEntry != null) {
-      chatIconOverlayEntry!.remove();
+      chatIconOverlayEntry!
+        ..remove()
+        ..dispose();
       chatIconOverlayEntry = null;
     }
   }
@@ -211,11 +212,10 @@ class ChatModel with ChangeNotifier {
   showChatWindowOverlay(
       {Offset? chatInitPos, bool requestSoftKeyboard = true}) {
     if (chatWindowOverlayEntry != null) return;
+    final overlayState = _blockableOverlayState.state;
+    if (overlayState == null || !overlayState.mounted) return;
     isWindowFocus.value = true;
     _blockableOverlayState.setMiddleBlocked(true);
-
-    final overlayState = _blockableOverlayState.state;
-    if (overlayState == null) return;
     if (isMobile) {
       _softKeyboardRequested.value = requestSoftKeyboard;
       gFFI.invokeMethod("enable_soft_keyboard", true);
@@ -237,12 +237,22 @@ class ChatModel with ChangeNotifier {
           },
           child: DraggableChatWindow(
               position: chatInitPos ?? chatWindowPosition,
-              width: 250,
-              height: 350,
+              width: isDesktop
+                  ? MediaQuery.sizeOf(context)
+                      .width
+                      .clamp(0.0, 288.0)
+                      .toDouble()
+                  : 250,
+              height: isDesktop
+                  ? (MediaQuery.sizeOf(context).height - 64)
+                      .clamp(0.0, 460.0)
+                      .toDouble()
+                  : 350,
               chatModel: this));
     });
     overlayState.insert(overlay);
     chatWindowOverlayEntry = overlay;
+    chatIconOverlayEntry?.markNeedsBuild();
     if (isMobile && !requestSoftKeyboard) {
       inputNode.addListener(_updateChatInputControl);
       _updateChatInputControl();
@@ -253,8 +263,12 @@ class ChatModel with ChangeNotifier {
   hideChatWindowOverlay() {
     if (chatWindowOverlayEntry != null) {
       _blockableOverlayState.setMiddleBlocked(false);
-      chatWindowOverlayEntry!.remove();
+      _focusTimer?.cancel();
+      chatWindowOverlayEntry!
+        ..remove()
+        ..dispose();
       chatWindowOverlayEntry = null;
+      chatIconOverlayEntry?.markNeedsBuild();
       _softKeyboardRequested.value = false;
       inputNode.removeListener(_updateChatInputControl);
       _restoreChatInputControl();
@@ -469,7 +483,7 @@ class ChatModel with ChangeNotifier {
           parent.target?.serverModel.jumpTo(id);
         }
       } else {
-        if (HomePage.homeKey.currentState?.isChatPageCurrentTab != true ||
+        if (HomePage.homeKey.currentState?.isChatConversationVisible != true ||
             _currentKey != messagekey) {
           client.unreadChatMessageCount.value += 1;
           mobileUpdateUnreadSum();
@@ -566,6 +580,9 @@ class ChatModel with ChangeNotifier {
   }
 
   close() {
+    _focusTimer?.cancel();
+    _overlaySubscription?.cancel();
+    _overlaySubscription = null;
     hideChatIconOverlay();
     hideChatWindowOverlay();
     notifyListeners();
@@ -576,7 +593,8 @@ class ChatModel with ChangeNotifier {
   }
 
   void requestChatInputFocus() {
-    Timer(Duration(milliseconds: 100), () {
+    _focusTimer?.cancel();
+    _focusTimer = Timer(const Duration(milliseconds: 100), () {
       if (inputNode.hasListeners && inputNode.canRequestFocus) {
         inputNode.requestFocus();
       }

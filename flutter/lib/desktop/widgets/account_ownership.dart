@@ -3,6 +3,10 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 import '../../common.dart';
+import '../../common/hbbs/login_server.dart';
+import '../../common/hbbs/qr_login.dart';
+import '../../consts.dart';
+import '../../models/platform_model.dart';
 import '../../common/formatter/id_formatter.dart';
 import '../../common/widgets/login.dart';
 import '../../models/account_devices.dart';
@@ -81,7 +85,7 @@ Future<void> changeOwnership(BuildContext context,
     if (unbind &&
         !await confirmAccountAction(
           context,
-          '解除本机绑定',
+          translate('Unlink this computer'),
           '本机将从原账户及共享列表中移除，当前控制端登录状态不变。',
           destructive: true,
         )) return;
@@ -141,15 +145,24 @@ String get _identity {
   final user = gFFI.userModel;
   final name = user.userName.value;
   final display = user.displayName.value;
-  if (name.isEmpty) return '未登录';
+  if (name.isEmpty) return translate('Not signed in');
   return display.isEmpty || display == name ? '@$name' : '@$name · $display';
 }
 
 String get _ownership {
   final state = localOwnership.snapshot.value;
-  if (state == null) return '归属未知';
-  if (state['bound_owner_id'] == '') return '未绑定账户';
-  return '已归属 @${state['bound_owner_name']}';
+  if (state == null) return translate('Ownership unknown');
+  if (state['bound_owner_id'] == '') {
+    return translate('Not linked to an account');
+  }
+  return [translate('Owner'), "@${state['bound_owner_name']}"].join(' ');
+}
+
+String get displayedLoginServer {
+  localOwnership.serverConfigVersion.value;
+  final server = localOwnership.api.value;
+  if (server.isEmpty) return '';
+  return LoginServer.fromCurrent(server).suggested;
 }
 
 class AccountEntry extends StatefulWidget {
@@ -182,46 +195,145 @@ class _AccountEntryState extends State<AccountEntry>
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final p = DesktopUiPalette.of(context);
-    return Container(
-      margin: const EdgeInsets.only(top: 8),
-      decoration: BoxDecoration(
-          color: theme.cardColor,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: p.border)),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(10),
-        onTap: () {
-          localOwnership.refresh();
-          widget.open();
-        },
-        child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
-            child: Row(children: [
-              Icon(Icons.account_circle_outlined,
-                  size: 20, color: DesktopUiPalette.accent),
+    void openSettings() {
+      localOwnership.refresh();
+      widget.open();
+    }
+
+    return Obx(() {
+      final user = gFFI.userModel;
+      final loggedIn = user.isLogin;
+      final name =
+          loggedIn ? user.accountLabelWithHandle : translate('Not signed in');
+      final server = displayedLoginServer;
+      final endpoint = Uri.tryParse(server);
+      final label = endpoint?.host.isNotEmpty == true ? endpoint!.host : server;
+      final canScan =
+          bind.mainGetBuildinOption(key: kOptionHideAccountPasswordLogin) !=
+                  'Y' &&
+              !isPublicApiServer(server) &&
+              QrLoginServer.supports(server);
+      final avatar = CircleAvatar(
+          radius: 17,
+          backgroundColor: loggedIn ? p.brand : p.trackSurface,
+          foregroundColor: loggedIn ? Colors.white : p.muted,
+          child: loggedIn && name.isNotEmpty
+              ? Text(name.characters.first.toUpperCase(),
+                  style: const TextStyle(fontSize: 15))
+              : const Icon(Icons.person_outline, size: 19));
+      final image = loggedIn
+          ? buildAvatarWidget(
+              avatar: bind.mainResolveAvatarUrl(avatar: user.avatar.value),
+              size: 34,
+              borderRadius: 17,
+              fallback: avatar)
+          : null;
+      return Material(
+          color: Colors.transparent,
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            InkWell(
+              onTap: loggedIn ? openSettings : () => loginDialog(),
+              borderRadius: BorderRadius.circular(8),
+              child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Row(children: [
+                    image ?? avatar,
+                    const SizedBox(width: 10),
+                    Expanded(
+                        child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                          Row(children: [
+                            Flexible(
+                                child: Text(name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                        color: p.title,
+                                        fontWeight: FontWeight.w600,
+                                        fontSize: 14))),
+                            if (loggedIn)
+                              Padding(
+                                  padding: const EdgeInsets.only(left: 6),
+                                  child: Icon(Icons.circle,
+                                      size: 7, color: p.successFg)),
+                          ]),
+                          if (label.isNotEmpty)
+                            Tooltip(
+                                message: server,
+                                child: Text(label,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                        color: p.muted, fontSize: 12))),
+                        ])),
+                    IconButton(
+                        tooltip: translate('Account'),
+                        icon: Icon(Icons.settings_outlined,
+                            size: 16, color: p.label),
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints.tightFor(
+                            width: 30, height: 30),
+                        onPressed: openSettings),
+                  ])),
+            ),
+            const SizedBox(height: 5),
+            Row(children: [
+              Text(translate('This device'),
+                  style: TextStyle(color: p.muted, fontSize: 12)),
               const SizedBox(width: 8),
               Expanded(
-                  child: Obx(() => Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('控制端 · $_identity',
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                    color: p.title,
-                                    fontWeight: FontWeight.w600,
-                                    fontSize: 13)),
-                            const SizedBox(height: 3),
-                            Text('本机 · $_ownership',
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.bodySmall
-                                    ?.copyWith(color: p.muted)),
-                          ]))),
-              Icon(Icons.chevron_right, size: 16, color: p.muted),
-            ])),
-      ),
-    );
+                  child: Tooltip(
+                      message: _ownership,
+                      child: Text(_ownership,
+                          maxLines: 1,
+                          textAlign: TextAlign.end,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: p.body, fontSize: 12)))),
+            ]),
+            const SizedBox(height: 4),
+            Row(children: [
+              if (!loggedIn)
+                Flexible(
+                    child: TextButton(
+                        style: TextButton.styleFrom(
+                            foregroundColor: p.primaryFg,
+                            minimumSize: const Size(0, 30),
+                            padding: const EdgeInsets.symmetric(horizontal: 3)),
+                        onPressed: () => loginDialog(),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          Icon(
+                              canScan
+                                  ? Icons.qr_code_rounded
+                                  : Icons.login_rounded,
+                              size: 15),
+                          const SizedBox(width: 5),
+                          Flexible(
+                              child: Text(
+                                  translate(canScan ? 'QR login' : 'Login'),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 12))),
+                        ]))),
+              if (!loggedIn) const SizedBox(width: 6),
+              Expanded(
+                  child: Align(
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: TextButton(
+                          style: TextButton.styleFrom(
+                              foregroundColor: p.label,
+                              minimumSize: const Size(0, 30),
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 2)),
+                          onPressed: openSettings,
+                          child: Text(translate('Ownership and access'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 12))))),
+            ]),
+          ]));
+    });
   }
 }
 
@@ -231,7 +343,7 @@ class ControllerAccount extends StatelessWidget {
   Widget build(BuildContext context) => Obx(() {
         final p = DesktopUiPalette.of(context);
         final loggedIn = gFFI.userModel.isLogin;
-        final api = localOwnership.api.value.trim();
+        final api = displayedLoginServer;
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -255,18 +367,17 @@ class ControllerAccount extends StatelessWidget {
                         color: p.title,
                       ),
                     ),
-                    DesktopBadge(
-                      text: loggedIn ? '已登录' : '未登录',
-                      tone: loggedIn
-                          ? DesktopBadgeTone.success
-                          : DesktopBadgeTone.neutral,
-                      showDot: loggedIn,
-                    ),
+                    if (loggedIn)
+                      DesktopBadge(
+                        text: translate('Signed in'),
+                        tone: DesktopBadgeTone.success,
+                        showDot: true,
+                      ),
                   ],
                 ),
                 if (loggedIn)
                   DesktopButton(
-                    label: '退出登录',
+                    label: translate('Logout'),
                     icon: Icons.logout_rounded,
                     height: 30,
                     variant: DesktopButtonVariant.dangerOutline,
@@ -275,7 +386,7 @@ class ControllerAccount extends StatelessWidget {
                   )
                 else
                   DesktopButton(
-                    label: '登录账户',
+                    label: translate('Login'),
                     icon: Icons.login_rounded,
                     height: 30,
                     variant: DesktopButtonVariant.primary,
@@ -285,13 +396,14 @@ class ControllerAccount extends StatelessWidget {
             ),
             const SizedBox(height: 10),
             DesktopCopyField(
-              label: 'API 服务器',
-              value: api.isEmpty ? '未配置' : api,
-              copyTooltip: '复制 API 服务器地址',
+              label: translate(loggedIn ? 'API Server' : 'Login server'),
+              value: api.isEmpty ? translate('Not configured') : api,
+              copyTooltip: translate('Copy server address'),
             ),
             const SizedBox(height: 8),
             Text(
-              '切换或退出控制端账户不会解除本机被控归属绑定。',
+              translate(
+                  'Switching accounts or signing out does not unlink this computer.'),
               style: TextStyle(fontSize: 12, color: p.muted),
             ),
           ],
@@ -327,7 +439,7 @@ class LocalAccount extends StatelessWidget {
                 children: [
                   Expanded(
                     child: Text(
-                      '归属状态',
+                      translate('Ownership'),
                       style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w600,
@@ -336,7 +448,11 @@ class LocalAccount extends StatelessWidget {
                     ),
                   ),
                   DesktopBadge(
-                    text: bound ? '已绑定' : (state == null ? '未知' : '未绑定'),
+                    text: bound
+                        ? translate('Linked')
+                        : (state == null
+                            ? translate('Unknown')
+                            : translate('Not linked')),
                     tone: bound
                         ? DesktopBadgeTone.success
                         : DesktopBadgeTone.neutral,
@@ -378,9 +494,9 @@ class LocalAccount extends StatelessWidget {
             LayoutBuilder(
               builder: (context, constraints) {
                 final idBox = DesktopCopyField(
-                  label: '本机 ID',
+                  label: translate('Local ID'),
                   value: idText,
-                  copyTooltip: '复制本机 ID',
+                  copyTooltip: translate('Copy local ID'),
                 );
                 if (constraints.maxWidth >= 460) {
                   return Row(
@@ -426,7 +542,8 @@ class LocalAccount extends StatelessWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                '允许同账户和获授权账户免密直连',
+                                translate(
+                                    'Allow passwordless connections from the owner and authorized accounts'),
                                 style: TextStyle(
                                   fontSize: 12.5,
                                   fontWeight: FontWeight.w600,
@@ -436,7 +553,11 @@ class LocalAccount extends StatelessWidget {
                               if (!mine) ...[
                                 const SizedBox(height: 2),
                                 Text(
-                                  '请登录归属账户 @${state['bound_owner_name']} 以更改此设置',
+                                  [
+                                    translate(
+                                        'Sign in as the owner to change this setting.'),
+                                    "@${state['bound_owner_name']}"
+                                  ].join(' '),
                                   style:
                                       TextStyle(fontSize: 11.5, color: p.muted),
                                 ),
@@ -462,7 +583,10 @@ class LocalAccount extends StatelessWidget {
               children: [
                 if (state != null && user.isNotEmpty && !mine)
                   DesktopButton(
-                    label: bound ? '将本机转移至 @$user' : '将本机绑定至当前账户',
+                    label: bound
+                        ? [translate('Transfer this computer to'), "@$user"]
+                            .join(' ')
+                        : translate('Link this computer to my account'),
                     icon: Icons.link_rounded,
                     height: 30,
                     variant: DesktopButtonVariant.primary,
@@ -470,7 +594,7 @@ class LocalAccount extends StatelessWidget {
                   ),
                 if (!bound)
                   DesktopButton(
-                    label: '部署码 / Key 接入',
+                    label: translate('Deployment code / Key'),
                     icon: Icons.vpn_key_outlined,
                     height: 30,
                     variant: DesktopButtonVariant.softPrimary,
@@ -480,7 +604,7 @@ class LocalAccount extends StatelessWidget {
                   ),
                 if (bound)
                   DesktopButton(
-                    label: '解除本机绑定',
+                    label: translate('Unlink this computer'),
                     icon: Icons.link_off_rounded,
                     height: 30,
                     variant: DesktopButtonVariant.dangerOutline,
@@ -489,7 +613,7 @@ class LocalAccount extends StatelessWidget {
                         : () => changeOwnership(context, unbind: true),
                   ),
                 DesktopButton(
-                  label: '刷新归属',
+                  label: translate('Refresh ownership'),
                   icon: Icons.refresh_rounded,
                   height: 30,
                   variant: DesktopButtonVariant.secondary,

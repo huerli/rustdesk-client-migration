@@ -6,6 +6,7 @@ import 'package:get/get.dart';
 import 'package:provider/provider.dart';
 
 import '../../mobile/pages/home_page.dart';
+import 'client_palette.dart';
 
 enum ChatPageType {
   mobileMain,
@@ -51,7 +52,9 @@ class ChatPage extends StatelessWidget implements PageShape {
                               : Icons.call_received_rounded,
                           color: MyTheme.accent)
                       .marginOnly(right: 6),
-                  Text("${user.firstName}   ${user.id}"),
+                  Expanded(
+                      child: Text("${user.firstName ?? ''}   ${user.id}",
+                          maxLines: 1, overflow: TextOverflow.ellipsis)),
                   if (connected)
                     Container(
                       width: 10,
@@ -70,29 +73,27 @@ class ChatPage extends StatelessWidget implements PageShape {
           }).toList();
         },
         onSelected: (key) {
-          gFFI.chatModel.changeCurrentKey(key);
+          HomePage.homeKey.currentState?.openConversation(key);
         })
   ];
 
   @override
   Widget build(BuildContext context) {
+    final p = ClientPalette.of(context);
     return ChangeNotifierProvider.value(
       value: chatModel,
       child: Container(
-        color: Theme.of(context).scaffoldBackgroundColor,
+        color: p.surface,
         child: Consumer<ChatModel>(
           builder: (context, chatModel, child) {
-            final readOnly = type == ChatPageType.mobileMain &&
-                    (chatModel.currentKey.connId == ChatModel.clientModeID ||
-                        gFFI.serverModel.clients.every((e) =>
-                            e.id != chatModel.currentKey.connId ||
-                            chatModel.currentUser == null)) ||
-                type == ChatPageType.desktopCM &&
-                    gFFI.serverModel.clients
-                            .firstWhereOrNull(
-                                (e) => e.id == chatModel.currentKey.connId)
-                            ?.disconnected ==
-                        true;
+            final readOnly =
+                (type == ChatPageType.desktopCM || type == ChatPageType.mobileMain) &&
+                    (chatModel.currentUser == null ||
+                        gFFI.serverModel.clients.every((client) =>
+                            client.id != chatModel.currentKey.connId ||
+                            client.peerId != chatModel.currentKey.peerId ||
+                            !client.authorized ||
+                            client.disconnected));
             return Stack(
               children: [
                 LayoutBuilder(builder: (context, constraints) {
@@ -113,7 +114,7 @@ class ChatPage extends StatelessWidget implements PageShape {
                         isDense: true,
                         hintText: translate('Write a message'),
                         filled: true,
-                        fillColor: Theme.of(context).colorScheme.background,
+                        fillColor: p.subtleSurface,
                         contentPadding: EdgeInsets.all(10),
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(10.0),
@@ -126,7 +127,7 @@ class ChatPage extends StatelessWidget implements PageShape {
                       sendButtonBuilder: (send) => defaultSendButton(
                         padding:
                             EdgeInsets.symmetric(horizontal: 6, vertical: 0),
-                        color: MyTheme.accent,
+                        color: p.brand,
                         icon: Icons.send_rounded,
                       )(chatModel.isConnManager
                           ? () => chatModel.checkSend(send)
@@ -138,19 +139,22 @@ class ChatPage extends StatelessWidget implements PageShape {
                       textColor: Colors.white,
                       maxWidth: constraints.maxWidth * 0.7,
                       messageTextBuilder: (message, _, __) {
-                        final isOwnMessage = message.user.id.isBlank!;
+                        final isOwnMessage = message.user.id == chatModel.me.id;
                         return Column(
                           crossAxisAlignment: isOwnMessage
                               ? CrossAxisAlignment.end
                               : CrossAxisAlignment.start,
                           children: <Widget>[
                             Text(message.text,
-                                style: TextStyle(color: Colors.white)),
+                                style: TextStyle(
+                                    color:
+                                        isOwnMessage ? Colors.white : p.title,
+                                    height: 1.45)),
                             Text(
                               "${message.createdAt.hour}:${message.createdAt.minute.toString().padLeft(2, '0')}",
                               style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 8,
+                                color: isOwnMessage ? Colors.white70 : p.muted,
+                                fontSize: 10,
                               ),
                             ).marginOnly(top: 3),
                           ],
@@ -158,10 +162,9 @@ class ChatPage extends StatelessWidget implements PageShape {
                       },
                       messageDecorationBuilder:
                           (message, previousMessage, nextMessage) {
-                        final isOwnMessage = message.user.id.isBlank!;
+                        final isOwnMessage = message.user.id == chatModel.me.id;
                         return defaultMessageDecoration(
-                          color:
-                              isOwnMessage ? MyTheme.accent : Colors.blueGrey,
+                          color: isOwnMessage ? p.brand : p.trackSurface,
                           borderTopLeft: 8,
                           borderTopRight: 8,
                           borderBottomRight: isOwnMessage ? 2 : 8,
@@ -177,6 +180,135 @@ class ChatPage extends StatelessWidget implements PageShape {
           },
         ),
       ),
+    );
+  }
+}
+
+class MobileConversationList extends StatelessWidget {
+  final String filter;
+  final ValueChanged<MessageKey> onOpen;
+  const MobileConversationList(
+      {super.key, required this.filter, required this.onOpen});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ClientPalette.of(context);
+    final chat = gFFI.chatModel;
+    return ListenableBuilder(
+      listenable: Listenable.merge([chat, gFFI.serverModel]),
+      builder: (context, _) {
+        final query = filter.trim().toLowerCase();
+        final entries = chat.messages.entries.where((entry) {
+          final user = entry.value.chatUser;
+          final last = entry.value.chatMessages.firstOrNull;
+          return query.isEmpty ||
+              [user.firstName ?? '', user.id, last?.text ?? '']
+                  .any((v) => v.toLowerCase().contains(query));
+        }).toList();
+        int recent(MessageBody value) =>
+            value.chatMessages.firstOrNull?.createdAt.millisecondsSinceEpoch ??
+            0;
+        entries.sort((a, b) => recent(b.value).compareTo(recent(a.value)));
+        if (entries.isEmpty) {
+          return Center(
+              child: SingleChildScrollView(
+            child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(Icons.forum_outlined, size: 34, color: p.muted),
+                  const SizedBox(height: 12),
+                  Text(
+                      translate(query.isEmpty
+                          ? 'No conversations yet'
+                          : 'No matching conversations'),
+                      style: TextStyle(color: p.label),
+                      textAlign: TextAlign.center),
+                ])),
+          ));
+        }
+        return ListView.separated(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          separatorBuilder: (context, index) =>
+              Divider(height: 1, color: p.border, indent: 73, endIndent: 16),
+          itemCount: entries.length,
+          itemBuilder: (context, index) {
+            final entry = entries[index];
+            final user = entry.value.chatUser;
+            final last = entry.value.chatMessages.firstOrNull;
+            final name = (user.firstName ?? '').trim().isEmpty
+                ? user.id
+                : user.firstName!;
+            final client = gFFI.serverModel.clients.firstWhereOrNull((c) =>
+                c.id == entry.key.connId && c.peerId == entry.key.peerId);
+            final online =
+                client != null && client.authorized && !client.disconnected;
+            final time = last?.createdAt.toLocal();
+            final locale = MaterialLocalizations.of(context);
+            return InkWell(
+              onTap: () => onOpen(entry.key),
+              child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                  child: Row(children: [
+                    Stack(children: [
+                      CircleAvatar(
+                          backgroundColor:
+                              online ? p.primaryBg : p.trackSurface,
+                          radius: 22,
+                          foregroundColor: online ? p.primaryFg : p.muted,
+                          child: Text(name.isEmpty
+                              ? '?'
+                              : name.characters.first.toUpperCase())),
+                      Positioned(
+                          right: 0,
+                          bottom: 0,
+                          child: Container(
+                              height: 10,
+                              width: 10,
+                              decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: online ? p.successFg : p.muted,
+                                  border:
+                                      Border.all(color: p.surface, width: 2)))),
+                    ]),
+                    const SizedBox(width: 13),
+                    Expanded(
+                        child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                          Text(name,
+                              style: TextStyle(
+                                  fontSize: 15,
+                                  color: p.title,
+                                  fontWeight: FontWeight.w600),
+                              overflow: TextOverflow.ellipsis,
+                              maxLines: 1),
+                          const SizedBox(height: 4),
+                          Text(last?.text ?? user.id,
+                              style: TextStyle(fontSize: 13, color: p.muted),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis),
+                        ])),
+                    const SizedBox(width: 9),
+                    Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          if (time != null)
+                            Text(
+                                DateUtils.isSameDay(DateTime.now(), time)
+                                    ? locale.formatTimeOfDay(
+                                        TimeOfDay.fromDateTime(time))
+                                    : locale.formatShortMonthDay(time),
+                                style: TextStyle(fontSize: 11, color: p.muted)),
+                          if (client != null)
+                            unreadMessageCountBuilder(
+                                client.unreadChatMessageCount),
+                        ]),
+                  ])),
+            );
+          },
+        );
+      },
     );
   }
 }

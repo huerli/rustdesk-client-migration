@@ -12,6 +12,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter_hbb/models/peer_model.dart';
 
 import '../../common.dart';
+import '../../common/widgets/client_palette.dart';
 import '../../common/widgets/peer_tab_page.dart';
 import '../../common/widgets/autocomplete.dart';
 import '../../consts.dart';
@@ -21,10 +22,13 @@ import 'home_page.dart';
 
 /// Connection page for connecting to a remote peer.
 class ConnectionPage extends StatefulWidget implements PageShape {
-  ConnectionPage({Key? key, required this.appBarActions}) : super(key: key);
+  ConnectionPage(
+      {Key? key, required this.appBarActions, this.searchOnly = false})
+      : super(key: key);
+  final bool searchOnly;
 
   @override
-  final icon = const Icon(Icons.connected_tv);
+  final icon = const Icon(Icons.desktop_windows_outlined);
 
   @override
   final title = translate("Connection");
@@ -89,18 +93,19 @@ class _ConnectionPageState extends State<ConnectionPage> {
     Provider.of<FfiModel>(context);
     return LayoutBuilder(builder: (context, bounds) {
       final shortEditor = isAndroid &&
+          !widget.searchOnly &&
           bounds.maxHeight < 140 &&
           View.of(context).viewInsets.bottom > 0;
       return CustomScrollView(
         slivers: [
           SliverList(
               delegate: SliverChildListDelegate([
-            if (!bind.isCustomClient() && !isIOS)
+            if (!widget.searchOnly && !bind.isCustomClient() && !isIOS)
               Offstage(
                 offstage: shortEditor,
                 child: Obx(() => _buildUpdateUI(stateGlobal.updateUrl.value)),
               ),
-            _buildRemoteIDTextField(bounds.maxHeight),
+            if (!widget.searchOnly) _buildRemoteIDTextField(bounds.maxHeight),
           ])),
           if (isAndroid)
             // Hiding only the tabs leaves a scrollable sliver. The selection
@@ -120,12 +125,13 @@ class _ConnectionPageState extends State<ConnectionPage> {
             SliverFillRemaining(child: PeerTabPage()),
         ],
       );
-    }).marginOnly(top: 2, left: 10, right: 10);
+    }).marginOnly(
+        top: 2, left: isAndroid ? 16 : 10, right: isAndroid ? 16 : 10);
   }
 
   /// Callback for the connect button.
   /// Connects to the selected peer.
-  void onConnect() {
+  void onConnect([_ConnectMode? mode]) {
     var id = _idController.id;
     if (isAndroid && id.isEmpty) {
       _idFocusNode.requestFocus();
@@ -133,7 +139,83 @@ class _ConnectionPageState extends State<ConnectionPage> {
     }
     // Otherwise Android restores the editor and keyboard on session exit.
     if (isAndroid) _idFocusNode.unfocus();
-    connect(context, id);
+    connect(context, id,
+        isFileTransfer: mode == _ConnectMode.file,
+        isViewCamera: mode == _ConnectMode.camera,
+        isTerminal: mode == _ConnectMode.terminal);
+  }
+
+  Future<void> _chooseMode() async {
+    if (_idController.id.isEmpty) {
+      _idFocusNode.requestFocus();
+      return;
+    }
+    _idFocusNode.unfocus();
+    final mode = await showModalBottomSheet<_ConnectMode>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (context) {
+        final p = ClientPalette.of(context);
+        return SafeArea(
+          top: false,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(4, 6, 4, 12),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              ListTile(
+                title: Text(_idController.text,
+                    style:
+                        TextStyle(color: p.title, fontWeight: FontWeight.w700)),
+                trailing: IconButton(
+                  tooltip: translate('Close'),
+                  icon: const Icon(Icons.close),
+                  onPressed: () => Navigator.pop(context),
+                ),
+              ),
+              const Divider(),
+              for (final choice in _ConnectMode.values)
+                if (choice.enabled)
+                  ListTile(
+                    leading: Icon(choice.icon, color: p.primaryFg),
+                    title: Text(translate(choice.label)),
+                    trailing: Icon(Icons.chevron_right, color: p.muted),
+                    onTap: () => Navigator.pop(context, choice),
+                  ),
+            ]),
+          ),
+        );
+      },
+    );
+    if (mounted && mode != null && mode.enabled) onConnect(mode);
+  }
+
+  Widget _moreButton(ClientPalette p, {bool compact = false}) {
+    return Obx(() {
+      final action = _idEmpty.value ? null : _chooseMode;
+      if (compact) {
+        return IconButton(
+            tooltip: translate('More'),
+            icon: const Icon(Icons.more_horiz),
+            onPressed: action);
+      }
+      return OutlinedButton(
+        onPressed: action,
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size(64, 48),
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          backgroundColor: p.surface,
+          foregroundColor: p.title,
+          side: BorderSide(color: p.strongBorder),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Flexible(
+              child: Text(translate('More'),
+                  maxLines: 1, overflow: TextOverflow.ellipsis)),
+          const SizedBox(width: 4),
+          const Icon(Icons.expand_more, size: 18),
+        ]),
+      );
+    });
   }
 
   Future<void> _pasteRemoteId() async {
@@ -158,6 +240,7 @@ class _ConnectionPageState extends State<ConnectionPage> {
   }
 
   void onFocusChanged() {
+    if (isAndroid && mounted) setState(() {});
     _idEmpty.value = isAndroid
         ? trimID(_idEditingController.text).isEmpty
         : _idEditingController.text.isEmpty;
@@ -205,8 +288,10 @@ class _ConnectionPageState extends State<ConnectionPage> {
   /// Search for a peer and connect to it if the id exists.
   Widget _buildRemoteIDTextField(double availableHeight) {
     const connectHeight = 48.0;
-    final fieldHeight =
-        isAndroid ? availableHeight.clamp(60.0, 84.0).toDouble() : 84.0;
+    final p = ClientPalette.of(context);
+    final fieldHeight = isAndroid ? 58.0 : 84.0;
+    final narrow = MediaQuery.sizeOf(context).width < 350;
+    final pasteIcon = narrow || MediaQuery.textScalerOf(context).scale(14) > 19;
     // Keep the action beside the field when vertical space is scarce.
     final wideButton = isAndroid &&
         availableHeight >= fieldHeight + connectHeight + 8 &&
@@ -215,12 +300,17 @@ class _ConnectionPageState extends State<ConnectionPage> {
     final w = SizedBox(
       height: fieldHeight,
       child: Padding(
-        padding: EdgeInsets.symmetric(
-            vertical: fieldHeight < 84 ? 0 : 8, horizontal: 2),
+        padding: isAndroid
+            ? const EdgeInsets.only(bottom: 8)
+            : const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
         child: Ink(
           decoration: BoxDecoration(
-            color: Theme.of(context).cardColor,
-            borderRadius: BorderRadius.all(Radius.circular(13)),
+            color: isAndroid ? p.subtleSurface : Theme.of(context).cardColor,
+            border: isAndroid
+                ? Border.all(
+                    color: _idFocusNode.hasFocus ? p.primaryFg : p.strongBorder)
+                : null,
+            borderRadius: BorderRadius.circular(isAndroid ? 10 : 13),
           ),
           child: Row(
             children: <Widget>[
@@ -288,7 +378,7 @@ class _ConnectionPageState extends State<ConnectionPage> {
                       return AutoSizeTextField(
                         controller: fieldTextEditingController,
                         focusNode: fieldFocusNode,
-                        minFontSize: 18,
+                        minFontSize: isAndroid ? 13 : 18,
                         autocorrect: false,
                         enableSuggestions: false,
                         keyboardType: TextInputType.visiblePassword,
@@ -297,31 +387,47 @@ class _ConnectionPageState extends State<ConnectionPage> {
                         onChanged: (String text) {
                           _idController.id = text;
                         },
-                        style: const TextStyle(
-                          fontFamily: 'WorkSans',
-                          fontWeight: FontWeight.bold,
-                          fontSize: 30,
-                          color: MyTheme.idColor,
-                        ),
-                        decoration: InputDecoration(
-                          labelText: translate('Remote ID'),
-                          contentPadding: isAndroid && fieldHeight < 84
-                              ? const EdgeInsets.only(top: 4, bottom: 24)
-                              : null,
-                          // hintText: 'Enter your remote ID',
-                          border: InputBorder.none,
-                          helperStyle: const TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 16,
-                            color: MyTheme.darkGray,
-                          ),
-                          labelStyle: const TextStyle(
-                            fontWeight: FontWeight.w600,
-                            fontSize: 16,
-                            letterSpacing: 0.2,
-                            color: MyTheme.darkGray,
-                          ),
-                        ),
+                        style: isAndroid
+                            ? TextStyle(
+                                fontWeight: FontWeight.w600,
+                                fontSize: 19,
+                                color: p.title,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures()
+                                ],
+                              )
+                            : const TextStyle(
+                                fontFamily: 'WorkSans',
+                                fontWeight: FontWeight.bold,
+                                fontSize: 30,
+                                color: MyTheme.idColor,
+                              ),
+                        decoration: isAndroid
+                            ? InputDecoration(
+                                hintText: translate('Enter Remote ID'),
+                                hintStyle: TextStyle(
+                                    color: p.muted,
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w400),
+                                border: InputBorder.none,
+                                isDense: true,
+                                contentPadding: EdgeInsets.zero,
+                              )
+                            : InputDecoration(
+                                labelText: translate('Remote ID'),
+                                border: InputBorder.none,
+                                helperStyle: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 16,
+                                  color: MyTheme.darkGray,
+                                ),
+                                labelStyle: const TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 16,
+                                  letterSpacing: 0.2,
+                                  color: MyTheme.darkGray,
+                                ),
+                              ),
                         inputFormatters: [IDTextInputFormatter()],
                         onSubmitted: (_) {
                           onConnect();
@@ -413,11 +519,21 @@ class _ConnectionPageState extends State<ConnectionPage> {
                 ),
               ),
               Obx(() => isAndroid && _idEmpty.value
-                  ? IconButton(
-                      tooltip: translate('Paste'),
-                      onPressed: _pasteRemoteId,
-                      icon: const Icon(Icons.content_paste_rounded,
-                          color: MyTheme.darkGray))
+                  ? (pasteIcon || !wideButton
+                      ? IconButton(
+                          tooltip: translate('Paste'),
+                          onPressed: _pasteRemoteId,
+                          icon: Icon(Icons.content_paste_rounded,
+                              color: p.primaryFg, size: 20))
+                      : ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 94),
+                          child: TextButton(
+                            onPressed: _pasteRemoteId,
+                            child: Text(translate('Paste'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(color: p.primaryFg)),
+                          )))
                   : Offstage(
                       offstage: _idEmpty.value,
                       child: IconButton(
@@ -431,13 +547,14 @@ class _ConnectionPageState extends State<ConnectionPage> {
                           },
                           icon: Icon(Icons.clear, color: MyTheme.darkGray)),
                     )),
+              if (isAndroid && !wideButton) _moreButton(p, compact: true),
               if (!wideButton)
                 SizedBox(
-                  width: 60,
-                  height: 60,
+                  width: isAndroid ? 48 : 60,
+                  height: isAndroid ? 48 : 60,
                   child: isAndroid
                       ? Padding(
-                          padding: const EdgeInsets.all(6),
+                          padding: const EdgeInsets.all(3),
                           child: Obx(() => IconButton.filled(
                                 tooltip: translate('Connect'),
                                 icon: const Icon(Icons.arrow_forward_rounded),
@@ -461,15 +578,32 @@ class _ConnectionPageState extends State<ConnectionPage> {
       w,
       if (wideButton)
         Padding(
-          padding: const EdgeInsets.fromLTRB(2, 0, 2, 8),
-          child: Obx(() => FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size.fromHeight(connectHeight),
-                ),
-                onPressed: _idEmpty.value ? null : onConnect,
-                icon: const Icon(Icons.arrow_forward_rounded),
-                label: Text(translate('Connect')),
-              )),
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Row(children: [
+            Expanded(
+              child: Obx(() => FilledButton(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: p.brand,
+                      foregroundColor: Colors.white,
+                      disabledBackgroundColor:
+                          p.brand.withAlpha(p.dark ? 110 : 97),
+                      disabledForegroundColor: Colors.white,
+                      minimumSize: const Size.fromHeight(connectHeight),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10)),
+                    ),
+                    onPressed: _idEmpty.value ? null : onConnect,
+                    child: Text(translate('Connect'),
+                        maxLines: 1, overflow: TextOverflow.ellipsis),
+                  )),
+            ),
+            const SizedBox(width: 8),
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                  maxWidth: MediaQuery.sizeOf(context).width * .36),
+              child: _moreButton(p),
+            ),
+          ]),
         ),
     ]);
     return Align(
@@ -501,4 +635,21 @@ class _ConnectionPageState extends State<ConnectionPage> {
     }
     super.dispose();
   }
+}
+
+enum _ConnectMode {
+  desktop('Connect', Icons.desktop_windows_outlined),
+  file('Transfer file', Icons.folder_outlined),
+  camera('View camera', Icons.videocam_outlined),
+  terminal('Terminal', Icons.terminal);
+
+  const _ConnectMode(this.label, this.icon);
+  final String label;
+  final IconData icon;
+
+  bool get enabled => switch (this) {
+        _ConnectMode.camera => !isViewCameraMenuHidden(),
+        _ConnectMode.terminal => !isTerminalMenuHidden(),
+        _ => true,
+      };
 }

@@ -7,6 +7,7 @@ import 'package:desktop_multi_window/desktop_multi_window.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart' hide TabBarTheme;
 import 'package:flutter_hbb/common.dart';
+import 'package:flutter_hbb/common/widgets/client_palette.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/pages/remote_page.dart';
 import 'package:flutter_hbb/desktop/pages/view_camera_page.dart';
@@ -149,7 +150,7 @@ class DesktopTabController {
 
   /// For addTab, tabPage has not been initialized, set [callOnSelected] to false,
   /// and call [onSelected] at the end of initState
-  bool jumpTo(int index, {bool callOnSelected = true}) {
+  bool jumpTo(int index, {bool callOnSelected = true, VoidCallback? onShown}) {
     if (!isDesktop || index < 0) {
       return false;
     }
@@ -157,8 +158,12 @@ class DesktopTabController {
       if (val != null) {
         val.selected = index;
         Future.delayed(Duration(milliseconds: 100), (() {
+          if (val.selected != index || val.tabs.length <= index) return;
           if (val.pageController.hasClients) {
             val.pageController.jumpToPage(index);
+            if (onShown != null) {
+              WidgetsBinding.instance.addPostFrameCallback((_) => onShown());
+            }
           }
           val.scrollController.itemCount = val.tabs.length;
           if (val.scrollController.hasClients &&
@@ -245,6 +250,7 @@ class DesktopTab extends StatefulWidget {
   // Right click tab menu
   final TabMenuBuilder? tabMenuBuilder;
   final Widget? tail;
+  final Widget? afterTabs;
   final Future<bool> Function()? onWindowCloseButton;
   final TabBuilder? tabBuilder;
   final LabelGetter? labelGetter;
@@ -270,6 +276,7 @@ class DesktopTab extends StatefulWidget {
     this.pageViewBuilder,
     this.tabMenuBuilder,
     this.tail,
+    this.afterTabs,
     this.onWindowCloseButton,
     this.tabBuilder,
     this.labelGetter,
@@ -440,8 +447,28 @@ class _DesktopTabState extends State<DesktopTab>
     super.onWindowResized();
   }
 
+  bool _closingTerminal = false;
+
   @override
   void onWindowClose() async {
+    if (tabType != DesktopTabType.terminal) {
+      await _handleWindowClose();
+      return;
+    }
+    if (_closingTerminal) return;
+    _closingTerminal = true;
+    try {
+      if (isWindows &&
+          !await WindowController.fromWindowId(kWindowId!).isPreventClose()) {
+        return;
+      }
+      if (mounted) await _handleWindowClose();
+    } finally {
+      _closingTerminal = false;
+    }
+  }
+
+  Future<void> _handleWindowClose() async {
     mainWindowClose() async => await windowManager.hide();
     notMainWindowClose(WindowController windowController) async {
       if (controller.length != 0) {
@@ -449,10 +476,18 @@ class _DesktopTabState extends State<DesktopTab>
         if (isWindows) {
           await windowController.show();
           await windowController.focus();
+        }
+        if (isWindows || (isLinux && tabType == DesktopTabType.terminal)) {
           final res = await onWindowCloseButton?.call() ?? true;
           if (!res) return;
         }
         controller.clear();
+      }
+      if (tabType == DesktopTabType.terminal) {
+        // Dispose the old pages and release their connections before
+        // advertising this engine as idle, even on a quick reopen.
+        await WidgetsBinding.instance.endOfFrame
+            .timeout(const Duration(seconds: 1), onTimeout: () {});
       }
       await windowController.hide();
       await rustDeskWinManager
@@ -526,7 +561,9 @@ class _DesktopTabState extends State<DesktopTab>
     return Column(children: [
       Obx(() {
         if (stateGlobal.showTabBar.isTrue &&
-            !(kUseCompatibleUiMode && isHideSingleItem())) {
+            !(kUseCompatibleUiMode &&
+                widget.afterTabs == null &&
+                isHideSingleItem())) {
           final showBottomDivider = _showTabBarBottomDivider(tabType);
           return SizedBox(
             height: _kTabBarHeight,
@@ -651,7 +688,7 @@ class _DesktopTabState extends State<DesktopTab>
                       child: Row(children: [
                         Offstage(
                           offstage: !showLogo,
-                          child: loadIcon(16),
+                          child: loadIcon(isMainWindow ? 20 : 16),
                         ),
                         Offstage(
                             offstage: !showTitle,
@@ -664,7 +701,10 @@ class _DesktopTabState extends State<DesktopTab>
                         right: 10,
                       ),
                     ),
-                    Expanded(
+                    Flexible(
+                        fit: widget.afterTabs == null
+                            ? FlexFit.tight
+                            : FlexFit.loose,
                         child: Listener(
                             // handle mouse wheel
                             onPointerSignal: (e) {
@@ -694,6 +734,9 @@ class _DesktopTabState extends State<DesktopTab>
                                   unSelectedTabBackgroundColor,
                               selectedBorderColor: selectedBorderColor,
                             ))),
+                    if (widget.afterTabs != null) ...[
+                      widget.afterTabs!,
+                    ],
                   ],
                 ))),
         // hide simulated action buttons when we in compatible ui mode, because of reusing system title bar.
@@ -968,7 +1011,8 @@ class _ListView extends StatelessWidget {
   /// - hide single item when only has one item (home) on [DesktopTabPage].
   bool isHideSingleItem() {
     return state.value.tabs.length == 1 &&
-            controller.tabType == DesktopTabType.main ||
+            controller.tabType == DesktopTabType.main &&
+            bind.isIncomingOnly() ||
         controller.tabType == DesktopTabType.install;
   }
 
@@ -1112,6 +1156,8 @@ class _TabState extends State<_Tab> with RestorationMixin {
                   : widget.label.value,
               textAlign: TextAlign.center,
               style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
                   color: isSelected
                       ? MyTheme.tabbar(context).selectedTextColor
                       : MyTheme.tabbar(context).unSelectedTextColor),
@@ -1184,9 +1230,17 @@ class _TabState extends State<_Tab> with RestorationMixin {
                   )
                 : null,
             child: Container(
-              color: isSelected
-                  ? widget.selectedTabBackgroundColor
-                  : widget.unSelectedTabBackgroundColor,
+              margin: widget.tabType == DesktopTabType.main
+                  ? const EdgeInsets.only(top: 2)
+                  : null,
+              decoration: BoxDecoration(
+                color: isSelected
+                    ? widget.selectedTabBackgroundColor
+                    : widget.unSelectedTabBackgroundColor,
+                borderRadius: widget.tabType == DesktopTabType.main
+                    ? const BorderRadius.vertical(top: Radius.circular(7))
+                    : null,
+              ),
               child: Row(
                 children: [
                   SizedBox(
@@ -1475,29 +1529,21 @@ class TabbarTheme extends ThemeExtension<TabbarTheme> {
       required this.closeHoverColor,
       required this.selectedTabBackgroundColor});
 
-  static const light = TabbarTheme(
-      selectedTabIconColor: MyTheme.accent,
-      unSelectedTabIconColor: Color.fromARGB(255, 162, 203, 241),
-      selectedTextColor: Colors.black,
-      unSelectedTextColor: Color.fromARGB(255, 112, 112, 112),
-      selectedIconColor: Color.fromARGB(255, 26, 26, 26),
-      unSelectedIconColor: Color.fromARGB(255, 96, 96, 96),
-      dividerColor: Color.fromARGB(255, 238, 238, 238),
-      hoverColor: Colors.white54,
-      closeHoverColor: Colors.white,
-      selectedTabBackgroundColor: Colors.white54);
+  static final light = _clientBar(const ClientPalette(false));
+  static final dark = _clientBar(const ClientPalette(true));
 
-  static const dark = TabbarTheme(
-      selectedTabIconColor: MyTheme.accent,
-      unSelectedTabIconColor: Color.fromARGB(255, 30, 65, 98),
-      selectedTextColor: Colors.white,
-      unSelectedTextColor: Color.fromARGB(255, 192, 192, 192),
-      selectedIconColor: Color.fromARGB(255, 192, 192, 192),
-      unSelectedIconColor: Color.fromARGB(255, 255, 255, 255),
-      dividerColor: Color.fromARGB(255, 64, 64, 64),
-      hoverColor: Colors.black26,
-      closeHoverColor: Colors.black,
-      selectedTabBackgroundColor: Colors.black26);
+  static TabbarTheme _clientBar(ClientPalette p) => TabbarTheme(
+        selectedTabIconColor: p.primaryFg,
+        unSelectedTabIconColor: p.muted,
+        selectedTextColor: p.title,
+        unSelectedTextColor: p.label,
+        selectedIconColor: p.title,
+        unSelectedIconColor: p.label,
+        dividerColor: p.border,
+        hoverColor: p.controlHover,
+        closeHoverColor: p.trackSurface,
+        selectedTabBackgroundColor: p.surface,
+      );
 
   @override
   ThemeExtension<TabbarTheme> copyWith({

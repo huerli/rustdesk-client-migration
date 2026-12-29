@@ -13,6 +13,9 @@ import 'package:get/get.dart';
 import 'package:provider/provider.dart';
 
 import '../../common.dart';
+import '../../common/formatter/id_formatter.dart';
+import '../../common/widgets/client_palette.dart';
+import '../widgets/android_session_toolbar.dart';
 import '../../common/widgets/overlay.dart';
 import '../../common/widgets/dialog.dart';
 import '../../common/widgets/remote_input.dart';
@@ -59,6 +62,9 @@ class ViewCameraPage extends StatefulWidget {
 class _ViewCameraPageState extends State<ViewCameraPage>
     with WidgetsBindingObserver {
   Timer? _timer;
+  Timer? _rotationTimer;
+  bool _mirrored = false;
+  bool _switchingAudio = false;
   bool _showBar = !isWebDesktop;
   bool _showGestureHelp = false;
   Orientation? _currentOrientation;
@@ -124,6 +130,10 @@ class _ViewCameraPageState extends State<ViewCameraPage>
   @override
   Future<void> dispose() async {
     WidgetsBinding.instance.removeObserver(this);
+    _rotationTimer?.cancel();
+    _timerDidChangeMetrics?.cancel();
+    _timer?.cancel();
+    _textController.dispose();
     // https://github.com/flutter/flutter/issues/64935
     super.dispose();
     gFFI.dialogManager.hideMobileActionsOverlay(store: false);
@@ -134,8 +144,6 @@ class _ViewCameraPageState extends State<ViewCameraPage>
     _mobileFocusNode.dispose();
     _physicalFocusNode.dispose();
     await gFFI.close();
-    _timer?.cancel();
-    _timerDidChangeMetrics?.cancel();
     gFFI.dialogManager.dismissAll();
     await SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual,
         overlays: SystemUiOverlay.values);
@@ -199,6 +207,24 @@ class _ViewCameraPageState extends State<ViewCameraPage>
         return false;
       },
       child: Scaffold(
+          backgroundColor: isAndroid ? ClientPalette.terminal : null,
+          appBar: isAndroid && _showBar && !keyboardIsVisible
+              ? SessionAppBar(
+                  title: 'View camera',
+                  device: formatID(widget.id),
+                  onClose: () => clientClose(sessionId, gFFI),
+                  actions: [
+                      IconButton(
+                          tooltip: translate('Refresh'),
+                          icon: const Icon(Icons.refresh_rounded),
+                          onPressed: () =>
+                              sessionRefreshVideo(sessionId, gFFI.ffiModel.pi)),
+                      IconButton(
+                          tooltip: translate('Hide Toolbar'),
+                          icon: const Icon(Icons.expand_more_rounded),
+                          onPressed: () => setState(() => _showBar = false)),
+                    ])
+              : null,
           // workaround for https://github.com/rustdesk/rustdesk/issues/3131
           floatingActionButtonLocation: keyboardIsVisible
               ? FABLocation(FloatingActionButtonLocation.endFloat, 0, -35)
@@ -253,21 +279,27 @@ class _ViewCameraPageState extends State<ViewCameraPage>
                     child: SafeArea(
                       child: OrientationBuilder(builder: (ctx, orientation) {
                         if (_currentOrientation != orientation) {
-                          Timer(const Duration(milliseconds: 200), () {
+                          _currentOrientation = orientation;
+                          _rotationTimer?.cancel();
+                          _rotationTimer =
+                              Timer(const Duration(milliseconds: 200), () {
+                            if (!mounted) return;
                             gFFI.dialogManager
                                 .resetMobileActionsOverlay(ffi: gFFI);
-                            _currentOrientation = orientation;
                             gFFI.canvasModel.updateViewStyle();
                           });
                         }
                         return Container(
-                          color: MyTheme.canvasColor,
+                          color: isAndroid
+                              ? const Color(0xff0a0f18)
+                              : MyTheme.canvasColor,
                           child: inputModel.isPhysicalMouse.value
                               ? getBodyForMobile()
                               : RawTouchGestureDetectorRegion(
                                   child: getBodyForMobile(),
                                   ffi: gFFI,
                                   isCamera: true,
+                                  mirrorCamera: isAndroid && _mirrored,
                                 ),
                         );
                       }),
@@ -294,7 +326,106 @@ class _ViewCameraPageState extends State<ViewCameraPage>
     );
   }
 
+  Widget _cameraControls(BuildContext context) {
+    const p = ClientPalette(true);
+    final mute = bind.sessionGetToggleOptionSync(
+        sessionId: sessionId, arg: 'disable-audio');
+    final canDisplay =
+        bind.mainGetBuildinOption(key: kOptionHideToolbarDisplaySettings) !=
+            'Y';
+    Widget action(IconData icon, String key, VoidCallback? press,
+        {bool danger = false, bool active = false}) {
+      final color = danger
+          ? p.danger
+          : active
+              ? p.primaryFg
+              : p.title;
+      return Container(
+        margin: const EdgeInsets.symmetric(horizontal: 3),
+        decoration: BoxDecoration(
+            color: danger
+                ? p.dangerBg
+                : active
+                    ? p.primaryBg
+                    : p.trackSurface,
+            borderRadius: BorderRadius.circular(11)),
+        child: Tooltip(
+            message: translate(key),
+            child: Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                  onTap: press,
+                  borderRadius: BorderRadius.circular(11),
+                  child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(icon, size: 19, color: color),
+                        const SizedBox(height: 4),
+                        Text(translate(key),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: color, fontSize: 11)),
+                      ]),
+                ))),
+      );
+    }
+
+    final actions = [
+      if (gFFI.ffiModel.permissions['audio'] != false)
+        action(
+            mute ? Icons.volume_off_outlined : Icons.volume_up_outlined,
+            mute ? 'Unmute' : 'Mute',
+            _switchingAudio
+                ? null
+                : () async {
+                    if (_switchingAudio) return;
+                    setState(() => _switchingAudio = true);
+                    try {
+                      await bind.sessionToggleOption(
+                          sessionId: sessionId, value: 'disable-audio');
+                    } catch (_) {
+                      if (mounted) showToast(translate('Failed'));
+                    } finally {
+                      if (mounted) setState(() => _switchingAudio = false);
+                    }
+                  },
+            active: !mute),
+      if (canDisplay)
+        action(Icons.tune_rounded, 'Display', () {
+          setState(() => _showEdit = false);
+          showOptions(context, widget.id, gFFI.dialogManager);
+        }),
+      action(Icons.flip_rounded, 'Mirror',
+          () => setState(() => _mirrored = !_mirrored),
+          active: _mirrored),
+      action(Icons.more_horiz_rounded, 'More', () {
+        setState(() => _showEdit = false);
+        showActions(widget.id);
+      }),
+      action(Icons.power_settings_new_rounded, 'End',
+          () => clientClose(sessionId, gFFI),
+          danger: true),
+    ];
+    return ColoredBox(
+        color: p.surface,
+        child: SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(8, 10, 8, 10),
+              child: SizedBox(
+                  height:
+                      MediaQuery.textScalerOf(context).scale(11).clamp(12, 26) +
+                          44,
+                  child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (final button in actions) Expanded(child: button),
+                      ])),
+            )));
+  }
+
   Widget getBottomAppBar() {
+    if (isAndroid) return _cameraControls(context);
     return BottomAppBar(
       elevation: 10,
       color: MyTheme.accent,
@@ -368,10 +499,14 @@ class _ViewCameraPageState extends State<ViewCameraPage>
 
   Widget getBodyForMobile() {
     return Container(
-        color: MyTheme.canvasColor,
+        color: isAndroid ? const Color(0xff0a0f18) : MyTheme.canvasColor,
         child: Stack(children: () {
           final paints = [
-            ImagePaint(),
+            if (isAndroid && _mirrored)
+              Positioned.fill(
+                  child: Transform.flip(flipX: true, child: ImagePaint()))
+            else
+              ImagePaint(),
             Positioned(
               top: 10,
               right: 10,
@@ -415,7 +550,8 @@ class _ViewCameraPageState extends State<ViewCameraPage>
   Widget getBodyForDesktopWithListener() {
     var paints = <Widget>[ImagePaint()];
     return Container(
-        color: MyTheme.canvasColor, child: Stack(children: paints));
+        color: isAndroid ? const Color(0xff0a0f18) : MyTheme.canvasColor,
+        child: Stack(children: paints));
   }
 
   List<TTextMenu> _getMobileActionMenus() {
@@ -461,6 +597,8 @@ class _ViewCameraPageState extends State<ViewCameraPage>
     final menus = toolbarControls(context, id, gFFI);
 
     final List<PopupMenuEntry<int>> more = [
+      if (isAndroid)
+        PopupMenuItem<int>(value: -1, child: Text(translate('Chat'))),
       ...mobileActionMenus
           .asMap()
           .entries
@@ -483,8 +621,18 @@ class _ViewCameraPageState extends State<ViewCameraPage>
         items: more,
         elevation: 8,
       );
+      if (!mounted) return;
       if (index != null) {
-        if (index < mobileActionMenus.length) {
+        if (index == -1) {
+          final voice =
+              await gFFI.invokeMethod('get_value', 'KEY_IS_SUPPORT_VOICE_CALL');
+          if (!mounted) return;
+          if (voice == true) {
+            showChatOptions(widget.id);
+          } else {
+            onPressedTextChat(widget.id);
+          }
+        } else if (index < mobileActionMenus.length) {
           mobileActionMenus[index].onPressed?.call();
         } else if (index < mobileActionMenus.length + more.length) {
           menus[index - mobileActionMenus.length].onPressed?.call();

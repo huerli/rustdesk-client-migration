@@ -116,6 +116,27 @@ Future<void> setWindowsCmWindowBounds(
   );
 }
 
+// Leave room for the taskbar and scale the expanded view to the same
+// logical coordinates as the rest of the connection manager.
+Future<Size> _managementSize(double margin) async {
+  const compact = kConnectionManagerWindowSizeOpenChat;
+  if (!isWindows && !isLinux) return compact;
+  try {
+    final window = await window_size.getWindowInfo();
+    final frame = window.screen?.visibleFrame;
+    if (frame == null || !frame.isFinite) return compact;
+    final scale = isWindows ? window.scaleFactor : 1.0;
+    final w = frame.width / scale - 2 * margin;
+    final h = frame.height / scale - 2 * margin;
+    if (w >= 760 && h >= 430) {
+      return Size(math.min(960.0, w), math.min(540.0, h));
+    }
+  } catch (e) {
+    debugPrint('Cannot read the work area for connection management: $e');
+  }
+  return compact;
+}
+
 Future<void> applyCmWindowBounds(
   Size size, {
   double margin = kCmBottomRightMargin,
@@ -133,9 +154,13 @@ Future<void> applyCmWindowBounds(
   _applyingCmBounds = true;
   try {
     while (_pendingCmBoundsSize != null) {
-      final targetSize = _pendingCmBoundsSize!;
+      final requested = _pendingCmBoundsSize!;
       final targetMargin = _pendingCmBoundsMargin;
       _pendingCmBoundsSize = null;
+      final targetSize = requested == kConnectionManagerWindowSizeOpenChat
+          ? await _managementSize(targetMargin)
+          : requested;
+      if (_pendingCmBoundsSize != null) continue;
       if (_userMovedCmWindow) {
         await _resizeCmWindowAnchored(targetSize);
       } else if (isWindows) {

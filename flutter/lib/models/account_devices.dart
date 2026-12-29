@@ -111,6 +111,10 @@ Future<DeviceJson?> fetchClientServerConfig(
   return null;
 }
 
+class DeviceListDenied implements Exception {
+  const DeviceListDenied();
+}
+
 // Rust's pending HTTP responses are indexed by URL, including for PATCH/DELETE.
 Future<void> _pending = Future.value();
 Future<DeviceJson> deviceRequest(String path,
@@ -131,6 +135,9 @@ Future<DeviceJson> deviceRequest(String path,
     if (response.statusCode == 401) {
       await gFFI.userModel.reset(resetOther: true);
       throw '登录已过期';
+    }
+    if (path == 'devices' && response.statusCode == 403) {
+      throw const DeviceListDenied();
     }
     final data = jsonDecode(decode_http_response(response)) as DeviceJson;
     if (response.statusCode ~/ 100 != 2 || data['error'] != null) {
@@ -155,13 +162,13 @@ class LocalOwnership {
     try {
       final server = await bind.mainGetApiServer();
       final peerId = await bind.mainGetMyId();
-      final data = jsonDecode(await bind.mainGetOption(key: 'account-state'))
-          as DeviceJson;
       if (generation == _generation) {
         api.value = server;
         id.value = peerId;
-        snapshot.value = data;
       }
+      final data = jsonDecode(await bind.mainGetOption(key: 'account-state'))
+          as DeviceJson;
+      if (generation == _generation) snapshot.value = data;
       return data;
     } catch (_) {
       if (generation == _generation) snapshot.value = null;

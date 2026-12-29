@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_hbb/common/widgets/client_palette.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/widgets/popup_menu.dart';
 import 'package:flutter_hbb/models/state_model.dart';
@@ -238,7 +239,8 @@ class _OnlineStatusWidgetState extends State<OnlineStatusWidget> {
 
 /// Connection page for connecting to a remote peer.
 class ConnectionPage extends StatefulWidget {
-  const ConnectionPage({Key? key}) : super(key: key);
+  final FocusNode connectionFocus;
+  const ConnectionPage({super.key, required this.connectionFocus});
 
   @override
   State<ConnectionPage> createState() => _ConnectionPageState();
@@ -251,7 +253,7 @@ class _ConnectionPageState extends State<ConnectionPage>
   final _idController = IDTextEditingController();
 
   final RxBool _idInputFocused = false.obs;
-  final FocusNode _idFocusNode = FocusNode();
+  FocusNode get _idFocusNode => widget.connectionFocus;
   final TextEditingController _idEditingController = TextEditingController();
 
   String selectedConnectionType = 'Connect';
@@ -273,6 +275,11 @@ class _ConnectionPageState extends State<ConnectionPage>
     if (_idController.text.isEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) async {
         final lastRemoteId = await bind.mainGetLastRemoteId();
+        if (!mounted ||
+            _idFocusNode.hasFocus ||
+            _idController.text.isNotEmpty) {
+          return;
+        }
         if (lastRemoteId != _idController.id) {
           setState(() {
             _idController.id = lastRemoteId;
@@ -291,7 +298,6 @@ class _ConnectionPageState extends State<ConnectionPage>
     windowManager.removeListener(this);
     _allPeersLoader.clear();
     _idFocusNode.removeListener(onFocusChanged);
-    _idFocusNode.dispose();
     _idEditingController.dispose();
     if (Get.isRegistered<IDTextEditingController>()) {
       Get.delete<IDTextEditingController>();
@@ -368,6 +374,10 @@ class _ConnectionPageState extends State<ConnectionPage>
       bool isTerminal = false,
       bool isTcpTunneling = false}) {
     var id = _idController.id;
+    if (id.trim().isEmpty) {
+      _idFocusNode.requestFocus();
+      return;
+    }
     connect(context, id,
         isFileTransfer: isFileTransfer,
         isViewCamera: isViewCamera,
@@ -427,19 +437,17 @@ class _ConnectionPageState extends State<ConnectionPage>
   Widget _buildRemoteIDTextField(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final primary = theme.colorScheme.primary;
-    final borderColor =
-        isDark ? const Color(0xFF283040) : const Color(0xFFE2E8F0);
-    final titleColor =
-        isDark ? const Color(0xFFF1F5F9) : const Color(0xFF0F172A);
-    final mutedLabelColor =
-        isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+    final p = ClientPalette.of(context);
+    final primary = p.brand;
+    final borderColor = p.strongBorder;
+    final titleColor = p.title;
+    final mutedLabelColor = p.muted;
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final hPad = constraints.maxWidth < 500 ? 12.0 : 16.0;
-        final showLabel = constraints.maxWidth >= 560;
-        final stackButtons = constraints.maxWidth < 310;
+        final hPad = constraints.maxWidth < 500 ? 12.0 : 22.0;
+        final showLabel = constraints.maxWidth >= 610;
+        final stackButtons = constraints.maxWidth < 335;
         final optionsMaxWidth =
             min(380.0, max(180.0, constraints.maxWidth - hPad * 2));
 
@@ -527,7 +535,9 @@ class _ConnectionPageState extends State<ConnectionPage>
                           focusedBorder: InputBorder.none,
                           isDense: true,
                           counterText: '',
-                          hintText: translate('Enter Remote ID'),
+                          hintText: translate(showLabel
+                              ? 'Enter a remote device ID or address'
+                              : 'Enter Remote ID'),
                           hintStyle: TextStyle(
                             fontSize: 13.5,
                             fontWeight: FontWeight.w500,
@@ -662,33 +672,38 @@ class _ConnectionPageState extends State<ConnectionPage>
           required double buttonHeight,
           EdgeInsetsGeometry margin = EdgeInsets.zero,
         }) {
-          const radius = 7.0;
-          final connectButton = InkWell(
-            borderRadius: const BorderRadius.only(
-              topLeft: Radius.circular(radius),
-              bottomLeft: Radius.circular(radius),
-            ),
-            hoverColor: Colors.black.withOpacity(0.10),
-            highlightColor: Colors.black.withOpacity(0.14),
-            splashColor: Colors.white.withOpacity(0.16),
-            onTap: () {
-              onConnect();
-            },
-            child: Container(
-              height: buttonHeight,
-              padding: const EdgeInsets.symmetric(horizontal: 13),
-              alignment: Alignment.center,
-              child: Text(
-                translate("Connect"),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: Colors.white,
+          const radius = 9.0;
+          final connectButton = ValueListenableBuilder<TextEditingValue>(
+            valueListenable: _idController,
+            builder: (context, value, _) {
+              final enabled = value.text.trim().isNotEmpty;
+              return InkWell(
+                borderRadius: const BorderRadius.only(
+                  topLeft: Radius.circular(radius),
+                  bottomLeft: Radius.circular(radius),
                 ),
-              ),
-            ),
+                hoverColor: Colors.black.withOpacity(0.10),
+                highlightColor: Colors.black.withOpacity(0.14),
+                splashColor: Colors.white.withOpacity(0.16),
+                onTap: enabled ? () => onConnect() : null,
+                child: Container(
+                  height: buttonHeight,
+                  color: enabled ? null : Colors.white.withOpacity(.45),
+                  padding: const EdgeInsets.symmetric(horizontal: 15),
+                  alignment: Alignment.center,
+                  child: Text(
+                    translate("Connect"),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+              );
+            },
           );
 
           return Padding(
@@ -809,7 +824,7 @@ class _ConnectionPageState extends State<ConnectionPage>
                             }
                           },
                           child: SizedBox(
-                            width: 28,
+                            width: 34,
                             height: buttonHeight,
                             child: Center(
                               child: Obx(() => Transform.rotate(
@@ -841,8 +856,8 @@ class _ConnectionPageState extends State<ConnectionPage>
             return Container(
               height: height,
               decoration: BoxDecoration(
-                color: theme.cardColor,
-                borderRadius: BorderRadius.circular(10),
+                color: p.surface,
+                borderRadius: BorderRadius.circular(9),
                 border: Border.all(
                   color: focused ? primary : borderColor,
                   width: focused ? 1.5 : 1,
@@ -853,88 +868,63 @@ class _ConnectionPageState extends State<ConnectionPage>
           });
         }
 
-        final leadingPrefix = GestureDetector(
-          behavior: HitTestBehavior.translucent,
-          onTap: () => _idFocusNode.requestFocus(),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              SizedBox(width: showLabel ? 12 : 10),
-              Icon(
-                Icons.desktop_windows_rounded,
-                size: 16,
-                color: primary,
-              ),
-              if (showLabel) ...[
-                const SizedBox(width: 7),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 200),
-                  child: Text(
-                    translate('Control Remote Desktop'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: mutedLabelColor,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Container(
-                  width: 1,
-                  height: 16,
-                  color: borderColor,
-                ),
-                const SizedBox(width: 10),
-              ] else
-                const SizedBox(width: 8),
-            ],
-          ),
+        final input = buildInputCard(
+          height: 39,
+          child: Row(children: [
+            GestureDetector(
+                onTap: () => _idFocusNode.requestFocus(),
+                behavior: HitTestBehavior.opaque,
+                child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: Icon(Icons.desktop_windows_outlined,
+                        size: 15, color: p.muted))),
+            Expanded(child: autocompleteField),
+            const SizedBox(width: 5),
+          ]),
         );
-
-        return Padding(
-          padding: EdgeInsets.fromLTRB(hPad, 12, hPad, 0),
-          child: stackButtons
-              ? Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    buildInputCard(
-                      height: 36,
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          leadingPrefix,
-                          Expanded(child: autocompleteField),
-                          const SizedBox(width: 4),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    buildSplitConnectButton(
-                      expandPrimary: true,
-                      buttonHeight: 34,
-                    ),
-                  ],
-                )
-              : buildInputCard(
-                  height: 42,
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      leadingPrefix,
-                      Expanded(child: autocompleteField),
-                      const SizedBox(width: 4),
-                      buildSplitConnectButton(
-                        expandPrimary: false,
-                        buttonHeight: 32,
-                        margin: const EdgeInsets.only(right: 5),
-                      ),
-                    ],
-                  ),
-                ),
+        final button = buildSplitConnectButton(
+            expandPrimary: stackButtons, buttonHeight: 39);
+        return Container(
+          decoration: BoxDecoration(
+              color: p.surface,
+              border: Border(bottom: BorderSide(color: p.border))),
+          padding: EdgeInsets.fromLTRB(hPad, 15, hPad, 14),
+          child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(children: [
+                  Expanded(
+                      child: Text(translate('Control Remote Desktop'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w700,
+                              color: titleColor))),
+                  if (showLabel)
+                    Flexible(
+                        flex: 2,
+                        child: Text(
+                            translate(
+                                'Enter a device ID and choose a connection mode'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                fontSize: 12.5, color: mutedLabelColor))),
+                ]),
+                const SizedBox(height: 10),
+                if (stackButtons) ...[
+                  input,
+                  const SizedBox(height: 8),
+                  button
+                ] else
+                  Row(children: [
+                    Expanded(child: input),
+                    const SizedBox(width: 8),
+                    button
+                  ]),
+              ]),
         );
       },
     );

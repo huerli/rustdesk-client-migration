@@ -286,6 +286,24 @@ class TerminalModel with ChangeNotifier {
     return _sendInputPayload(payload);
   }
 
+  /// Send one reviewed line to this open terminal. Never queue the line for a
+  /// later login or allow pasted line breaks to submit multiple commands.
+  Future<void> sendLine(String line) async {
+    if (_disposed ||
+        !_terminalOpened ||
+        line.isEmpty ||
+        line.contains(RegExp(r'[\x00-\x1f\x7f]'))) return;
+    final input = prepareTerminalInputPayload(
+      line,
+      source: TerminalInputSource.paste,
+      isMobileOrWebMobile: false,
+      bracketedPasteMode: terminal.bracketedPasteMode,
+      ctrlLocked: false,
+      altLocked: false,
+    );
+    await _sendInputPayload('$input\r');
+  }
+
   Future<void> closeTerminal() async {
     if (_terminalOpened) {
       try {

@@ -6,7 +6,7 @@ import 'package:get/get.dart';
 import 'package:toggle_switch/toggle_switch.dart';
 
 class GestureIcons {
-  static const String _family = 'gestureicons';
+  static const String _family = 'GestureIcons';
 
   GestureIcons._();
 
@@ -131,6 +131,7 @@ class _GestureHelpState extends State<GestureHelp> {
                               onChanged: (value) async {
                                 if (value == null) return;
                                 await _virtualMouseMode.toggleVirtualMouse();
+                                if (!mounted) return;
                                 // Exit relative mouse mode when virtual mouse is hidden
                                 _exitRelativeMouseModeIf(
                                     !_virtualMouseMode.showVirtualMouse);
@@ -140,6 +141,7 @@ class _GestureHelpState extends State<GestureHelp> {
                             InkWell(
                               onTap: () async {
                                 await _virtualMouseMode.toggleVirtualMouse();
+                                if (!mounted) return;
                                 // Exit relative mouse mode when virtual mouse is hidden
                                 _exitRelativeMouseModeIf(
                                     !_virtualMouseMode.showVirtualMouse);
@@ -177,7 +179,9 @@ class _GestureHelpState extends State<GestureHelp> {
                                       Expanded(
                                         child: Slider(
                                           value: _virtualMouseMode
-                                              .virtualMouseScale,
+                                              .virtualMouseScale
+                                              .clamp(0.8, 1.8)
+                                              .toDouble(),
                                           min: 0.8,
                                           max: 1.8,
                                           divisions: 10,
@@ -216,6 +220,7 @@ class _GestureHelpState extends State<GestureHelp> {
                                       if (value == null) return;
                                       await _virtualMouseMode
                                           .toggleVirtualJoystick();
+                                      if (!mounted) return;
                                       // Exit relative mouse mode when joystick is hidden
                                       _exitRelativeMouseModeIf(
                                           !_virtualMouseMode
@@ -227,6 +232,7 @@ class _GestureHelpState extends State<GestureHelp> {
                                     onTap: () async {
                                       await _virtualMouseMode
                                           .toggleVirtualJoystick();
+                                      if (!mounted) return;
                                       // Exit relative mouse mode when joystick is hidden
                                       _exitRelativeMouseModeIf(
                                           !_virtualMouseMode

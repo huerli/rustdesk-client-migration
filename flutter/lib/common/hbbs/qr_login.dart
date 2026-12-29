@@ -57,6 +57,19 @@ int _lifetime(Map<String, dynamic> value) {
   return seconds;
 }
 
+Duration _pollInterval(Object? seconds) {
+  if (seconds is! int) throw _invalid;
+  return Duration(seconds: seconds.clamp(2, 10).toInt());
+}
+
+String _deviceField(Map<String, dynamic> data, String key) {
+  final device = data['deviceInfo'];
+  if (device is! Map<String, dynamic>) throw _invalid;
+  final field = device[key];
+  if (field is! String) throw _invalid;
+  return field;
+}
+
 class DesktopLoginCode {
   final String _request;
   final String _deviceCode;
@@ -70,8 +83,7 @@ class DesktopLoginCode {
         _deviceCode = _field(data, 'device_code', _secret),
         code = _field(data, 'code', _digits),
         seconds = _lifetime(data),
-        interval =
-            Duration(seconds: (data['interval'] as int).clamp(2, 10).toInt()) {
+        interval = _pollInterval(data['interval']) {
     if (_request == _deviceCode) throw _invalid;
   }
 
@@ -102,12 +114,12 @@ class PhoneLoginRequest {
   PhoneLoginRequest._(this.server, this._request, Map<String, dynamic> data)
       : code = _field(data, 'code', _digits),
         seconds = _lifetime(data),
-        name = data['deviceInfo']['name'] as String,
+        name = _deviceField(data, 'name'),
         system = const {
               'windows': 'Windows',
               'linux': 'Linux',
               'macos': 'macOS'
-            }[data['deviceInfo']['os']] ??
+            }[_deviceField(data, 'os')] ??
             (throw _invalid) {
     if (name.trim().isEmpty ||
         name.length > 192 ||

@@ -1,4 +1,4 @@
-// Controlled-side Connection Manager (Layout C: Micro Corner Badge + Expandable Card).
+// Controlled-side window, from the status badge to full session management.
 
 import 'dart:async';
 import 'dart:math';
@@ -21,7 +21,9 @@ import 'package:provider/provider.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../../common.dart';
+import '../../common/formatter/id_formatter.dart';
 import '../../common/widgets/chat_page.dart';
+import '../../common/widgets/client_palette.dart';
 import '../../models/file_model.dart';
 import '../../models/platform_model.dart';
 import '../../models/server_model.dart';
@@ -55,105 +57,30 @@ Future<void> _startCmWindowDragging() async {
 
 bool _cmClosedByOperator = false;
 
-class _CmPalette {
-  final bool isDark;
-  final Color cardBg;
-  final Color surfaceBg;
-  final Color hoverBg;
-  final Color border;
-  final Color borderStrong;
-  final Color textPrimary;
-  final Color textSecondary;
-  final Color brandBlue;
-  final Color brandBlueHover;
-  final Color brandSoftBg;
-  final Color brandSoftBorder;
-  final Color connectedGreen;
-  final Color connectedGreenHalo;
-  final Color pendingAmber;
-  final Color pendingSoftBg;
-  final Color pendingSoftBorder;
-  final Color dangerRed;
-  final Color dangerSoftBg;
-  final Color dangerSoftBorder;
-  final Color dangerHoverBg;
-
-  const _CmPalette({
-    required this.isDark,
-    required this.cardBg,
-    required this.surfaceBg,
-    required this.hoverBg,
-    required this.border,
-    required this.borderStrong,
-    required this.textPrimary,
-    required this.textSecondary,
-    required this.brandBlue,
-    required this.brandBlueHover,
-    required this.brandSoftBg,
-    required this.brandSoftBorder,
-    required this.connectedGreen,
-    required this.connectedGreenHalo,
-    required this.pendingAmber,
-    required this.pendingSoftBg,
-    required this.pendingSoftBorder,
-    required this.dangerRed,
-    required this.dangerSoftBg,
-    required this.dangerSoftBorder,
-    required this.dangerHoverBg,
-  });
-
-  static _CmPalette of(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return isDark ? _dark : _light;
-  }
-
-  static const _CmPalette _light = _CmPalette(
-    isDark: false,
-    cardBg: Color(0xFFFFFFFF),
-    surfaceBg: Color(0xFFF8FAFC),
-    hoverBg: Color(0xFFF1F5F9),
-    border: Color(0xFFE2E8F0),
-    borderStrong: Color(0xFFCBD5E1),
-    textPrimary: Color(0xFF0F172A),
-    textSecondary: Color(0xFF64748B),
-    brandBlue: Color(0xFF2563EB),
-    brandBlueHover: Color(0xFF1D4ED8),
-    brandSoftBg: Color(0xFFEFF6FF),
-    brandSoftBorder: Color(0xFFBFDBFE),
-    connectedGreen: Color(0xFF16A34A),
-    connectedGreenHalo: Color(0x3316A34A),
-    pendingAmber: Color(0xFFD97706),
-    pendingSoftBg: Color(0xFFFEF3C7),
-    pendingSoftBorder: Color(0xFFFDE68A),
-    dangerRed: Color(0xFFDC2626),
-    dangerSoftBg: Color(0xFFFEF2F2),
-    dangerSoftBorder: Color(0xFFFECACA),
-    dangerHoverBg: Color(0xFFFEE2E2),
-  );
-
-  static const _CmPalette _dark = _CmPalette(
-    isDark: true,
-    cardBg: Color(0xFF0F172A),
-    surfaceBg: Color(0xFF1E293B),
-    hoverBg: Color(0xFF273549),
-    border: Color(0xFF334155),
-    borderStrong: Color(0xFF475569),
-    textPrimary: Color(0xFFF8FAFC),
-    textSecondary: Color(0xFF94A3B8),
-    brandBlue: Color(0xFF3B82F6),
-    brandBlueHover: Color(0xFF2563EB),
-    brandSoftBg: Color(0x293B82F6),
-    brandSoftBorder: Color(0x613B82F6),
-    connectedGreen: Color(0xFF22C55E),
-    connectedGreenHalo: Color(0x3D22C55E),
-    pendingAmber: Color(0xFFF59E0B),
-    pendingSoftBg: Color(0x29F59E0B),
-    pendingSoftBorder: Color(0x5CF59E0B),
-    dangerRed: Color(0xFFEF4444),
-    dangerSoftBg: Color(0x26EF4444),
-    dangerSoftBorder: Color(0x5CEF4444),
-    dangerHoverBg: Color(0x3DEF4444),
-  );
+class _CmPalette extends ClientPalette {
+  _CmPalette(BuildContext context)
+      : super(Theme.of(context).brightness == Brightness.dark);
+  factory _CmPalette.of(BuildContext context) => _CmPalette(context);
+  bool get isDark => dark;
+  Color get cardBg => surface;
+  Color get surfaceBg => subtleSurface;
+  Color get hoverBg => controlHover;
+  Color get borderStrong => strongBorder;
+  Color get textPrimary => title;
+  Color get textSecondary => muted;
+  Color get brandBlue => brand;
+  Color get brandBlueHover => brandHover;
+  Color get brandSoftBg => primaryBg;
+  Color get brandSoftBorder => primaryBorder;
+  Color get connectedGreen => successFg;
+  Color get connectedGreenHalo => successFg.withOpacity(0.20);
+  Color get pendingAmber => warningFg;
+  Color get pendingSoftBg => warningBg;
+  Color get pendingSoftBorder => warningBorder;
+  Color get dangerRed => danger;
+  Color get dangerSoftBg => dangerBg;
+  Color get dangerSoftBorder => dangerBorder;
+  Color get dangerHoverBg => danger.withOpacity(0.14);
 }
 
 class _PermissionItem {
@@ -170,6 +97,36 @@ class _PermissionItem {
     required this.enabled,
     required this.setEnabled,
   });
+}
+
+// The connection manager runs separately from the home page, which
+// normally refreshes serverId. Read once when the wide header is mounted.
+class _CmLocalId extends StatefulWidget {
+  final Color color;
+
+  const _CmLocalId({required this.color});
+
+  @override
+  State<_CmLocalId> createState() => _CmLocalIdState();
+}
+
+class _CmLocalIdState extends State<_CmLocalId> {
+  final _id = bind.cmGetConfig(name: 'id');
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<String>(
+        future: _id,
+        builder: (context, snapshot) {
+          final id = snapshot.data?.trim() ?? '';
+          if (id.isEmpty) return const SizedBox.shrink();
+          return Text(
+            '${translate('Local ID')}  ${formatID(id)}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 12, color: widget.color),
+          );
+        },
+      );
 }
 
 class DesktopServerPage extends StatefulWidget {
@@ -287,8 +244,11 @@ class ConnectionManagerState extends State<ConnectionManager>
 
   bool _cardExpanded = false;
   bool _permsExpanded = false;
+  static const double _warningHeight = 54;
+  final _restricting = <int>{};
   bool _suppressNextBadgeTap = false;
   Size? _lastRequestedWindowSize;
+  Timer? _verifyRequestSize;
   int? _lastSyncedClientId;
   bool _topBarPushInFlight = false;
   bool _topBarPushPending = false;
@@ -382,6 +342,7 @@ class ConnectionManagerState extends State<ConnectionManager>
 
   @override
   void dispose() {
+    _verifyRequestSize?.cancel();
     if (_supportsCmStatusBar) {
       _kLinuxHostChannel.setMethodCallHandler(null);
       gFFI.serverModel.removeListener(_onModelChangedForTopBar);
@@ -435,7 +396,8 @@ class ConnectionManagerState extends State<ConnectionManager>
       if (matched != null && (!_macCm || !matched.disconnected)) return matched;
     }
     if (_macCm) {
-      return clients.firstWhereOrNull((c) => !c.disconnected && !c.authorized) ??
+      return clients
+              .firstWhereOrNull((c) => !c.disconnected && !c.authorized) ??
           clients.firstWhereOrNull((c) => !c.disconnected);
     }
     return clients.firstWhereOrNull((c) => !c.authorized && !c.disconnected) ??
@@ -587,6 +549,9 @@ class ConnectionManagerState extends State<ConnectionManager>
       height += 30.0;
     }
     height += 46.0;
+    if (!activeClient.authorized && !activeClient.disconnected) {
+      height += _warningHeight;
+    }
     if (showPermsPanel) {
       height += _computePermsPanelHeight(permItems.length);
     }
@@ -766,17 +731,20 @@ class ConnectionManagerState extends State<ConnectionManager>
       final permKey = rest.substring(sep + 1);
       if (targetId == null || permKey.isEmpty) return;
       final client = clients.firstWhereOrNull((c) => c.id == targetId);
-      if (client == null || client.disconnected) return;
+      if (client == null ||
+          client.disconnected ||
+          _restricting.contains(client.id)) return;
       final permItem = _buildPermissionItems(client)
           .firstWhereOrNull((item) => item.key == permKey);
       if (permItem == null) return;
       checkClickTime(client.id, () {
-        if (!mounted) return;
-        if (_macCm &&
-            (!serverModel.cmTopBarCardVisible ||
-                !clients.contains(client) ||
-                client.disconnected ||
-                _resolveActiveClient(serverModel) != client)) return;
+        if (!mounted ||
+            !serverModel.clients.contains(client) ||
+            client.disconnected ||
+            _restricting.contains(client.id) ||
+            (_macCm &&
+                (!serverModel.cmTopBarCardVisible ||
+                    _resolveActiveClient(serverModel) != client))) return;
         final next = !permItem.enabled;
         bind.cmSwitchPermission(
           connId: client.id,
@@ -836,8 +804,7 @@ class ConnectionManagerState extends State<ConnectionManager>
       };
     }
 
-    final hasPendingAuth =
-        clients.any((c) => !c.authorized && !c.disconnected);
+    final hasPendingAuth = clients.any((c) => !c.authorized && !c.disconnected);
     final hasIncomingVoice = clients.any((c) => c.incomingVoiceCall);
     final hasPendingAttention = hasPendingAuth || hasIncomingVoice;
     final visible = !serverModel.hideCm || hasPendingAttention;
@@ -991,7 +958,8 @@ class ConnectionManagerState extends State<ConnectionManager>
                 'action': 'toggle_perm:${activeClient.id}:${permItems[i].key}',
                 'label': permItems[i].label,
                 'type': 'standard',
-                'enabled': _canModifyPermission,
+                'enabled': _canModifyPermission &&
+                    !_restricting.contains(activeClient.id),
                 'toggleType': 'checkmark',
                 'toggleState': permItems[i].enabled ? 1 : 0,
               },
@@ -1079,10 +1047,30 @@ class ConnectionManagerState extends State<ConnectionManager>
   void _scheduleWindowResizeIfNeeded(Size targetSize) {
     if (_lastRequestedWindowSize == targetSize) return;
     _lastRequestedWindowSize = targetSize;
+    _verifyRequestSize?.cancel();
     final requested = targetSize;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted || _lastRequestedWindowSize != requested) return;
-      applyCmWindowBounds(requested);
+      await applyCmWindowBounds(requested);
+      if (!mounted ||
+          _lastRequestedWindowSize != requested ||
+          (!isLinux && !isWindows) ||
+          requested.height < 150) return;
+      // A late initial badge resize must not hide the approval controls.
+      // Check the mapped view once, and only while a request is still pending.
+      _verifyRequestSize?.cancel();
+      _verifyRequestSize = Timer(const Duration(milliseconds: 450), () {
+        if (!mounted ||
+            _lastRequestedWindowSize != requested ||
+            !gFFI.serverModel.clients
+                .any((c) => !c.authorized && !c.disconnected)) return;
+        final view = View.of(context);
+        final size = view.physicalSize / view.devicePixelRatio;
+        if (size.height + 1 < requested.height ||
+            size.width + 1 < requested.width) {
+          applyCmWindowBounds(requested);
+        }
+      });
     });
   }
 
@@ -1102,6 +1090,8 @@ class ConnectionManagerState extends State<ConnectionManager>
     }
     if (_lastSyncedClientId == activeClient.id) return;
     _lastSyncedClientId = activeClient.id;
+    _permsExpanded =
+        !activeClient.authorized && _supportsPermissions(activeClient);
     final client = activeClient;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -1557,7 +1547,37 @@ class ConnectionManagerState extends State<ConnectionManager>
     required double availableWidth,
   }) {
     final sideWidth = min(275.0, max(200.0, availableWidth - 280.0));
-    final sidePage = buildSidePage(activeClient);
+    final wide = availableWidth >= 760;
+    final files = activeClient.type_() == ClientType.file;
+    final supportsSide = files ||
+        activeClient.type_() == ClientType.remote ||
+        activeClient.type_() == ClientType.camera;
+    final sidePage =
+        supportsSide && activeClient.authorized
+            ? buildSidePage(activeClient)
+            : Center(
+                child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(
+                      activeClient.disconnected
+                          ? Icons.link_off_rounded
+                          : Icons.lock_outline_rounded,
+                      size: 24,
+                      color: palette.muted),
+                  const SizedBox(height: 10),
+                  Text(
+                      translate(activeClient.disconnected
+                          ? 'Disconnected'
+                          : !supportsSide
+                              ? 'This session does not support chat.'
+                              : files
+                                  ? 'Transfer history will appear after approval.'
+                                  : 'Chat is available after approval.'),
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 13, color: palette.label)),
+                ]),
+              ));
     final securedSidePage = allowRemoteCMModification()
         ? sidePage
         : buildRemoteBlock(
@@ -1579,24 +1599,89 @@ class ConnectionManagerState extends State<ConnectionManager>
       isChatOpen: true,
       canElevate: canElevate,
       fillHeight: true,
+      wide: wide,
     );
 
-    return Row(
+    final workspace = Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        Expanded(child: controlColumn),
         Container(
           width: sideWidth,
           decoration: BoxDecoration(
             color: palette.surfaceBg,
             border: Border(
-              right: BorderSide(color: palette.border),
+              left: BorderSide(color: palette.border),
             ),
           ),
-          child: securedSidePage,
+          child: !wide
+              ? securedSidePage
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+                      decoration: BoxDecoration(
+                          border: Border(
+                              bottom: BorderSide(color: palette.border))),
+                      child: Text(
+                          translate(
+                              files ? 'Transfer history' : 'Session chat'),
+                          style: TextStyle(
+                              fontWeight: FontWeight.w600,
+                              fontSize: 14,
+                              color: palette.title)),
+                    ),
+                    Expanded(child: securedSidePage),
+                  ],
+                ),
         ),
-        Expanded(child: controlColumn),
       ],
     );
+    if (!wide) return workspace;
+
+    final pending = !activeClient.disconnected && !activeClient.authorized;
+    final status = activeClient.disconnected
+        ? 'Disconnected'
+        : pending
+            ? 'Waiting for approval'
+            : 'Connected';
+    final tint = activeClient.disconnected
+        ? palette.label
+        : pending
+            ? palette.warningFg
+            : palette.successFg;
+    return Column(children: [
+      _CmDragHandle(
+          child: Container(
+        height: 44,
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        decoration: BoxDecoration(
+            color: palette.surface,
+            border: Border(bottom: BorderSide(color: palette.border))),
+        child: Row(children: [
+          Icon(Icons.shield_outlined, color: palette.primaryFg, size: 18),
+          const SizedBox(width: 8),
+          Text(translate('Connection manager'),
+              style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: palette.title)),
+          const SizedBox(width: 16),
+          Expanded(child: _CmLocalId(color: palette.muted)),
+          Icon(Icons.circle, size: 7, color: tint),
+          const SizedBox(width: 6),
+          ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: availableWidth * .34),
+              child: Text(translate(status),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                      fontSize: 12, fontWeight: FontWeight.w600, color: tint))),
+        ]),
+      )),
+      Expanded(child: workspace),
+    ]);
   }
 
   Widget _buildExpandedCardColumn({
@@ -1612,6 +1697,7 @@ class ConnectionManagerState extends State<ConnectionManager>
     required bool isChatOpen,
     required bool canElevate,
     required bool fillHeight,
+    bool wide = false,
   }) {
     final sessionStrip = showSessionStrip
         ? _buildSessionStrip(
@@ -1630,13 +1716,15 @@ class ConnectionManagerState extends State<ConnectionManager>
           !hasPendingAttention,
     );
 
-    final permsPanel = showPermsPanel
-        ? _buildPermissionsPanel(
-            palette: palette,
-            client: activeClient,
-            items: permItems,
-          )
-        : null;
+    final permsPanel =
+        (showPermsPanel || wide && supportsPerms && !activeClient.disconnected)
+            ? _buildPermissionsPanel(
+                wide: wide,
+                palette: palette,
+                client: activeClient,
+                items: permItems,
+              )
+            : null;
 
     final contextualStrip = _buildContextualStrip(
       context: context,
@@ -1646,16 +1734,68 @@ class ConnectionManagerState extends State<ConnectionManager>
       canElevate: canElevate,
     );
 
+    final warning = !activeClient.authorized && !activeClient.disconnected
+        ? _buildTrustWarning(palette)
+        : null;
     final bottomBar = _buildBottomActionBar(
       palette: palette,
       serverModel: serverModel,
       client: activeClient,
       permItems: permItems,
-      supportsPerms: supportsPerms,
+      supportsPerms: supportsPerms && !wide,
       isChatOpen: isChatOpen,
       canElevate: canElevate,
     );
 
+    if (wide) {
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (sessionStrip != null) _wrapControlSecurity(sessionStrip),
+        Expanded(
+            child: SingleChildScrollView(
+                controller: _permsScrollController,
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                            color: palette.warningBg,
+                            border: Border.all(color: palette.warningBorder),
+                            borderRadius: BorderRadius.circular(10)),
+                        child: Row(children: [
+                          Icon(Icons.shield_outlined,
+                              size: 17, color: palette.warningFg),
+                          const SizedBox(width: 9),
+                          Expanded(
+                              child: Text(
+                                  translate(
+                                      'Only accept requests from people you trust.'),
+                                  style: TextStyle(
+                                      fontSize: 13,
+                                      color: palette.warningFg,
+                                      height: 1.45))),
+                        ]),
+                      ),
+                      const SizedBox(height: 14),
+                      Container(
+                        decoration: BoxDecoration(
+                            color: palette.surface,
+                            border: Border.all(color: palette.border),
+                            borderRadius: BorderRadius.circular(12)),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 5, vertical: 8),
+                        child: Column(children: [
+                          identityRow,
+                          if (permsPanel != null)
+                            _wrapControlSecurity(permsPanel),
+                        ]),
+                      ),
+                    ]))),
+        if (contextualStrip != null) _wrapControlSecurity(contextualStrip),
+        _wrapControlSecurity(bottomBar),
+      ]);
+    }
     if (fillHeight) {
       return Container(
         color: palette.cardBg,
@@ -1664,6 +1804,7 @@ class ConnectionManagerState extends State<ConnectionManager>
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (sessionStrip != null) _wrapControlSecurity(sessionStrip),
+            if (warning != null) warning,
             identityRow,
             Expanded(
               child: permsPanel != null
@@ -1690,6 +1831,7 @@ class ConnectionManagerState extends State<ConnectionManager>
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (sessionStrip != null) _wrapControlSecurity(sessionStrip),
+          if (warning != null) warning,
           identityRow,
           if (permsPanel != null) _wrapControlSecurity(permsPanel),
           if (contextualStrip != null) _wrapControlSecurity(contextualStrip),
@@ -1697,6 +1839,33 @@ class ConnectionManagerState extends State<ConnectionManager>
         ],
       ),
     );
+  }
+
+  Widget _buildTrustWarning(_CmPalette p) {
+    final warning = translate('Only accept requests from people you trust.');
+    return Tooltip(
+        message: warning,
+        child: SizedBox(
+            height: _warningHeight,
+            child: Container(
+                margin: const EdgeInsets.fromLTRB(9, 6, 9, 2),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                    color: p.warningBg,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: p.warningBorder)),
+                child: Row(children: [
+                  Icon(Icons.shield_outlined, size: 15, color: p.warningFg),
+                  const SizedBox(width: 7),
+                  Expanded(
+                      child: Text(warning,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              fontSize: 11.5,
+                              height: 1.35,
+                              color: p.warningFg)))
+                ]))));
   }
 
   Widget _buildSessionStrip({
@@ -1831,7 +2000,7 @@ class ConnectionManagerState extends State<ConnectionManager>
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              fontSize: 13,
+                              fontSize: 14,
                               fontWeight: FontWeight.w600,
                               color: palette.textPrimary,
                               height: 1.2,
@@ -1842,11 +2011,11 @@ class ConnectionManagerState extends State<ConnectionManager>
                             children: [
                               Flexible(
                                 child: Text(
-                                  client.peerId,
+                                  'ID ${client.peerId}',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
-                                    fontSize: 11,
+                                    fontSize: 11.5,
                                     color: palette.textSecondary,
                                     fontFeatures: const [
                                       FontFeature.tabularFigures(),
@@ -1866,8 +2035,7 @@ class ConnectionManagerState extends State<ConnectionManager>
                                     decoration: BoxDecoration(
                                       color: palette.surfaceBg,
                                       borderRadius: BorderRadius.circular(4),
-                                      border:
-                                          Border.all(color: palette.border),
+                                      border: Border.all(color: palette.border),
                                     ),
                                     child: Text(
                                       typeLabel,
@@ -1897,6 +2065,33 @@ class ConnectionManagerState extends State<ConnectionManager>
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  if (isChatOpen ||
+                      !client.disconnected &&
+                          (client.type_() == ClientType.remote ||
+                              client.type_() == ClientType.camera ||
+                              client.type_() == ClientType.file))
+                    _CmIconButton(
+                      size: 26,
+                      borderRadius: 6,
+                      icon: isChatOpen
+                          ? Icons.close_fullscreen_rounded
+                          : Icons.open_in_full_rounded,
+                      iconSize: 15,
+                      iconColor: palette.primaryFg,
+                      hoverIconColor: palette.primaryFg,
+                      bgColor: Colors.transparent,
+                      hoverBgColor: palette.primaryBg,
+                      tooltip: translate(
+                          isChatOpen ? 'Compact view' : 'Connection manager'),
+                      onTap: () => checkClickTime(client.id, () {
+                        if (!mounted ||
+                            _resolveActiveClient(gFFI.serverModel) != client ||
+                            isChatOpen != gFFI.chatModel.isShowCMSidePage) {
+                          return;
+                        }
+                        gFFI.chatModel.toggleCMSidePage();
+                      }),
+                    ),
                   if (canCollapse) ...[
                     _CmIconButton(
                       size: 26,
@@ -2028,13 +2223,74 @@ class ConnectionManagerState extends State<ConnectionManager>
     );
   }
 
+  // Keep the same authorization and local-click checks as the regular actions.
+  // Complete every permission change before answering a pending request.
+  Future<void> _limitToViewing(Client client, bool accept) async {
+    final model = gFFI.serverModel;
+    bool current() =>
+        mounted &&
+        !client.disconnected &&
+        model.clients.contains(client) &&
+        _resolveActiveClient(model) == client &&
+        client.type_() == ClientType.remote &&
+        client.authorized != accept &&
+        (!accept || model.approveMode != 'password');
+    if (!_canModifyPermission ||
+        !current() ||
+        _restricting.contains(client.id)) {
+      return;
+    }
+    setState(() => _restricting.add(client.id));
+    if (_supportsCmStatusBar) _pushLinuxTopBarState();
+    try {
+      for (final item in _buildPermissionItems(client)) {
+        if (!current()) return;
+        if (bind.mainGetBuildinOption(
+                key: kOptionEnablePermChangeInAcceptWindow) ==
+            'N') {
+          throw StateError('Permission policy changed');
+        }
+        await bind.cmSwitchPermission(
+            connId: client.id, name: item.key, enabled: false);
+        item.setEnabled(false);
+      }
+      if (!current()) return;
+      if (accept) {
+        model.sendLoginResponse(client, true);
+        if (model.cmDockedInTopBar) model.setCmTopBarCardVisible(false);
+        _cardExpanded = false;
+        _permsExpanded = false;
+      }
+    } catch (e) {
+      if (current()) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+            content:
+                Text(translate('Unable to update permissions. Try again.'))));
+      }
+    } finally {
+      _restricting.remove(client.id);
+      if (mounted) {
+        setState(() {});
+        if (_supportsCmStatusBar) _pushLinuxTopBarState();
+      }
+    }
+  }
+
   Widget _buildPermissionsPanel({
     required _CmPalette palette,
     required Client client,
     required List<_PermissionItem> items,
+    bool wide = false,
   }) {
     final enabledCount = items.where((item) => item.enabled).length;
     final rows = (items.length + 1) ~/ 2;
+    final pending = !client.authorized;
+    final canLimit = _canModifyPermission &&
+        client.type_() == ClientType.remote &&
+        (pending
+            ? gFFI.serverModel.approveMode != 'password'
+            : enabledCount > 0);
+    final limiting = _restricting.contains(client.id);
 
     return Container(
       decoration: BoxDecoration(
@@ -2048,7 +2304,7 @@ class ConnectionManagerState extends State<ConnectionManager>
         mainAxisSize: MainAxisSize.min,
         children: [
           SizedBox(
-            height: 20.0,
+            height: wide ? 32.0 : 20.0,
             child: Row(
               children: [
                 Expanded(
@@ -2057,19 +2313,46 @@ class ConnectionManagerState extends State<ConnectionManager>
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 11.5,
+                      fontSize: wide ? 13 : 11.5,
                       fontWeight: FontWeight.w600,
                       color: palette.textSecondary,
                     ),
                   ),
                 ),
+                if (canLimit) ...[
+                  Flexible(
+                      flex: 2,
+                      child: _CmHoverButton(
+                    height: wide ? 30 : 20,
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    borderRadius: 5,
+                    bgColor: palette.primaryBg,
+                    hoverBgColor: palette.primaryBorder,
+                    enabled: !limiting,
+                    onTap: limiting
+                        ? null
+                        : () => checkClickTime(
+                            client.id, () => _limitToViewing(client, pending)),
+                    child: Text(
+                        translate(pending
+                            ? 'Allow viewing only'
+                            : 'Pause all control'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            color: palette.primaryFg,
+                            fontSize: wide ? 12 : 11,
+                            fontWeight: FontWeight.w600)),
+                  )),
+                  const SizedBox(width: 8),
+                ],
                 Text(
                   '$enabledCount/${items.length}',
                   style: TextStyle(
-                    fontSize: 11,
+                    fontSize: wide ? 12 : 11,
                     fontWeight: FontWeight.w600,
                     color: enabledCount > 0
-                        ? palette.brandBlue
+                        ? palette.primaryFg
                         : palette.textSecondary,
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),
@@ -2081,11 +2364,12 @@ class ConnectionManagerState extends State<ConnectionManager>
           for (var r = 0; r < rows; r++) ...[
             if (r > 0) const SizedBox(height: 5.0),
             SizedBox(
-              height: 30.0,
+              height: wide ? 54.0 : 30.0,
               child: Row(
                 children: [
                   Expanded(
                     child: _buildPermissionChip(
+                      wide: wide,
                       palette: palette,
                       client: client,
                       item: items[r * 2],
@@ -2095,6 +2379,7 @@ class ConnectionManagerState extends State<ConnectionManager>
                   Expanded(
                     child: (r * 2 + 1 < items.length)
                         ? _buildPermissionChip(
+                            wide: wide,
                             palette: palette,
                             client: client,
                             item: items[r * 2 + 1],
@@ -2114,14 +2399,27 @@ class ConnectionManagerState extends State<ConnectionManager>
     required _CmPalette palette,
     required Client client,
     required _PermissionItem item,
+    required bool wide,
   }) {
-    final canModify = _canModifyPermission;
-    final fgColor = item.enabled ? palette.brandBlue : palette.textSecondary;
-    final bgColor = item.enabled ? palette.brandSoftBg : palette.surfaceBg;
-    final hoverBgColor = item.enabled ? palette.brandSoftBg : palette.hoverBg;
-    final borderColor = item.enabled ? palette.brandSoftBorder : palette.border;
+    final canModify = _canModifyPermission && !_restricting.contains(client.id);
+    final label = switch (item.key) {
+      'keyboard' => translate('Keyboard/mouse'),
+      'clipboard' => translate('Clipboard'),
+      'audio' => translate('Audio'),
+      'file' => translate('File clipboard'),
+      'restart' => translate('Remote restart'),
+      'shutdown' => translate('Remote shutdown'),
+      'recording' => translate('Recording'),
+      'block_input' => translate('Block user input'),
+      'privacy_mode' => translate('Privacy mode'),
+      _ => item.label,
+    };
+    final fgColor = item.enabled ? palette.textPrimary : palette.label;
+    final bgColor = palette.surfaceBg;
+    final hoverBgColor = palette.hoverBg;
+    final borderColor = palette.border;
     final hoverBorderColor =
-        item.enabled ? palette.brandBlue : palette.borderStrong;
+        item.enabled ? palette.primaryBorder : palette.borderStrong;
 
     return Tooltip(
       message: '${item.label}: ${item.enabled ? "ON" : "OFF"}',
@@ -2129,7 +2427,7 @@ class ConnectionManagerState extends State<ConnectionManager>
       child: Opacity(
         opacity: canModify ? 1.0 : 0.65,
         child: _CmHoverButton(
-          height: 30.0,
+          height: wide ? 54.0 : 30.0,
           padding: const EdgeInsets.symmetric(horizontal: 7),
           borderRadius: 6,
           bgColor: bgColor,
@@ -2140,6 +2438,10 @@ class ConnectionManagerState extends State<ConnectionManager>
           onTap: canModify
               ? () {
                   checkClickTime(client.id, () {
+                    if (!mounted ||
+                        client.disconnected ||
+                        _restricting.contains(client.id) ||
+                        !gFFI.serverModel.clients.contains(client)) return;
                     final next = !item.enabled;
                     bind.cmSwitchPermission(
                       connId: client.id,
@@ -2161,33 +2463,58 @@ class ConnectionManagerState extends State<ConnectionManager>
             children: [
               Icon(
                 item.icon,
-                size: 13.5,
+                size: wide ? 17 : 13.5,
                 color: fgColor,
               ),
               const SizedBox(width: 5),
               Expanded(
-                child: Text(
-                  item.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight:
-                        item.enabled ? FontWeight.w600 : FontWeight.w500,
-                    color: fgColor,
-                  ),
-                ),
+                child: wide
+                    ? Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                            Text(label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                    color: fgColor)),
+                            Text(item.label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                    fontSize: 11.5, color: palette.muted)),
+                          ])
+                    : Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight:
+                              item.enabled ? FontWeight.w600 : FontWeight.w500,
+                          color: fgColor,
+                        ),
+                      ),
               ),
               const SizedBox(width: 4),
-              Container(
-                width: 5,
-                height: 5,
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 120),
+                alignment: item.enabled
+                    ? AlignmentDirectional.centerEnd
+                    : AlignmentDirectional.centerStart,
+                width: 23,
+                height: 14,
+                padding: const EdgeInsets.all(2),
                 decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: item.enabled ? palette.brandBlue : Colors.transparent,
-                  border: item.enabled
-                      ? null
-                      : Border.all(color: palette.borderStrong, width: 1),
+                    color:
+                        item.enabled ? palette.brandBlue : palette.strongBorder,
+                    borderRadius: BorderRadius.circular(8)),
+                child: const DecoratedBox(
+                  decoration: BoxDecoration(
+                      color: Colors.white, shape: BoxShape.circle),
+                  child: SizedBox.square(dimension: 10),
                 ),
               ),
             ],
@@ -2501,7 +2828,8 @@ class ConnectionManagerState extends State<ConnectionManager>
   }) {
     // Case A: Unauthorized incoming request.
     if (!client.authorized && !client.disconnected) {
-      final showAccept = serverModel.approveMode != 'password';
+      final showAccept = serverModel.approveMode != 'password' &&
+          !_restricting.contains(client.id);
       final showElevate = showAccept &&
           canElevate &&
           serverModel.showElevation &&
@@ -2610,23 +2938,23 @@ class ConnectionManagerState extends State<ConnectionManager>
                       height: 30,
                       padding: const EdgeInsets.symmetric(horizontal: 8),
                       borderRadius: 7,
-                      bgColor: palette.cardBg,
-                      hoverBgColor: palette.hoverBg,
-                      borderColor: palette.border,
-                      hoverBorderColor: palette.borderStrong,
+                      bgColor: palette.dangerSoftBg,
+                      hoverBgColor: palette.dangerHoverBg,
+                      borderColor: palette.dangerSoftBorder,
+                      hoverBorderColor: palette.danger,
                       onTap: () {
                         checkClickTime(client.id, () {
                           bind.cmCloseConnection(connId: client.id);
                         });
                       },
                       child: Text(
-                        translate('Cancel'),
+                        translate('Decline'),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
-                          color: palette.textPrimary,
+                          color: palette.danger,
                         ),
                       ),
                     ),
@@ -2642,6 +2970,14 @@ class ConnectionManagerState extends State<ConnectionManager>
                         hoverBgColor: palette.brandBlueHover,
                         onTap: () {
                           checkClickTime(client.id, () {
+                            if (!mounted ||
+                                _restricting.contains(client.id) ||
+                                client.disconnected ||
+                                client.authorized ||
+                                serverModel.approveMode == 'password' ||
+                                _resolveActiveClient(serverModel) != client) {
+                              return;
+                            }
                             serverModel.sendLoginResponse(client, true);
                             if (serverModel.cmDockedInTopBar) {
                               serverModel.setCmTopBarCardVisible(false);
@@ -2682,6 +3018,14 @@ class ConnectionManagerState extends State<ConnectionManager>
                               palette.connectedGreen.withOpacity(0.88),
                           onTap: () {
                             checkClickTime(client.id, () {
+                              if (!mounted ||
+                                  _restricting.contains(client.id) ||
+                                  client.disconnected ||
+                                  client.authorized ||
+                                  serverModel.approveMode == 'password' ||
+                                  _resolveActiveClient(serverModel) != client) {
+                                return;
+                              }
                               serverModel.sendLoginResponse(client, true);
                               serverModel.setShowElevation(false);
                               bind.cmElevatePortable(connId: client.id);
@@ -2849,10 +3193,10 @@ class ConnectionManagerState extends State<ConnectionManager>
                             : Icons.chat_bubble_outline_rounded,
                         iconSize: 14.5,
                         iconColor: isChatOpen
-                            ? palette.brandBlue
+                            ? palette.primaryFg
                             : palette.textSecondary,
                         hoverIconColor: isChatOpen
-                            ? palette.brandBlue
+                            ? palette.primaryFg
                             : palette.textPrimary,
                         bgColor:
                             isChatOpen ? palette.brandSoftBg : palette.cardBg,
@@ -2862,7 +3206,7 @@ class ConnectionManagerState extends State<ConnectionManager>
                             ? palette.brandSoftBorder
                             : palette.border,
                         hoverBorderColor: isChatOpen
-                            ? palette.brandBlue
+                            ? palette.primaryFg
                             : palette.borderStrong,
                         tooltip: clientType == ClientType.file
                             ? translate('Transfer file')
@@ -2917,7 +3261,7 @@ class ConnectionManagerState extends State<ConnectionManager>
                           ? palette.brandSoftBorder
                           : palette.border,
                       hoverBorderColor: _permsExpanded
-                          ? palette.brandBlue
+                          ? palette.primaryFg
                           : palette.borderStrong,
                       onTap: () {
                         checkClickTime(client.id, () {
@@ -2935,7 +3279,7 @@ class ConnectionManagerState extends State<ConnectionManager>
                             Icons.shield_outlined,
                             size: 13,
                             color: _permsExpanded
-                                ? palette.brandBlue
+                                ? palette.primaryFg
                                 : palette.textSecondary,
                           ),
                           const SizedBox(width: 3),
@@ -2948,7 +3292,7 @@ class ConnectionManagerState extends State<ConnectionManager>
                                 fontSize: 11,
                                 fontWeight: FontWeight.w600,
                                 color: _permsExpanded
-                                    ? palette.brandBlue
+                                    ? palette.primaryFg
                                     : palette.textPrimary,
                               ),
                             ),
@@ -2960,7 +3304,7 @@ class ConnectionManagerState extends State<ConnectionManager>
                               fontSize: 10.5,
                               fontWeight: FontWeight.w600,
                               color: _permsExpanded
-                                  ? palette.brandBlue
+                                  ? palette.primaryFg
                                   : palette.textSecondary,
                               fontFeatures: const [
                                 FontFeature.tabularFigures(),
@@ -2978,8 +3322,8 @@ class ConnectionManagerState extends State<ConnectionManager>
                     height: 28,
                     padding: const EdgeInsets.symmetric(horizontal: 8),
                     borderRadius: 7,
-                    bgColor: palette.dangerSoftBg,
-                    hoverBgColor: palette.dangerHoverBg,
+                    bgColor: palette.dangerSolid,
+                    hoverBgColor: palette.dangerSolid.withOpacity(.9),
                     borderColor: palette.dangerSoftBorder,
                     hoverBorderColor: palette.dangerRed,
                     onTap: () {
@@ -2994,7 +3338,7 @@ class ConnectionManagerState extends State<ConnectionManager>
                       style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w600,
-                        color: palette.dangerRed,
+                        color: Colors.white,
                       ),
                     ),
                   ),

@@ -1374,7 +1374,10 @@ Future<void> _connectDialog(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   const Icon(Icons.password_rounded, color: MyTheme.accent),
-                  Text(translate('Password Required')).paddingOnly(left: 10),
+                  Flexible(
+                    child: Text(translate('Password Required'))
+                        .paddingOnly(left: 10),
+                  ),
                 ],
               ),
         content: Column(

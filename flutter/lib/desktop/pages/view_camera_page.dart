@@ -11,6 +11,8 @@ import 'package:flutter_hbb/models/state_model.dart';
 import '../../consts.dart';
 import '../../common/widgets/overlay.dart';
 import '../../common.dart';
+import '../../common/widgets/client_palette.dart';
+import '../widgets/session_header.dart';
 import '../../common/widgets/dialog.dart';
 import '../../common/widgets/toolbar.dart';
 import '../../models/model.dart';
@@ -78,6 +80,7 @@ class _ViewCameraPageState extends State<ViewCameraPage>
   String keyboardMode = "legacy";
   bool _isWindowBlur = false;
   final _cursorOverImage = false.obs;
+  final _previewHidden = ValueNotifier(false);
   final _uniqueKey = UniqueKey();
 
   var _blockableOverlayState = BlockableOverlayState();
@@ -233,6 +236,7 @@ class _ViewCameraPageState extends State<ViewCameraPage>
     _ffi.dialogManager.hideMobileActionsOverlay();
     _ffi.imageModel.disposeImage();
     _ffi.cursorModel.disposeImages();
+    _previewHidden.dispose();
     _rawKeyFocusNode.dispose();
     await _ffi.close(closeSession: closeSession);
     _timer?.cancel();
@@ -279,8 +283,27 @@ class _ViewCameraPageState extends State<ViewCameraPage>
       return Stack(
         children: [
           Container(
-            color: kColorCanvas,
-            child: getBodyForDesktop(context),
+            color: ClientPalette.session,
+            child: ValueListenableBuilder(
+                valueListenable: _previewHidden,
+                child: getBodyForDesktop(context),
+                builder: (context, hidden, image) =>
+                    Stack(fit: StackFit.expand, children: [
+                      IgnorePointer(
+                          ignoring: hidden,
+                          child:
+                              Opacity(opacity: hidden ? 0 : 1, child: image)),
+                      if (hidden)
+                        Center(
+                            child: TextButton.icon(
+                                icon: const Icon(Icons.visibility_outlined,
+                                    color: Colors.white),
+                                onPressed: () => _previewHidden.value = false,
+                                label: Text(
+                                    translate('Preview hidden. Show video'),
+                                    style:
+                                        const TextStyle(color: Colors.white)))),
+                    ])),
           ),
           Stack(
             children: [
@@ -317,7 +340,7 @@ class _ViewCameraPageState extends State<ViewCameraPage>
     }
 
     return Scaffold(
-      backgroundColor: Theme.of(context).colorScheme.background,
+      backgroundColor: ClientPalette.session,
       body: Obx(() {
         final imageReady = _ffi.ffiModel.pi.isSet.isTrue &&
             _ffi.ffiModel.waitForFirstImage.isFalse;
@@ -335,7 +358,22 @@ class _ViewCameraPageState extends State<ViewCameraPage>
           }
           // Block the whole `bodyWidget()` when dialog shows.
           return BlockableOverlay(
-            underlying: bodyWidget(),
+            underlying: Obx(() {
+              final tabs = widget.tabController;
+              final chrome = isDesktop && !stateGlobal.fullscreen.value;
+              return Column(children: [
+                if (chrome && tabs != null)
+                  DesktopSessionHeader(
+                      controller: tabs,
+                      tabKey: widget.id,
+                      peerId: widget.id,
+                      title: 'View camera',
+                      icon: Icons.videocam_outlined),
+                Expanded(
+                    key: const ValueKey('camera-view'), child: bodyWidget()),
+                if (chrome) _CameraActions(ffi: _ffi, hidden: _previewHidden),
+              ]);
+            }),
             state: _blockableOverlayState,
           );
         } else {
@@ -451,7 +489,12 @@ class _ViewCameraPageState extends State<ViewCameraPage>
         if (!isWeb) bind.hostStopSystemKeyPropagate(stopped: true);
       }, child: LayoutBuilder(builder: (context, constraints) {
         final c = Provider.of<CanvasModel>(context, listen: false);
-        Future.delayed(Duration.zero, () => c.updateViewStyle());
+        if (isDesktop && constraints.biggest.isFinite) {
+          c.desktopCameraViewport = constraints.biggest;
+        }
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) c.updateViewStyle();
+        });
         final peerDisplay = CurrentDisplayState.find(widget.id);
         return Obx(
           () => _ffi.ffiModel.pi.isSet.isFalse
@@ -485,6 +528,130 @@ class _ViewCameraPageState extends State<ViewCameraPage>
 
   @override
   bool get wantKeepAlive => true;
+}
+
+class _CameraActions extends StatefulWidget {
+  final FFI ffi;
+  final ValueNotifier<bool> hidden;
+  const _CameraActions({required this.ffi, required this.hidden});
+
+  @override
+  State<_CameraActions> createState() => _CameraActionsState();
+}
+
+class _CameraActionsState extends State<_CameraActions> {
+  bool _switching = false;
+
+  Future<void> _toggleSound() async {
+    if (_switching || widget.ffi.ffiModel.permissions['audio'] == false) return;
+    setState(() => _switching = true);
+    try {
+      await bind.sessionToggleOption(
+          sessionId: widget.ffi.sessionId, value: 'disable-audio');
+    } catch (_) {
+      if (mounted) showToast(translate('Failed'));
+    } finally {
+      if (mounted) setState(() => _switching = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ClientPalette.of(context);
+    final ffi = widget.ffi;
+    final model = context.watch<FfiModel>();
+    final audio = model.permissions['audio'] != false;
+    final muted = bind.sessionGetToggleOptionSync(
+        sessionId: ffi.sessionId, arg: 'disable-audio');
+    final screenshot = desktopScreenshotAction(ffi);
+    final quality = ffi.qualityMonitorModel;
+    return ValueListenableBuilder(
+        valueListenable: widget.hidden,
+        builder: (context, hidden, _) {
+          Widget button(IconData icon, String key, VoidCallback? action,
+              {bool primary = false}) {
+            return Padding(
+                padding: const EdgeInsetsDirectional.only(start: 7),
+                child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                        backgroundColor: primary ? p.brand : p.surface,
+                        foregroundColor: primary ? Colors.white : p.title,
+                        minimumSize: const Size(0, 33),
+                        visualDensity: VisualDensity.compact,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        side: BorderSide(
+                            color: primary ? p.brand : p.strongBorder),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(7))),
+                    onPressed: action,
+                    icon: Icon(icon, size: 15),
+                    label: Text(translate(key),
+                        style: const TextStyle(
+                            fontSize: 12, fontWeight: FontWeight.w600))));
+          }
+
+          return Container(
+              height: 48,
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              decoration: BoxDecoration(
+                  color: p.surface,
+                  border: Border(top: BorderSide(color: p.border))),
+              child: Row(children: [
+                Expanded(
+                    child: ListenableBuilder(
+                        listenable: quality,
+                        builder: (context, _) => Obx(() {
+                              final i = CurrentDisplayState.find(ffi.id).value;
+                              final displays = model.pi.displays;
+                              final display = i >= 0 && i < displays.length
+                                  ? displays[i]
+                                  : null;
+                              final fps = quality.data.fps;
+                              final values = [
+                                if (display != null)
+                                  '${i + 1}    ${display.width} × ${display.height}',
+                                if (fps != null && fps.isNotEmpty) '$fps fps',
+                                if (audio) translate(muted ? 'Muted' : 'Audio'),
+                              ];
+                              return Text(values.join('  ·  '),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style:
+                                      TextStyle(fontSize: 12, color: p.label));
+                            }))),
+                ConstrainedBox(
+                    constraints: BoxConstraints(
+                        maxWidth: MediaQuery.sizeOf(context).width * .82),
+                    child: SingleChildScrollView(
+                        primary: false,
+                        scrollDirection: Axis.horizontal,
+                        child: Row(children: [
+                          if (audio)
+                            button(
+                                muted
+                                    ? Icons.volume_off_outlined
+                                    : Icons.volume_up_outlined,
+                                muted ? 'Unmute' : 'Mute',
+                                _switching ? null : _toggleSound),
+                          button(
+                              hidden
+                                  ? Icons.visibility_outlined
+                                  : Icons.visibility_off_outlined,
+                              hidden ? 'Show preview' : 'Hide preview',
+                              () => widget.hidden.value = !hidden),
+                          if (screenshot != null)
+                            button(
+                                Icons.camera_alt_outlined,
+                                screenshot.onPressed == null
+                                    ? 'Taking screenshot'
+                                    : 'Take screenshot',
+                                hidden ? null : screenshot.onPressed,
+                                primary: true),
+                        ]))),
+              ]));
+        });
+  }
 }
 
 class ImagePaint extends StatefulWidget {

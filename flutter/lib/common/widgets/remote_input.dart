@@ -84,6 +84,7 @@ class RawTouchGestureDetectorRegion extends StatefulWidget {
   final Widget child;
   final FFI ffi;
   final bool isCamera;
+  final bool mirrorCamera;
   late final InputModel inputModel = ffi.inputModel;
   late final FfiModel ffiModel = ffi.ffiModel;
 
@@ -91,6 +92,7 @@ class RawTouchGestureDetectorRegion extends StatefulWidget {
     required this.child,
     required this.ffi,
     this.isCamera = false,
+    this.mirrorCamera = false,
   });
 
   @override
@@ -509,10 +511,20 @@ class _RawTouchGestureDetectorRegionState
                     .toJson()));
       }
     } else {
-      // mobile
-      ffi.canvasModel.updateScale(d.scale / _scale, d.focalPoint);
+      // The Android camera flips the painted image, not the overlay. Convert
+      // the gesture into the canvas coordinates before scaling and panning.
+      var focal = d.focalPoint;
+      var dx = d.focalPointDelta.dx;
+      if (widget.isCamera && widget.mirrorCamera) {
+        final box = context.findRenderObject();
+        if (box is! RenderBox || !box.hasSize) return;
+        final local = box.globalToLocal(focal);
+        focal = Offset(box.size.width - local.dx, local.dy);
+        dx = -dx;
+      }
+      ffi.canvasModel.updateScale(d.scale / _scale, focal);
       _scale = d.scale;
-      ffi.canvasModel.panX(d.focalPointDelta.dx);
+      ffi.canvasModel.panX(dx);
       ffi.canvasModel.panY(d.focalPointDelta.dy);
     }
   }

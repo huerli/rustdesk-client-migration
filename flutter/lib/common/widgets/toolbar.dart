@@ -446,6 +446,103 @@ void showWaylandKeyboardInputWarningDialog(
   unawaited(dialogFuture.whenComplete(() => dialogClosed = true));
 }
 
+TTextMenu? desktopScreenshotAction(FFI ffi) {
+  final sessionId = ffi.sessionId;
+  final pi = ffi.ffiModel.pi;
+  final isDefaultConn = ffi.connType == ConnType.defaultConn;
+  // to-do:
+  // 1. Web desktop
+  // 2. Mobile, copy the image to the clipboard
+  if ((isDefaultConn || ffi.connType == ConnType.viewCamera) &&
+      isDesktop &&
+      bind.mainGetBuildinOption(key: kOptionHideToolbarScreenshot) != 'Y') {
+    final isScreenshotSupported = bind.sessionGetCommonSync(
+        sessionId: sessionId, key: 'is_screenshot_supported', param: '');
+    if ('true' == isScreenshotSupported) {
+      return TTextMenu(
+        child: Text(ffi.ffiModel.timerScreenshot != null
+            ? '${translate('Taking screenshot')} ...'
+            : translate('Take screenshot')),
+        onPressed: ffi.ffiModel.timerScreenshot != null
+            ? null
+            : () {
+                // Live cooldown check: the menu rebuilds onPressed=null
+                // whenever toolbarControls runs and finds timerScreenshot
+                // != null, but the keyboard-shortcut callback holds onto
+                // the originally-enabled closure across cooldown periods
+                // (toolbarControls only re-runs on menu open). Without
+                // this guard the second shortcut press during the 30s
+                // cooldown still fires sessionTakeScreenshot.
+                if (ffi.ffiModel.timerScreenshot != null) return;
+                if (pi.currentDisplay == kAllDisplayValue) {
+                  msgBox(
+                      sessionId,
+                      'custom-nook-nocancel-hasclose-info',
+                      'Take screenshot',
+                      'screenshot-merged-screen-not-supported-tip',
+                      '',
+                      ffi.dialogManager);
+                } else {
+                  bind.sessionTakeScreenshot(
+                      sessionId: sessionId, display: pi.currentDisplay);
+                  ffi.ffiModel.timerScreenshot =
+                      Timer(Duration(seconds: 30), () {
+                    ffi.ffiModel.timerScreenshot = null;
+                  });
+                }
+              },
+        actionId: kShortcutActionScreenshot,
+      );
+    }
+  }
+  return null;
+}
+
+// Both the remote window and its menu must respect the same available modes.
+Map<ConnType, TTextMenu> desktopSessionActions(
+    BuildContext context, String id, FFI ffi) {
+  if (!isDesktop || ffi.connType != ConnType.defaultConn) return const {};
+  // https://github.com/rustdesk/rustdesk/pull/9731
+  // Does not work for connection established by "accept".
+  connectWithToken(
+      {bool isFileTransfer = false,
+      bool isViewCamera = false,
+      bool isTcpTunneling = false,
+      bool isTerminal = false}) {
+    final connToken = bind.sessionGetConnToken(sessionId: ffi.sessionId);
+    connect(context, id,
+        loginMethod: bind.sessionGetCommonSync(
+                sessionId: ffi.sessionId, key: 'login_method', param: '') ??
+            '',
+        isFileTransfer: isFileTransfer,
+        isViewCamera: isViewCamera,
+        isTerminal: isTerminal,
+        isTcpTunneling: isTcpTunneling,
+        connToken: connToken);
+  }
+
+  return {
+    ConnType.fileTransfer: TTextMenu(
+        child: Text(translate('Transfer file')),
+        onPressed: () => connectWithToken(isFileTransfer: true)),
+    if (bind.mainGetBuildinOption(key: kOptionHideToolbarViewCamera) != 'Y' &&
+        !isViewCameraMenuHidden())
+      ConnType.viewCamera: TTextMenu(
+          child: Text(translate('View camera')),
+          onPressed: () => connectWithToken(isViewCamera: true)),
+    if (bind.mainGetBuildinOption(key: kOptionHideToolbarTerminal) != 'Y' &&
+        !isTerminalMenuHidden())
+      ConnType.terminal: TTextMenu(
+          child: Text("${translate('Terminal')} (beta)"),
+          onPressed: () => connectWithToken(isTerminal: true)),
+    if (bind.mainGetBuildinOption(key: kOptionHideToolbarTcpTunneling) != 'Y' &&
+        !isTcpTunnelingMenuHidden())
+      ConnType.portForward: TTextMenu(
+          child: Text(translate('TCP tunneling')),
+          onPressed: () => connectWithToken(isTcpTunneling: true)),
+  };
+}
+
 List<TTextMenu> toolbarControls(BuildContext context, String id, FFI ffi) {
   final ffiModel = ffi.ffiModel;
   final pi = ffiModel.pi;
@@ -576,56 +673,7 @@ List<TTextMenu> toolbarControls(BuildContext context, String id, FFI ffi) {
         actionId: kShortcutActionResetCanvas));
   }
 
-  // https://github.com/rustdesk/rustdesk/pull/9731
-  // Does not work for connection established by "accept".
-  connectWithToken(
-      {bool isFileTransfer = false,
-      bool isViewCamera = false,
-      bool isTcpTunneling = false,
-      bool isTerminal = false}) {
-    final connToken = bind.sessionGetConnToken(sessionId: ffi.sessionId);
-    connect(context, id,
-        loginMethod: bind.sessionGetCommonSync(
-                sessionId: ffi.sessionId, key: 'login_method', param: '') ??
-            '',
-        isFileTransfer: isFileTransfer,
-        isViewCamera: isViewCamera,
-        isTerminal: isTerminal,
-        isTcpTunneling: isTcpTunneling,
-        connToken: connToken);
-  }
-
-  if (isDefaultConn && isDesktop) {
-    v.add(
-      TTextMenu(
-          child: Text(translate('Transfer file')),
-          onPressed: () => connectWithToken(isFileTransfer: true)),
-    );
-    if (bind.mainGetBuildinOption(key: kOptionHideToolbarViewCamera) != 'Y' &&
-        !isViewCameraMenuHidden()) {
-      v.add(
-        TTextMenu(
-            child: Text(translate('View camera')),
-            onPressed: () => connectWithToken(isViewCamera: true)),
-      );
-    }
-    if (bind.mainGetBuildinOption(key: kOptionHideToolbarTerminal) != 'Y' &&
-        !isTerminalMenuHidden()) {
-      v.add(
-        TTextMenu(
-            child: Text('${translate('Terminal')} (beta)'),
-            onPressed: () => connectWithToken(isTerminal: true)),
-      );
-    }
-    if (bind.mainGetBuildinOption(key: kOptionHideToolbarTcpTunneling) != 'Y' &&
-        !isTcpTunnelingMenuHidden()) {
-      v.add(
-        TTextMenu(
-            child: Text(translate('TCP tunneling')),
-            onPressed: () => connectWithToken(isTcpTunneling: true)),
-      );
-    }
-  }
+  v.addAll(desktopSessionActions(context, id, ffi).values);
   // note
   if (isDefaultConn && !bind.isDisableAccount()) {
     v.add(
@@ -779,51 +827,8 @@ List<TTextMenu> toolbarControls(BuildContext context, String id, FFI ffi) {
         actionId: kShortcutActionToggleRecording));
   }
 
-  // to-do:
-  // 1. Web desktop
-  // 2. Mobile, copy the image to the clipboard
-  if ((isDefaultConn || ffi.connType == ConnType.viewCamera) &&
-      isDesktop &&
-      bind.mainGetBuildinOption(key: kOptionHideToolbarScreenshot) != 'Y') {
-    final isScreenshotSupported = bind.sessionGetCommonSync(
-        sessionId: sessionId, key: 'is_screenshot_supported', param: '');
-    if ('true' == isScreenshotSupported) {
-      v.add(TTextMenu(
-        child: Text(ffi.ffiModel.timerScreenshot != null
-            ? '${translate('Taking screenshot')} ...'
-            : translate('Take screenshot')),
-        onPressed: ffi.ffiModel.timerScreenshot != null
-            ? null
-            : () {
-                // Live cooldown check: the menu rebuilds onPressed=null
-                // whenever toolbarControls runs and finds timerScreenshot
-                // != null, but the keyboard-shortcut callback holds onto
-                // the originally-enabled closure across cooldown periods
-                // (toolbarControls only re-runs on menu open). Without
-                // this guard the second shortcut press during the 30s
-                // cooldown still fires sessionTakeScreenshot.
-                if (ffi.ffiModel.timerScreenshot != null) return;
-                if (pi.currentDisplay == kAllDisplayValue) {
-                  msgBox(
-                      sessionId,
-                      'custom-nook-nocancel-hasclose-info',
-                      'Take screenshot',
-                      'screenshot-merged-screen-not-supported-tip',
-                      '',
-                      ffi.dialogManager);
-                } else {
-                  bind.sessionTakeScreenshot(
-                      sessionId: sessionId, display: pi.currentDisplay);
-                  ffi.ffiModel.timerScreenshot =
-                      Timer(Duration(seconds: 30), () {
-                    ffi.ffiModel.timerScreenshot = null;
-                  });
-                }
-              },
-        actionId: kShortcutActionScreenshot,
-      ));
-    }
-  }
+  final screenshot = desktopScreenshotAction(ffi);
+  if (screenshot != null) v.add(screenshot);
   // fingerprint
   if (!(isDesktop || isWebDesktop)) {
     v.add(TTextMenu(

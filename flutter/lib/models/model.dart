@@ -137,7 +137,15 @@ class FfiModel with ChangeNotifier {
   RxBool waitForFirstImage = true.obs;
   bool isRefreshing = false;
 
-  Timer? timerScreenshot;
+  Timer? _timerScreenshot;
+  Timer? get timerScreenshot => _timerScreenshot;
+  set timerScreenshot(Timer? next) {
+    if (identical(next, _timerScreenshot)) return;
+    _timerScreenshot?.cancel();
+    _timerScreenshot = next;
+    // Unlike the popup menu, the camera action row stays visible.
+    if (parent.target?.connType == ConnType.viewCamera) notifyListeners();
+  }
 
   Rect? get rect => _rect;
   bool get isOriginalResolutionSet =>
@@ -192,6 +200,11 @@ class FfiModel with ChangeNotifier {
 
   bool get isPeerAndroid => _pi.platform == kPeerPlatformAndroid;
   bool get isPeerMobile => isPeerAndroid;
+  bool get canNavigateAndroid =>
+      isPeerAndroid &&
+      parent.target?.connType == ConnType.defaultConn &&
+      keyboard &&
+      !viewOnly;
 
   bool get isPeerLinux => _pi.platform == kPeerPlatformLinux;
   bool get isPeerWindows => _pi.platform == kPeerPlatformWindows;
@@ -292,7 +305,8 @@ class FfiModel with ChangeNotifier {
     clearPermissions();
     _remoteUpdateListeners.clear();
     waitForImageTimer?.cancel();
-    timerScreenshot?.cancel();
+    _timerScreenshot?.cancel();
+    _timerScreenshot = null;
   }
 
   setConnectionType(
@@ -521,7 +535,6 @@ class FfiModel with ChangeNotifier {
 
   _handleScreenshot(
       Map<String, dynamic> evt, SessionID sessionId, String peerId) {
-    timerScreenshot?.cancel();
     timerScreenshot = null;
     final msg = evt['msg'] ?? '';
     final msgBoxType = 'custom-nook-nocancel-hasclose';
@@ -2323,6 +2336,8 @@ class CanvasModel with ChangeNotifier {
   double _devicePixelRatio = 1.0;
   Size _size = Size.zero;
   Size? androidViewport;
+  // Camera windows have a session header and controls outside the viewport.
+  Size? desktopCameraViewport;
   // the tabbar over the image
   // double tabBarHeight = 0.0;
   // the window border's width
@@ -2417,6 +2432,8 @@ class CanvasModel with ChangeNotifier {
     final mediaData = MediaQueryData.fromView(ui.window);
     // The Android Scaffold already excludes its toolbar and the SafeArea.
     // Keep the original keyboard path for key help and focus restoration.
+    final camera = desktopCameraViewport;
+    if (isDesktop && camera != null) return camera;
     final viewport = androidViewport;
     if (isAndroid && viewport != null && mediaData.viewInsets.bottom == 0) {
       return viewport;
@@ -2856,6 +2873,7 @@ class CanvasModel with ChangeNotifier {
     _scale = 1.0;
     _locked = false;
     androidViewport = null;
+    desktopCameraViewport = null;
     _lastViewStyle = ViewStyle.defaultViewStyle();
     _timerMobileFocusCanvasCursor?.cancel();
     _timerMobileRestoreCanvasOffset?.cancel();

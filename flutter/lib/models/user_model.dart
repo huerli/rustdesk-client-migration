@@ -11,8 +11,6 @@ import '../utils/http_service.dart' as http;
 import 'model.dart';
 import 'platform_model.dart';
 
-bool refreshingUser = false;
-
 class UserModel {
   final RxString userName = ''.obs;
   final RxString displayName = ''.obs;
@@ -49,40 +47,48 @@ class UserModel {
     });
   }
 
+  int _accountVersion = 0;
+  String? _refreshingToken;
+  bool _refreshAgain = false;
+
+  String get _token => bind.mainGetLocalOption(key: 'access_token');
+
   void refreshCurrentUser() async {
     if (bind.isDisableAccount()) return;
+    final token = _token;
+    // Native HTTP responses are indexed by URL. Finish the pending request
+    // before querying the same endpoint for a different account.
+    if (_refreshingToken != null) {
+      if (_refreshingToken != token) _refreshAgain = true;
+      return;
+    }
     networkError.value = '';
     networkErrorFromServer.value = false;
-    final token = bind.mainGetLocalOption(key: 'access_token');
-    if (token == '') {
+    if (token.isEmpty) {
       await updateOtherModels();
       return;
     }
-    _updateLocalUserInfo();
-    final url = await bind.mainGetApiServer();
-    final body = {
-      'id': await bind.mainGetMyId(),
-      'uuid': await bind.mainGetUuid()
-    };
-    if (refreshingUser) return;
+    _refreshingToken = token;
+    final version = _accountVersion;
+    bool current() => version == _accountVersion && token == _token;
     try {
-      refreshingUser = true;
-      final http.Response response;
-      try {
-        response = await http.post(Uri.parse('$url/api/currentUser'),
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': 'Bearer $token'
-            },
-            body: json.encode(body));
-      } catch (e) {
-        networkError.value = e.toString();
-        rethrow;
-      }
-      refreshingUser = false;
+      _updateLocalUserInfo();
+      final url = await bind.mainGetApiServer();
+      final body = {
+        'id': await bind.mainGetMyId(),
+        'uuid': await bind.mainGetUuid()
+      };
+      if (!current()) return;
+      final response = await http.post(Uri.parse('$url/api/currentUser'),
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer $token'
+          },
+          body: json.encode(body));
+      if (!current()) return;
       final status = response.statusCode;
       if (status == 401 || status == 400) {
-        reset(resetOther: status == 401);
+        await reset(resetOther: status == 401);
         return;
       }
       final data = json.decode(decode_http_response(response));
@@ -98,6 +104,7 @@ class UserModel {
       final user = UserPayload.fromJson(data);
       await _parseAndUpdateUser(user);
     } catch (e) {
+      if (!current()) return;
       debugPrint('Failed to refreshCurrentUser: $e');
       // Surface failures in the address book / group tabs, which offer a
       // retry. Anything not flagged above -- transport errors, non-JSON or
@@ -107,8 +114,13 @@ class UserModel {
         networkError.value = e.toString();
       }
     } finally {
-      refreshingUser = false;
-      await updateOtherModels();
+      _refreshingToken = null;
+      if (_refreshAgain) {
+        _refreshAgain = false;
+        refreshCurrentUser();
+      } else if (current()) {
+        await updateOtherModels();
+      }
     }
   }
 
@@ -135,15 +147,21 @@ class UserModel {
   }
 
   Future<void> reset({bool resetOther = false}) async {
+    final version = ++_accountVersion;
     await bind.mainSetLocalOption(key: 'access_token', value: '');
+    if (version != _accountVersion || _token.isNotEmpty) return;
     await bind.mainSetLocalOption(key: 'user_info', value: '');
-    if (resetOther) {
-      await gFFI.abModel.reset();
-      await gFFI.groupModel.reset();
-    }
+    if (version != _accountVersion || _token.isNotEmpty) return;
+    isAdmin.value = false;
     userName.value = '';
     displayName.value = '';
     avatar.value = '';
+    if (resetOther) {
+      await gFFI.groupModel.reset();
+      if (version == _accountVersion && _token.isEmpty) {
+        await gFFI.abModel.reset();
+      }
+    }
   }
 
   Future<void> _parseAndUpdateUser(UserPayload user) async {
@@ -168,9 +186,13 @@ class UserModel {
   }
 
   Future<void> logOut({String? apiServer}) async {
+    final token = _token;
+    final version = _accountVersion;
+    bool current() => version == _accountVersion && token == _token;
     final tag = gFFI.dialogManager.showLoading(translate('Waiting'));
     try {
       final url = apiServer ?? await bind.mainGetApiServer();
+      if (!current()) return;
       final authHeaders = getHttpHeaders();
       authHeaders['Content-Type'] = "application/json";
       await http
@@ -184,8 +206,11 @@ class UserModel {
     } catch (e) {
       debugPrint("request /api/logout failed: err=$e");
     } finally {
-      await reset(resetOther: true);
-      gFFI.dialogManager.dismissByTag(tag);
+      try {
+        if (current()) await reset(resetOther: true);
+      } finally {
+        gFFI.dialogManager.dismissByTag(tag);
+      }
     }
   }
 
@@ -226,7 +251,9 @@ class UserModel {
         token.isEmpty) {
       throw const FormatException('Invalid login response');
     }
+    final version = ++_accountVersion;
     await bind.mainSetLocalOption(key: 'access_token', value: token);
+    if (version != _accountVersion || token != _token) return;
     final user = response.user;
     if (user != null) {
       await _parseAndUpdateUser(user);
@@ -247,6 +274,7 @@ class UserModel {
     final isLogInDone = loginResponse.type == HttpType.kAuthResTypeToken &&
         loginResponse.access_token != null;
     if (isLogInDone && loginResponse.user != null) {
+      ++_accountVersion;
       unawaited(_parseAndUpdateUser(loginResponse.user!));
     }
 

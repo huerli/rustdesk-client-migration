@@ -5,6 +5,9 @@ import 'dart:ui' as ui;
 import 'package:desktop_multi_window/desktop_multi_window.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common.dart';
+import 'package:flutter_hbb/common/widgets/toolbar.dart'
+    show desktopSessionActions;
+import 'package:flutter_hbb/common/widgets/client_palette.dart';
 import 'package:flutter_hbb/common/shared_state.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/models/desktop_render_texture.dart';
@@ -135,7 +138,7 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
   @override
   Widget build(BuildContext context) {
     final child = Scaffold(
-      backgroundColor: Theme.of(context).colorScheme.background,
+      backgroundColor: ClientPalette.of(context).subtleSurface,
       body: DesktopTab(
         controller: tabController,
         onWindowCloseButton: handleWindowCloseButton,
@@ -151,23 +154,69 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
               }
               final page = state.selectedTabInfo.page as RemotePage;
               final connection = ConnectionTypeState.find(page.id);
-              if (!connection.isValid() || !Get.isRegistered<FFI>(tag: page.id)) {
+              if (!connection.isValid() ||
+                  !Get.isRegistered<FFI>(tag: page.id)) {
                 return const SizedBox.shrink();
               }
-              return SessionDiagnosticsButton(
-                key: ValueKey(page.id),
-                ffi: Get.find<FFI>(tag: page.id),
-                connection: getConnectionText(
-                  connection.secure.value == ConnectionType.strSecure,
-                  connection.direct.value == ConnectionType.strDirect,
-                  connection.stream_type.value,
-                ),
-                connectedDuration: () => page.connectedDuration,
-              );
+              final ffi = Get.find<FFI>(tag: page.id);
+              final actions = ffi.ffiModel.pi.isSet.value &&
+                      MediaQuery.sizeOf(context).width >= 880
+                  ? desktopSessionActions(context, page.id, ffi)
+                  : null;
+              Widget shortcut(IconData icon, String label, ConnType type) {
+                final action = actions?[type];
+                if (action == null) return const SizedBox.shrink();
+                final p = ClientPalette.of(context);
+                return Padding(
+                    padding: const EdgeInsetsDirectional.only(start: 5),
+                    child: Tooltip(
+                        message: translate(label),
+                        child: SizedBox(
+                            height: 22,
+                            child: OutlinedButton.icon(
+                              onPressed: action.onPressed,
+                              style: OutlinedButton.styleFrom(
+                                  backgroundColor: p.surface,
+                                  foregroundColor: p.body,
+                                  side: BorderSide(color: p.strongBorder),
+                                  minimumSize: Size.zero,
+                                  padding:
+                                      const EdgeInsets.symmetric(horizontal: 8),
+                                  visualDensity: VisualDensity.compact,
+                                  tapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                  shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(6))),
+                              icon: Icon(icon, size: 14),
+                              label: ConstrainedBox(
+                                  constraints:
+                                      const BoxConstraints(maxWidth: 74),
+                                  child: Text(translate(label),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontSize: 12))),
+                            ))));
+              }
+
+              return Row(mainAxisSize: MainAxisSize.min, children: [
+                shortcut(Icons.folder_outlined, 'Transfer file',
+                    ConnType.fileTransfer),
+                shortcut(Icons.terminal_rounded, 'Terminal', ConnType.terminal),
+                SessionDiagnosticsButton(
+                  key: ValueKey(page.id),
+                  ffi: ffi,
+                  connection: getConnectionText(
+                    connection.secure.value == ConnectionType.strSecure,
+                    connection.direct.value == ConnectionType.strDirect,
+                    connection.stream_type.value,
+                  ),
+                  connectedDuration: () => page.connectedDuration,
+                )
+              ]);
             }),
           ],
         ),
-        selectedBorderColor: MyTheme.accent,
+        selectedBorderColor: ClientPalette.of(context).primaryFg,
         pageViewBuilder: (pageView) => pageView,
         labelGetter: DesktopTab.tablabelGetter,
         tabBuilder: (key, icon, label, themeConf) => Obx(() {

@@ -336,10 +336,20 @@ void runConnectionManagerScreen() async {
       setCmWindowTopRightAnchor(docked);
     }
   }
-  if (!gFFI.serverModel.shouldShowCmWindow) {
-    await hideCmWindow(isStartup: true);
-  } else {
+  final startupVisible = gFFI.serverModel.shouldShowCmWindow;
+  if (startupVisible) {
     await showCmWindow(isStartup: true);
+  } else {
+    await hideCmWindow(isStartup: true);
+  }
+  // A request can arrive while the platform is still creating or hiding the
+  // window. Normal visibility callbacks wait for startup and can be missed.
+  if (startupVisible != gFFI.serverModel.shouldShowCmWindow) {
+    if (gFFI.serverModel.shouldShowCmWindow) {
+      await showCmWindow(forceRestore: true);
+    } else {
+      await hideCmWindow();
+    }
   }
   setResizable(false);
   // Start the uni links handler and redirect links to Native, not for Flutter.
@@ -367,8 +377,14 @@ showCmWindow({bool isStartup = false, bool forceRestore = false}) async {
     await windowManager.waitUntilReadyToShow(windowOptions, null);
     await windowManager.setMinimumSize(const Size(180, 36));
     bind.mainHideDock();
-    await applyCmWindowBounds(targetSize);
+    // Use the latest layout. A pending request can replace the waiting badge
+    // while waitUntilReadyToShow is still applying the initial window size.
+    await applyCmWindowBounds(currentCmTargetWindowSize);
     await Future.wait([windowManager.show(), windowManager.setOpacity(1)]);
+    if (isLinux) {
+      // The initial GTK map may restore its pre-layout default size.
+      await applyCmWindowBounds(currentCmTargetWindowSize);
+    }
     if (isWindows) {
       await windowManager.setSkipTaskbar(true);
     }

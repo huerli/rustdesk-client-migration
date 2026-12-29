@@ -522,6 +522,7 @@ class ServerModel with ChangeNotifier {
     }
 
     final oldClientLenght = _clients.length;
+    final pending = _dismissPendingAndroidRequests();
     _clients.clear();
     tabController.state.value.tabs.clear();
 
@@ -530,6 +531,12 @@ class ServerModel with ChangeNotifier {
         final client = Client.fromJson(clientJson);
         _clients.add(client);
         _addTab(client);
+        if (isAndroid &&
+            !client.authorized &&
+            !client.disconnected &&
+            pending[client.id] == client.peerId) {
+          showLoginDialog(client);
+        }
       } catch (e) {
         debugPrint("Failed to decode clientJson '$clientJson', error $e");
       }
@@ -630,7 +637,28 @@ class ServerModel with ChangeNotifier {
         .updateConnIdOfKey(MessageKey(client.peerId, client.id));
   }
 
+  // A full native refresh replaces Client objects, including those used by
+  // approval dialogs. Never let an old dialog act on a replacement request.
+  Map<int, String> _dismissPendingAndroidRequests() {
+    final pending = <int, String>{};
+    if (isAndroid) {
+      for (final client in _clients) {
+        if (client.authorized || client.disconnected) continue;
+        pending[client.id] = client.peerId;
+        parent.target?.dialogManager.dismissByTag(getLoginDialogTag(client.id));
+      }
+    }
+    return pending;
+  }
+
   void showLoginDialog(Client client) {
+    if (isAndroid) {
+      parent.target?.dialogManager.show(
+          (_, close, __) => AndroidConnectionRequest(
+              model: this, client: client, close: close),
+          tag: getLoginDialogTag(client.id));
+      return;
+    }
     showClientDialog(
       client,
       client.isFileTransfer
@@ -774,6 +802,7 @@ class ServerModel with ChangeNotifier {
     await Future.wait(_clients.map((client) => byOperator
         ? bind.cmCloseConnection(connId: client.id)
         : bind.cmCloseConnectionWindow(connId: client.id)));
+    _dismissPendingAndroidRequests();
     _clients.clear();
     tabController.state.value.tabs.clear();
     if (isAndroid) androidUpdatekeepScreenOn();

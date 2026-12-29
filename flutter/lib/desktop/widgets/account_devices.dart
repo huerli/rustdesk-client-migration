@@ -7,7 +7,6 @@ import 'package:window_manager/window_manager.dart';
 
 import '../../common.dart';
 import '../../common/widgets/login.dart';
-import '../../common/formatter/id_formatter.dart';
 import '../../common/widgets/peer_card.dart';
 import '../../common/widgets/peers_view.dart';
 import '../../models/account_devices.dart';
@@ -25,7 +24,8 @@ class AccountDevices extends StatelessWidget {
         final username = gFFI.userModel.userName.value;
         if (username.isEmpty) {
           gFFI.peerTabModel.setCurrentTabCachedPeers([]);
-          return _emptyPanel(context, '登录后管理设备', login: true);
+          return _emptyPanel(context, translate('Sign in to view devices'),
+              login: true);
         }
         if (!isInHomePage()) return const SizedBox.shrink();
         return _DeviceList(key: ValueKey(username));
@@ -44,7 +44,7 @@ class _DeviceListState extends State<_DeviceList> with WindowListener {
   final visible = <String>{};
   final scroll = ScrollController();
   int focusRevision = 0;
-  String relation = '';
+  bool? relation;
   String tag = '';
   Timer? timer;
   bool checking = false;
@@ -125,8 +125,8 @@ class _DeviceListState extends State<_DeviceList> with WindowListener {
       builder: (context, _) => Obx(() => _buildDevices(context)));
 
   Widget _buildDevices(BuildContext context) {
-    final query = peerSearchText.value.trim().toLowerCase();
-    final all = model.peers.whereType<AccountPeer>().toList();
+    final matches = peerSearchFilter(peerSearchText.value);
+    final all = model.accountPeers;
     final tags = all
         .expand((d) => d.tags.whereType<String>())
         .where((t) => t.isNotEmpty)
@@ -136,17 +136,9 @@ class _DeviceListState extends State<_DeviceList> with WindowListener {
     final selectedTag = tags.contains(tag) ? tag : '';
     final devices = all
         .where((d) =>
-            (relation.isEmpty || (relation == '我的设备') == d.mine) &&
+            (relation == null || relation == d.mine) &&
             (selectedTag.isEmpty || d.tags.contains(selectedTag)) &&
-            [
-              d.id,
-              formatID(d.id),
-              d.alias,
-              d.hostname,
-              d.username,
-              '@${d.owner}',
-              ...d.tags.whereType<String>()
-            ].any((s) => s.toLowerCase().contains(query)))
+            matches(d))
         .toList();
     final online = {
       for (final d in devices)
@@ -196,11 +188,11 @@ class _DeviceListState extends State<_DeviceList> with WindowListener {
           child: devices.isEmpty
               ? _emptyPanel(
                   context,
-                  busy
-                      ? '正在加载设备…'
+                  translate(busy
+                      ? 'Loading devices...'
                       : all.isEmpty
-                          ? '暂无设备，可在账户设置中绑定本机'
-                          : '没有匹配的设备')
+                          ? 'No devices yet. Link this computer in your account settings.'
+                          : 'No matching devices'))
               : SingleChildScrollView(
                   controller: scroll,
                   child: buildResponsivePeerCollection(
@@ -224,178 +216,134 @@ class _DeviceListState extends State<_DeviceList> with WindowListener {
 
   Widget _toolbar(BuildContext context, List<String> tags, String selectedTag,
       int online, bool busy) {
-    final theme = Theme.of(context);
-    final dark = theme.brightness == Brightness.dark;
-    final primary = theme.colorScheme.primary;
-    final border = dark ? const Color(0xFF283040) : const Color(0xFFE2E8F0);
-    final muted = dark ? const Color(0xFF94A3B8) : const Color(0xFF475569);
-    Widget segment(String name) {
-      final active = relation == name;
-      return InkWell(
-        onTap: () => setState(() => relation = name),
-        borderRadius: BorderRadius.circular(6),
-        child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-            decoration: BoxDecoration(
-                color: active ? theme.cardColor : Colors.transparent,
-                borderRadius: BorderRadius.circular(6),
-                boxShadow: active
-                    ? [
-                        BoxShadow(
-                            color: Colors.black.withOpacity(dark ? .25 : .06),
-                            blurRadius: 3,
-                            offset: const Offset(0, 1))
-                      ]
-                    : null),
-            child: Text(name.isEmpty ? '全部' : name,
-                style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: active ? primary : muted))),
+    final p = DesktopUiPalette.of(context);
+    Widget segment(bool? value, String title) {
+      final active = relation == value;
+      return Semantics(
+        button: true,
+        selected: active,
+        child: Material(
+          color: active ? p.elevatedControl : Colors.transparent,
+          borderRadius: BorderRadius.circular(6),
+          child: InkWell(
+            onTap: () => setState(() => relation = value),
+            borderRadius: BorderRadius.circular(6),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              child: Text(translate(title),
+                  style: TextStyle(
+                      color: active ? p.primaryFg : p.label,
+                      fontSize: 12,
+                      fontWeight: active ? FontWeight.w600 : FontWeight.w500)),
+            ),
+          ),
+        ),
       );
     }
 
-    final tagColor = selectedTag.isEmpty ? muted : primary;
-    return Wrap(
-        spacing: 8,
-        runSpacing: 6,
-        alignment: WrapAlignment.spaceBetween,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Container(
-                    padding: const EdgeInsets.all(2.5),
-                    decoration: BoxDecoration(
-                        color: dark
-                            ? const Color(0xFF12161E)
-                            : const Color(0xFFF3F6FA),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: border)),
-                    child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      for (final name in ['', '我的设备', '共享给我']) segment(name),
-                    ])),
-                if (tags.isNotEmpty)
-                  PopupMenuButton<String>(
-                      tooltip: '按标签筛选',
-                      position: PopupMenuPosition.under,
-                      onSelected: (value) => setState(() => tag = value),
-                      itemBuilder: (_) => [
-                            for (final t in ['', ...tags])
-                              CheckedPopupMenuItem(
-                                  value: t,
-                                  checked: selectedTag == t,
-                                  height: 32,
-                                  child: Text(t.isEmpty ? '全部标签' : t,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis))
-                          ],
-                      child: Container(
-                          height: 28,
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
-                          decoration: BoxDecoration(
-                              color: theme.cardColor,
-                              borderRadius: BorderRadius.circular(7),
-                              border: Border.all(
-                                  color:
-                                      selectedTag.isEmpty ? border : primary)),
-                          child: Row(mainAxisSize: MainAxisSize.min, children: [
-                            Icon(Icons.sell_outlined,
-                                size: 14, color: tagColor),
-                            const SizedBox(width: 5),
-                            ConstrainedBox(
-                                constraints:
-                                    const BoxConstraints(maxWidth: 105),
-                                child: Text(
-                                    selectedTag.isEmpty ? '标签' : selectedTag,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w600,
-                                        color: tagColor))),
-                            Icon(Icons.keyboard_arrow_down,
-                                size: 15, color: tagColor),
-                          ]))),
-                _onlinePill(online, dark),
+    final tagColor = selectedTag.isEmpty ? p.label : p.primaryFg;
+    return LayoutBuilder(builder: (context, space) {
+      final compact = space.maxWidth < 640 ||
+          MediaQuery.textScalerOf(context).scale(12) > 15;
+      return Row(children: [
+        Expanded(
+            child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(children: [
+            Container(
+              padding: const EdgeInsets.all(3),
+              decoration: BoxDecoration(
+                  color: p.trackSurface,
+                  borderRadius: BorderRadius.circular(9)),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                segment(null, 'All'),
+                segment(true, 'My devices'),
+                segment(false, 'Shared with me'),
               ]),
-          Row(mainAxisSize: MainAxisSize.min, children: [
-            OutlinedButton.icon(
-              onPressed: () => deviceDialog(context),
-              icon: const Icon(Icons.add, size: 15),
-              label: const Text('添加/部署设备'),
-              style: OutlinedButton.styleFrom(
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  minimumSize: const Size(0, 28),
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(7)),
-                  textStyle: const TextStyle(
-                      fontSize: 12, fontWeight: FontWeight.w700),
-                  side: BorderSide(
-                      color: dark
-                          ? const Color(0x663B82F6)
-                          : const Color(0xFFBFDBFE)),
-                  foregroundColor:
-                      dark ? const Color(0xFF93C5FD) : const Color(0xFF1D4ED8),
-                  backgroundColor:
-                      dark ? const Color(0x2E2563EB) : const Color(0xFFEFF6FF)),
             ),
-            const SizedBox(width: 6),
-            SizedBox.square(
-                dimension: 28,
-                child: IconButton(
-                    tooltip: '刷新',
-                    padding: EdgeInsets.zero,
-                    onPressed: busy ? null : () => model.pull(),
-                    style: IconButton.styleFrom(
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(7)),
-                        side: BorderSide(color: border),
-                        foregroundColor: muted,
-                        backgroundColor: dark
-                            ? const Color(0xFF1E2533)
-                            : const Color(0xFFF8FAFC)),
-                    icon: busy
-                        ? const SizedBox.square(
-                            dimension: 13,
-                            child: CircularProgressIndicator(strokeWidth: 1.8))
-                        : const Icon(Icons.refresh, size: 16))),
+            if (tags.isNotEmpty) ...[
+              const SizedBox(width: 8),
+              PopupMenuButton<String>(
+                tooltip: translate('Filter by tag'),
+                position: PopupMenuPosition.under,
+                onSelected: (value) => setState(() => tag = value),
+                itemBuilder: (_) => [
+                  for (final t in ['', ...tags])
+                    CheckedPopupMenuItem(
+                        value: t,
+                        checked: selectedTag == t,
+                        height: 34,
+                        child: Text(t.isEmpty ? translate('All tags') : t,
+                            maxLines: 1, overflow: TextOverflow.ellipsis))
+                ],
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                  decoration: BoxDecoration(
+                      color: selectedTag.isEmpty ? p.surface : p.primaryBg,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                          color: selectedTag.isEmpty
+                              ? p.border
+                              : p.primaryBorder)),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(Icons.sell_outlined, size: 14, color: tagColor),
+                    const SizedBox(width: 5),
+                    ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 106),
+                        child: Text(
+                            selectedTag.isEmpty
+                                ? translate('Tags')
+                                : selectedTag,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w500,
+                                color: tagColor))),
+                    Icon(Icons.keyboard_arrow_down_rounded,
+                        size: 16, color: tagColor),
+                  ]),
+                ),
+              ),
+            ],
+            const SizedBox(width: 10),
+            DesktopBadge(
+                text: [online.toString(), translate('Online')].join(' '),
+                showDot: true,
+                tone: online > 0
+                    ? DesktopBadgeTone.success
+                    : DesktopBadgeTone.neutral),
           ]),
-        ]);
+        )),
+        const SizedBox(width: 6),
+        if (compact)
+          IconButton(
+              tooltip: translate('Add or deploy device'),
+              onPressed: () => deviceDialog(context),
+              icon: Icon(Icons.add_rounded, size: 20, color: p.primaryFg))
+        else
+          DesktopButton(
+              label: translate('Add or deploy device'),
+              icon: Icons.add_rounded,
+              variant: DesktopButtonVariant.softPrimary,
+              onPressed: () => deviceDialog(context)),
+        const SizedBox(width: 4),
+        SizedBox.square(
+          dimension: 32,
+          child: IconButton(
+              tooltip: translate('Refresh devices'),
+              padding: EdgeInsets.zero,
+              onPressed: busy ? null : () => model.pull(),
+              icon: busy
+                  ? const SizedBox.square(
+                      dimension: 15,
+                      child: CircularProgressIndicator(strokeWidth: 1.8))
+                  : Icon(Icons.refresh_rounded, size: 18, color: p.label)),
+        ),
+      ]);
+    });
   }
-}
-
-Widget _onlinePill(int count, bool dark) {
-  final active = count > 0;
-  return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-      decoration: BoxDecoration(
-          color: active
-              ? (dark ? const Color(0x1F10B981) : const Color(0xFFF0FDF4))
-              : (dark ? const Color(0xFF1E2533) : const Color(0xFFF1F5F9)),
-          border: Border.all(
-              color: active
-                  ? (dark ? const Color(0x3834D399) : const Color(0xFFBBF7D0))
-                  : (dark ? const Color(0xFF2E384D) : const Color(0xFFE2E8F0))),
-          borderRadius: BorderRadius.circular(999)),
-      child: Row(mainAxisSize: MainAxisSize.min, children: [
-        Icon(Icons.circle,
-            size: 6,
-            color: active ? const Color(0xFF10B981) : const Color(0xFF94A3B8)),
-        const SizedBox(width: 5),
-        Text('$count 在线',
-            style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-                color: active
-                    ? (dark ? const Color(0xFF34D399) : const Color(0xFF15803D))
-                    : (dark
-                        ? const Color(0xFF94A3B8)
-                        : const Color(0xFF64748B)))),
-      ]));
 }
 
 Widget _emptyPanel(BuildContext context, String message, {bool login = false}) {
@@ -407,7 +355,8 @@ Widget _emptyPanel(BuildContext context, String message, {bool login = false}) {
           color: p.subtleSurface,
           borderRadius: BorderRadius.circular(10),
           border: Border.all(color: p.border)),
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
+      child: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
         Container(
           width: 44,
           height: 44,
@@ -426,6 +375,7 @@ Widget _emptyPanel(BuildContext context, String message, {bool login = false}) {
         const SizedBox(height: 10),
         Text(
           message,
+          textAlign: TextAlign.center,
           style: TextStyle(
             color: p.title,
             fontSize: 13,
@@ -435,7 +385,9 @@ Widget _emptyPanel(BuildContext context, String message, {bool login = false}) {
         if (login) ...[
           const SizedBox(height: 4),
           Text(
-            '支持通过账户密码或自建 API 分配的部署码 / Key 快速接入',
+            translate(
+                'Sign in by QR code or password, or use a deployment code.'),
+            textAlign: TextAlign.center,
             style: TextStyle(color: p.muted, fontSize: 12),
           ),
           const SizedBox(height: 14),
@@ -445,13 +397,13 @@ Widget _emptyPanel(BuildContext context, String message, {bool login = false}) {
             alignment: WrapAlignment.center,
             children: [
               DesktopButton(
-                label: '登录账户',
+                label: translate('Sign in to your account'),
                 icon: Icons.login_rounded,
                 variant: DesktopButtonVariant.primary,
                 onPressed: () => loginDialog(),
               ),
               DesktopButton(
-                label: '部署码 / Key 接入',
+                label: translate('Deployment code / Key'),
                 icon: Icons.vpn_key_outlined,
                 variant: DesktopButtonVariant.softPrimary,
                 onPressed: () => loginDialog(initialEnrollMode: true),
@@ -459,5 +411,5 @@ Widget _emptyPanel(BuildContext context, String message, {bool login = false}) {
             ],
           ),
         ],
-      ]));
+      ])));
 }

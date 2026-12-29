@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../common.dart';
+import '../../common/widgets/client_palette.dart';
 
 enum SessionOrientation {
   system('Follow System', Icons.screen_rotation_outlined),
@@ -124,7 +125,7 @@ class AndroidSessionToolbar extends StatelessWidget {
     required this.onMode,
     required this.onMobileActions,
     required this.onDisplay,
-    required this.onChat,
+    required this.onFit,
     required this.onMore,
     required this.onHide,
     required this.onDisconnect,
@@ -137,7 +138,7 @@ class AndroidSessionToolbar extends StatelessWidget {
   final VoidCallback? onMode;
   final VoidCallback? onMobileActions;
   final VoidCallback? onDisplay;
-  final VoidCallback onChat;
+  final VoidCallback? onFit;
   final VoidCallback onMore;
   final VoidCallback? onHide;
   final VoidCallback onDisconnect;
@@ -149,17 +150,17 @@ class AndroidSessionToolbar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    const scheme = ClientPalette(true);
     Widget action(IconData icon, String key, VoidCallback? onTap,
         {bool danger = false, bool active = false, String? hint}) {
       final label = translate(key);
       final color = onTap == null
-          ? Theme.of(context).disabledColor
+          ? scheme.label
           : danger
-              ? scheme.error
+              ? scheme.danger
               : active
-                  ? scheme.primary
-                  : scheme.onSurface;
+                  ? scheme.primaryFg
+                  : scheme.title;
       return Tooltip(
         message: hint ?? label,
         excludeFromSemantics: true,
@@ -194,67 +195,164 @@ class AndroidSessionToolbar extends StatelessWidget {
     }
 
     final actions = [
-      action(Icons.screen_rotation_outlined, 'Orientation', onOrientation,
-          active: orientation != SessionOrientation.system,
-          hint: translate(orientation.label)),
       if (onKeyboard != null)
-        action(Icons.keyboard_outlined, 'Keyboard', onKeyboard)
-      else
-        action(Icons.visibility_outlined, 'View Mode', onDisplay),
+        action(Icons.keyboard_outlined, 'Keyboard', onKeyboard),
       if (onMode != null)
         action(touchMode ? Icons.touch_app_outlined : Icons.mouse_outlined,
-            touchMode ? 'Touch mode' : 'Mouse mode', onMode),
+            touchMode ? 'Touch' : 'Mouse', onMode,
+            hint: translate(touchMode ? 'Touch mode' : 'Mouse mode')),
       if (onMobileActions != null)
-        action(Icons.build_outlined, 'Mobile Actions', onMobileActions),
-      if (onDisplay != null)
+        action(Icons.phone_android_rounded, 'Mobile Actions', onMobileActions),
+      if (onFit != null)
+        action(Icons.fit_screen_outlined, 'Fit', onFit,
+            hint: translate('Scale adaptive')),
+      if (onKeyboard == null && onDisplay != null)
         action(Icons.desktop_windows_outlined, 'Display', onDisplay),
-      action(Icons.chat_bubble_outline_rounded, 'Chat', onChat),
+      action(orientation.icon, orientation.label, onOrientation,
+          hint: translate('Screen orientation'),
+          active: orientation != SessionOrientation.system),
       action(Icons.more_horiz, 'More', onMore),
     ];
-    return Material(
-      color: scheme.surface,
-      elevation: 8,
+    return ColoredBox(
+      color: const Color(0xff0a0f18),
       child: SafeArea(
-        top: false,
-        child: SizedBox(
-          height: heightOf(context),
-          child: LayoutBuilder(builder: (context, bounds) {
-            // Give longer labels space without taking the two pinned actions
-            // off screen. Leave at least one whole scrollable action visible.
-            final width = ((bounds.maxWidth - 24) / (actions.length + 2))
-                .clamp(48.0, 120.0)
-                .toDouble();
-            final maxPinned =
-                ((bounds.maxWidth - 48) / 2).clamp(width, 144.0).toDouble();
-            Widget slot(Widget child, {bool pinned = false}) => ConstrainedBox(
-                  constraints: BoxConstraints(
-                      minWidth: width, maxWidth: pinned ? maxPinned : 160),
-                  child: child,
-                );
-            return Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Flexible(
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
+          top: false,
+          child: SizedBox(
+            height: heightOf(context),
+            child: Center(
+                child: Container(
+              constraints: const BoxConstraints(maxWidth: 700),
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              margin: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+              decoration: BoxDecoration(
+                  color: ClientPalette.sessionBar,
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: scheme.strongBorder)),
+              child: Material(
+                type: MaterialType.transparency,
+                child: LayoutBuilder(builder: (context, bounds) {
+                  final pin = (bounds.maxWidth / 3).clamp(0.0, 48.0).toDouble();
+                  final labelSize = MediaQuery.textScalerOf(context).scale(11);
+                  final ideal = labelSize <= 13 ? 48.0 : labelSize * 4.2;
+                  final width = ((bounds.maxWidth - pin) / (actions.length + 1))
+                      .clamp(ideal.clamp(48.0, 104.0), 120.0)
+                      .toDouble();
+                  return Row(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: actions.map(slot).toList(),
-                    ),
-                  ),
-                ),
-                slot(action(Icons.expand_more, 'Hide Toolbar', onHide),
-                    pinned: true),
-                slot(
-                    action(Icons.power_settings_new, 'Disconnect', onDisconnect,
-                        danger: true),
-                    pinned: true),
+                      children: [
+                        Expanded(
+                            child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                for (final item in actions)
+                                  SizedBox(width: width, child: item),
+                              ]),
+                        )),
+                        SizedBox(
+                            width: width.clamp(pin, bounds.maxWidth * .4),
+                            child: action(Icons.power_settings_new,
+                                width < 58 ? 'End' : 'Disconnect', onDisconnect,
+                                hint: translate('Disconnect'), danger: true)),
+                        IconButton(
+                            icon:
+                                const Icon(Icons.expand_more_rounded, size: 20),
+                            constraints: BoxConstraints.tightFor(width: pin),
+                            padding: EdgeInsets.zero,
+                            color: scheme.muted,
+                            disabledColor: scheme.label,
+                            tooltip: translate('Hide Toolbar'),
+                            onPressed: onHide),
+                      ]);
+                }),
+              ),
+            )),
+          )),
+    );
+  }
+}
+
+/// In-session labels are never input targets. Pointer coordinates remain in
+/// the original canvas, including while the keyboard or toolbar is animated.
+class SessionLabel extends StatelessWidget {
+  final String text;
+  final bool connected;
+  const SessionLabel(this.text, {super.key, this.connected = false});
+
+  @override
+  Widget build(BuildContext context) => IgnorePointer(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+              color: const Color(0xd9141c2b),
+              border: Border.all(color: Colors.white12),
+              borderRadius: BorderRadius.circular(9)),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              if (connected) ...[
+                const Icon(Icons.circle, size: 8, color: Color(0xff4ade80)),
+                const SizedBox(width: 7),
               ],
-            );
-          }),
+              Flexible(
+                  child: Text(text,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500))),
+            ]),
+          ),
         ),
-      ),
+      );
+}
+
+class SessionAppBar extends StatelessWidget implements PreferredSizeWidget {
+  final String title;
+  final String device;
+  final VoidCallback onClose;
+  final List<Widget> actions;
+  final bool dark;
+
+  const SessionAppBar(
+      {super.key,
+      required this.title,
+      required this.device,
+      required this.onClose,
+      this.actions = const [],
+      this.dark = true});
+
+  @override
+  Size get preferredSize => const Size.fromHeight(kToolbarHeight);
+
+  @override
+  Widget build(BuildContext context) {
+    final p = dark ? const ClientPalette(true) : ClientPalette.of(context);
+    return AppBar(
+      centerTitle: false,
+      titleSpacing: 0,
+      elevation: 0,
+      backgroundColor: p.surface,
+      foregroundColor: p.title,
+      surfaceTintColor: Colors.transparent,
+      leading: BackButton(onPressed: onClose),
+      title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(translate(title),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+                fontSize: 16, fontWeight: FontWeight.w600, color: p.title)),
+        if (MediaQuery.textScalerOf(context).scale(12) < 17)
+          Text(device,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 12, color: p.muted)),
+      ]),
+      actions: actions,
+      bottom: PreferredSize(
+          preferredSize: Size.zero,
+          child: Divider(color: p.strongBorder, height: 1)),
     );
   }
 }

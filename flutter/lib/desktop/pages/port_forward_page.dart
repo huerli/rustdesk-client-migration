@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common.dart';
+import 'package:flutter_hbb/common/widgets/client_palette.dart';
+import 'package:flutter_hbb/desktop/widgets/session_header.dart';
 import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';
 import 'package:flutter_hbb/models/model.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
@@ -10,8 +12,8 @@ import 'package:get/get.dart';
 
 const double _kColumn1Width = 30;
 const double _kColumn4Width = 100;
-const double _kRowHeight = 60;
-const double _kTextLeftMargin = 20;
+const double _kRowHeight = 54;
+const double _kTextLeftMargin = 12;
 
 class _PortForward {
   int localPort;
@@ -63,6 +65,7 @@ class _PortForwardPageState extends State<PortForwardPage>
   final TextEditingController remotePortController = TextEditingController();
   RxList<_PortForward> pfs = RxList.empty(growable: true);
   late FFI _ffi;
+  final _scroll = ScrollController();
 
   @override
   void initState() {
@@ -80,12 +83,18 @@ class _PortForwardPageState extends State<PortForwardPage>
     debugPrint("Port forward page init success with id ${widget.id}");
     // Call onSelected in post frame callback, since we cannot guarantee that the callback will not call setState.
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (!widget.isRDP) refreshTunnelConfig();
       widget.tabController.onSelected?.call(widget.id);
     });
   }
 
   @override
   void dispose() {
+    _scroll.dispose();
+    localPortController.dispose();
+    remoteHostController.dispose();
+    remotePortController.dispose();
     _ffi.close();
     _ffi.dialogManager.dismissAll();
     Get.delete<FFI>(tag: 'pf_${widget.id}');
@@ -95,61 +104,78 @@ class _PortForwardPageState extends State<PortForwardPage>
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    final p = ClientPalette.of(context);
     return Scaffold(
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-      body: FutureBuilder(future: () async {
-        if (!widget.isRDP) {
-          refreshTunnelConfig();
-        }
-      }(), builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.done) {
-          return Container(
-            decoration: BoxDecoration(
-                border: Border.all(
-                    width: 20,
-                    color: Theme.of(context).scaffoldBackgroundColor)),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                buildPrompt(context),
-                Flexible(
-                  child: Container(
-                    decoration: BoxDecoration(
-                        color: Theme.of(context).colorScheme.background,
-                        border: Border.all(width: 1, color: MyTheme.border)),
-                    child:
-                        widget.isRDP ? buildRdp(context) : buildTunnel(context),
-                  ),
-                ),
-              ],
-            ),
-          );
-        }
-        return const Offstage();
-      }),
-    );
-  }
-
-  buildPrompt(BuildContext context) {
-    return Obx(() => Offstage(
-          offstage: pfs.isEmpty && !widget.isRDP,
-          child: Container(
-              height: 45,
-              color: const Color(0xFF007F00),
-              child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Text(
-                      translate('Listening ...'),
-                      style: const TextStyle(fontSize: 16, color: Colors.white),
-                    ),
-                    Text(
-                      translate('not_close_tcp_tip'),
-                      style: const TextStyle(
-                          fontSize: 10, color: Color(0xFFDDDDDD), height: 1.2),
-                    )
-                  ])).marginOnly(bottom: 8),
-        ));
+        backgroundColor: p.surface,
+        body: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          DesktopSessionHeader(
+              controller: widget.tabController,
+              tabKey: widget.id,
+              peerId: widget.id,
+              title: widget.isRDP ? 'RDP' : 'TCP tunneling',
+              icon: widget.isRDP
+                  ? Icons.desktop_windows_rounded
+                  : Icons.swap_horiz_rounded),
+          Expanded(
+              child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Obx(() {
+                          final active = pfs.isNotEmpty || widget.isRDP;
+                          return Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 14, vertical: 12),
+                              decoration: BoxDecoration(
+                                  color: p.subtleSurface,
+                                  border: Border.all(color: p.border),
+                                  borderRadius: BorderRadius.circular(10)),
+                              child: Row(children: [
+                                Icon(Icons.compare_arrows_rounded,
+                                    size: 22, color: p.primaryFg),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                    child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                      Text(
+                                          translate(active
+                                              ? 'Listening ...'
+                                              : 'TCP tunneling'),
+                                          style: TextStyle(
+                                              fontSize: 14,
+                                              color: p.title,
+                                              fontWeight: FontWeight.w600)),
+                                      const SizedBox(height: 4),
+                                      Text(translate('not_close_tcp_tip'),
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                              fontSize: 12, color: p.muted)),
+                                    ])),
+                                if (!widget.isRDP)
+                                  Text(pfs.length.toString(),
+                                      style: TextStyle(
+                                          fontWeight: FontWeight.w600,
+                                          color: p.primaryFg,
+                                          fontSize: 14)),
+                              ]));
+                        }),
+                        const SizedBox(height: 14),
+                        Expanded(
+                            child: LayoutBuilder(builder: (context, bounds) {
+                          final list = widget.isRDP
+                              ? buildRdp(context)
+                              : buildTunnel(context);
+                          if (bounds.maxWidth >= 520) return list;
+                          return SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              child: SizedBox(width: 520, child: list));
+                        })),
+                      ]))),
+        ]));
   }
 
   buildTunnel(BuildContext context) {
@@ -161,13 +187,13 @@ class _PortForwardPageState extends State<PortForwardPage>
         colorScheme: Theme.of(context).colorScheme,
       ),
       child: Obx(() => ListView.builder(
-          controller: ScrollController(),
+          controller: _scroll,
           itemCount: pfs.length + 2,
           itemBuilder: ((context, index) {
             if (index == 0) {
               return Container(
-                height: 25,
-                color: Theme.of(context).scaffoldBackgroundColor,
+                height: 35,
+                color: ClientPalette.of(context).subtleSurface,
                 child: Row(children: [
                   text('Local Port'),
                   const SizedBox(width: _kColumn1Width),
@@ -194,8 +220,7 @@ class _PortForwardPageState extends State<PortForwardPage>
 
     return Container(
       height: _kRowHeight,
-      decoration:
-          BoxDecoration(color: Theme.of(context).colorScheme.background),
+      decoration: BoxDecoration(color: ClientPalette.of(context).surface),
       child: Row(children: [
         buildTunnelInputCell(context,
             controller: localPortController,
@@ -222,6 +247,7 @@ class _PortForwardPageState extends State<PortForwardPage>
                       ? 'localhost'
                       : remoteHostController.text.trim(),
                   remotePort: remotePort);
+              if (!mounted) return;
               localPortController.clear();
               remoteHostController.clear();
               remotePortController.clear();
@@ -248,23 +274,31 @@ class _PortForwardPageState extends State<PortForwardPage>
               inputFormatters: inputFormatters,
               decoration: InputDecoration(
                 hintText: hint,
+                isDense: true,
+                filled: true,
+                fillColor: ClientPalette.of(context).surface,
+                contentPadding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
               )).workaroundFreezeLinuxMint()),
     );
   }
 
   Widget buildTunnelDataRow(BuildContext context, _PortForward pf, int index) {
+    final p = ClientPalette.of(context);
     text(String label) => Expanded(
-        child: Text(label, style: const TextStyle(fontSize: 20))
+        child: Tooltip(
+                message: label,
+                child: Text(label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontSize: 13, color: p.title, fontFamily: 'monospace')))
             .marginOnly(left: _kTextLeftMargin));
 
     return Container(
       height: _kRowHeight,
       decoration: BoxDecoration(
-          color: index % 2 == 0
-              ? MyTheme.currentThemeMode() == ThemeMode.dark
-                  ? const Color(0xFF202020)
-                  : const Color(0xFFF4F5F6)
-              : Theme.of(context).colorScheme.background),
+          color: p.surface, border: Border(top: BorderSide(color: p.border))),
       child: Row(children: [
         text(pf.localPort.toString()),
         const SizedBox(width: _kColumn1Width),
@@ -273,7 +307,8 @@ class _PortForwardPageState extends State<PortForwardPage>
         SizedBox(
           width: _kColumn4Width,
           child: IconButton(
-            icon: const Icon(Icons.close),
+            tooltip: translate('Delete'),
+            icon: Icon(Icons.close_rounded, size: 17, color: p.danger),
             onPressed: () async {
               await bind.sessionRemovePortForward(
                   sessionId: _ffi.sessionId, localPort: pf.localPort);
@@ -285,7 +320,8 @@ class _PortForwardPageState extends State<PortForwardPage>
     );
   }
 
-  void refreshTunnelConfig() async {
+  void refreshTunnelConfig() {
+    if (!mounted) return;
     String peer = bind.mainGetPeerSync(id: widget.id);
     Map<String, dynamic> config = jsonDecode(peer);
     List<dynamic> infos = config['port_forwards'] as List;
@@ -302,19 +338,19 @@ class _PortForwardPageState extends State<PortForwardPage>
     text2(String label) => Expanded(
             child: Text(
           label,
-          style: const TextStyle(fontSize: 20),
+          style: const TextStyle(fontSize: 14),
         ).marginOnly(left: _kTextLeftMargin));
     return Theme(
       data: Theme.of(context)
           .copyWith(colorScheme: Theme.of(context).colorScheme),
       child: ListView.builder(
-          controller: ScrollController(),
+          controller: _scroll,
           itemCount: 2,
           itemBuilder: ((context, index) {
             if (index == 0) {
               return Container(
-                height: 25,
-                color: Theme.of(context).scaffoldBackgroundColor,
+                height: 35,
+                color: ClientPalette.of(context).subtleSurface,
                 child: Row(children: [
                   text1('Local Port'),
                   const SizedBox(width: _kColumn1Width),
@@ -325,8 +361,8 @@ class _PortForwardPageState extends State<PortForwardPage>
             } else {
               return Container(
                 height: _kRowHeight,
-                decoration: BoxDecoration(
-                    color: Theme.of(context).colorScheme.background),
+                decoration:
+                    BoxDecoration(color: ClientPalette.of(context).surface),
                 child: Row(children: [
                   Expanded(
                     child: Align(

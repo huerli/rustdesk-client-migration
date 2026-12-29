@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:collection';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -14,12 +13,32 @@ import 'package:visibility_detector/visibility_detector.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../../common.dart';
+import '../../models/account_devices.dart';
 import '../../models/peer_model.dart';
 import '../../models/platform_model.dart';
+import 'client_palette.dart';
 import 'peer_card.dart';
 
 typedef PeerFilter = bool Function(Peer peer);
 typedef PeerCardBuilder = Widget Function(Peer peer);
+
+/// Build the predicate once per query, including IDs pasted with spacing.
+PeerFilter peerSearchFilter(String text, {bool includeNotes = true}) {
+  final query = text.trim().toLowerCase();
+  if (query.isEmpty) return (_) => true;
+  final whitespace = RegExp(r'\s');
+  final compact = query.replaceAll(whitespace, '');
+  bool matches(String value) => value.toLowerCase().contains(query);
+  return (peer) =>
+      peer.id.replaceAll(whitespace, '').toLowerCase().contains(compact) ||
+      matches(peer.hostname) ||
+      matches(peer.username) ||
+      matches(peer.alias) ||
+      matches(peer.ipAddresses) ||
+      (includeNotes && matches(peer.note)) ||
+      (peer is AccountPeer && matches("@${peer.owner}")) ||
+      peer.tags.whereType<String>().any(matches);
+}
 
 class PeerSortType {
   static const String remoteId = 'Remote ID';
@@ -64,9 +83,6 @@ RxString get peerSort {
   return _peerSort!;
 }
 
-// list for listener
-RxList<RxString> get obslist => [peerSearchText, peerSort].obs;
-
 final peerSearchTextController =
     TextEditingController(text: peerSearchText.value);
 
@@ -92,12 +108,12 @@ class _PeersView extends StatefulWidget {
 class _PeersViewState extends State<_PeersView>
     with WindowListener, WidgetsBindingObserver {
   static const int _maxQueryCount = 3;
-  final HashMap<String, String> _emptyMessages = HashMap.from({
-    LoadEvent.recent: 'empty_recent_tip',
-    LoadEvent.favorite: 'empty_favorite_tip',
-    LoadEvent.lan: 'empty_lan_tip',
+  static const _emptyMessages = {
+    LoadEvent.recent: 'No recent connections',
+    LoadEvent.favorite: 'No favorites yet',
+    LoadEvent.lan: 'No devices found on this LAN',
     LoadEvent.addressBook: 'empty_address_book_tip',
-  });
+  };
   final space = (isDesktop || isWebDesktop) ? 12.0 : 8.0;
   final _curPeers = <String>{};
   var _lastChangeTime = DateTime.now();
@@ -105,7 +121,8 @@ class _PeersViewState extends State<_PeersView>
   var _lastQueryTime = DateTime.now();
   var _lastWindowRestoreTime = DateTime.now();
   var _queryCount = 0;
-  var _exit = false;
+  Timer? _onlineTimer;
+  bool _loadPending = true;
   bool _isActive = true;
 
   final _scrollController = ScrollController();
@@ -117,6 +134,7 @@ class _PeersViewState extends State<_PeersView>
     super.initState();
     windowManager.addListener(this);
     WidgetsBinding.instance.addObserver(this);
+    widget.peers.addListener(_onPeersChanged);
     if (_desktopLan) {
       // LAN availability is determined by peer replies, not the ID server.
       bind.mainDiscover();
@@ -125,11 +143,28 @@ class _PeersViewState extends State<_PeersView>
     }
   }
 
+  // Refresh visible IDs once per load, even when the same IDs were loaded
+  // again. Sorting or rebuilding a card is not a fresh model load.
+  void _onPeersChanged() {
+    if (widget.peers.event == UpdateEvent.load) _loadPending = true;
+  }
+
+  @override
+  void didUpdateWidget(_PeersView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.peers == oldWidget.peers) return;
+    oldWidget.peers.removeListener(_onPeersChanged);
+    widget.peers.addListener(_onPeersChanged);
+    _curPeers.clear();
+    _loadPending = true;
+  }
+
   @override
   void dispose() {
+    widget.peers.removeListener(_onPeersChanged);
     windowManager.removeListener(this);
     WidgetsBinding.instance.removeObserver(this);
-    _exit = true;
+    _onlineTimer?.cancel();
     _scrollController.dispose();
     super.dispose();
   }
@@ -194,54 +229,9 @@ class _PeersViewState extends State<_PeersView>
       value: widget.peers,
       child: Consumer<Peers>(builder: (context, peers, child) {
         if (peers.peers.isEmpty) {
+          _curPeers.clear();
           gFFI.peerTabModel.setCurrentTabCachedPeers([]);
-          if (_desktopLan) {
-            return Center(
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                Icon(Icons.wifi_tethering_rounded,
-                    color: Theme.of(context).colorScheme.primary, size: 36),
-                const SizedBox(height: 10),
-                Text(
-                  translate(peers.discovering
-                      ? 'Searching for LAN devices...'
-                      : 'No devices found on this LAN'),
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 8),
-                OutlinedButton.icon(
-                  onPressed: peers.discovering ? null : refreshLanPeers,
-                  icon: peers.discovering
-                      ? const SizedBox.square(
-                          dimension: 13,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.refresh_rounded, size: 16),
-                  label: Text(translate('Scan LAN')),
-                ),
-              ]),
-            );
-          }
-          return Center(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  Icons.sentiment_very_dissatisfied_rounded,
-                  color: Theme.of(context).tabBarTheme.labelColor,
-                  size: 40,
-                ).paddingOnly(bottom: 10),
-                Text(
-                  translate(
-                    _emptyMessages[widget.peers.loadEvent] ?? 'Empty',
-                  ),
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: Theme.of(context).tabBarTheme.labelColor,
-                  ),
-                ),
-              ],
-            ),
-          );
+          return _emptyList(peers);
         } else {
           return _buildPeersView(peers);
         }
@@ -249,7 +239,47 @@ class _PeersViewState extends State<_PeersView>
     );
   }
 
+  Widget _emptyList(Peers model, {bool filtering = false}) {
+    final p = ClientPalette.of(context);
+    final icon = filtering
+        ? Icons.search_off_rounded
+        : switch (model.loadEvent) {
+            LoadEvent.recent => Icons.history_rounded,
+            LoadEvent.favorite => Icons.star_border_rounded,
+            LoadEvent.lan => Icons.wifi_tethering_rounded,
+            _ => Icons.devices_rounded,
+          };
+    final searching = _desktopLan && model.discovering;
+    final label = filtering
+        ? 'No matching devices'
+        : searching
+            ? 'Searching for LAN devices...'
+            : _emptyMessages[model.loadEvent] ?? 'Empty';
+    return Center(
+        child: SingleChildScrollView(
+            padding: const EdgeInsets.all(14),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Icon(icon, color: p.muted, size: 36),
+              const SizedBox(height: 10),
+              Text(translate(label),
+                  style: TextStyle(color: p.label, fontSize: 13),
+                  textAlign: TextAlign.center),
+              if (_desktopLan && !filtering) ...[
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                    onPressed: searching ? null : refreshLanPeers,
+                    icon: searching
+                        ? const SizedBox.square(
+                            dimension: 13,
+                            child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.refresh_rounded, size: 16),
+                    label: Text(translate('Scan LAN'))),
+              ]
+            ])));
+  }
+
   onVisibilityChanged(VisibilityInfo info) {
+    if (!mounted) return;
     final peerId = _peerId((info.key as ValueKey).value);
     if (info.visibleFraction > 0.00001) {
       _curPeers.add(peerId);
@@ -262,163 +292,143 @@ class _PeersViewState extends State<_PeersView>
   String _cardId(String id) => widget.peers.name + id;
   String _peerId(String cardId) => cardId.replaceAll(widget.peers.name, '');
 
-  Widget _buildPeersView(Peers peers) {
-    final updateEvent = peers.event;
-    final body = ObxValue<RxList>((filters) {
-      return FutureBuilder<List<Peer>>(
-        builder: (context, snapshot) {
-          if (snapshot.hasData) {
-            var peers = snapshot.data!;
-            if (peers.length > 1000) peers = peers.sublist(0, 1000);
-            gFFI.peerTabModel.setCurrentTabCachedPeers(peers);
-            Widget buildOnePeer(
-                Peer peer, bool isPortrait, PeerUiType uiType) {
-              final visibilityChild = VisibilityDetector(
-                key: ValueKey(_cardId(peer.id)),
-                onVisibilityChanged: onVisibilityChanged,
-                child: widget.peerCardBuilder(peer),
-              );
-              // `Provider.of<PeerTabModel>(context)` will causes infinete loop.
-              // Because `gFFI.peerTabModel.setCurrentTabCachedPeers(peers)` will trigger `notifyListeners()`.
-              //
-              // No need to listen the currentTab change event.
-              // Because the currentTab change event will trigger the peers change event,
-              // and the peers change event will trigger _buildPeersView().
-              if (isPortrait) {
-                return Container(child: visibilityChild);
-              }
-              if (uiType == PeerUiType.list) {
-                return SizedBox(height: 52, child: visibilityChild);
-              }
-              return visibilityChild;
-            }
-
-            // We should avoid too many rebuilds. Win10(Some machines) on Flutter 3.19.6.
-            // Continuous rebuilds of `ListView.builder` will cause memory leak.
-            // Simple demo can reproduce this issue.
-            final Widget child = Obx(() {
-              final uiType = peerCardUiType.value;
-              if (stateGlobal.isPortrait.isTrue) {
-                return ListView.builder(
-                  itemCount: peers.length,
-                  itemBuilder: (BuildContext context, int index) {
-                    return buildOnePeer(peers[index], true, uiType).marginOnly(
-                        top: index == 0 ? 0 : space / 2, bottom: space / 2);
-                  },
-                );
-              }
-              if (uiType == PeerUiType.list) {
-                return ListView.builder(
-                  controller: _scrollController,
-                  itemCount: peers.length,
-                  itemBuilder: (BuildContext context, int index) {
-                    return buildOnePeer(peers[index], false, uiType).marginOnly(
-                        right: space,
-                        top: index == 0 ? 0 : space / 2,
-                        bottom: space / 2);
-                  },
-                );
-              }
-              const double spacing = 10.0;
-              const double minCardWidth = 224.0;
-              final double cardHeight =
-                  uiType == PeerUiType.grid ? 126.0 : 54.0;
-              return LayoutBuilder(
-                builder: (context, constraints) {
-                  final maxWidth = math.max(120.0, constraints.maxWidth);
-                  final cols = math.max(
-                    1,
-                    ((maxWidth + spacing) / (minCardWidth + spacing)).floor(),
-                  );
-                  return GridView.builder(
-                    controller: _scrollController,
-                    padding: EdgeInsets.zero,
-                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: cols,
-                      mainAxisSpacing: spacing,
-                      crossAxisSpacing: spacing,
-                      mainAxisExtent: cardHeight,
-                    ),
-                    itemCount: peers.length,
-                    itemBuilder: (BuildContext context, int index) {
-                      return buildOnePeer(peers[index], false, uiType);
-                    },
-                  );
-                },
-              );
-            });
-
-            if (!_desktopLan && updateEvent == UpdateEvent.load) {
-              _curPeers.clear();
-              _curPeers.addAll(peers.map((e) => e.id));
-              _queryOnlines(true);
-            }
-            return child;
-          } else {
-            return const Center(
-              child: CircularProgressIndicator(),
-            );
-          }
-        },
-        future: matchPeers(filters[0].value, filters[1].value, peers.peers),
-      );
-    }, obslist);
-
-    return body;
-  }
-
-  var _queryInterval = const Duration(seconds: 20);
-
-  void _startCheckOnlines() {
-    () async {
-      final p = await bind.mainIsUsingPublicServer();
-      if (!p) {
-        _queryInterval = const Duration(seconds: 6);
+  Widget _buildPeersView(Peers model) {
+    return Obx(() {
+      var peers = _matchPeers(
+          peerSearchText.value, peerSort.value, model.peers.toList());
+      if (peers.length > 1000) peers = peers.sublist(0, 1000);
+      gFFI.peerTabModel.setCurrentTabCachedPeers(peers);
+      if (peers.isEmpty) {
+        _curPeers.clear();
+        return _emptyList(model, filtering: true);
       }
-      while (!_exit) {
-        final now = DateTime.now();
-        if (!setEquals(_curPeers, _lastQueryPeers)) {
-          if (now.difference(_lastChangeTime) > const Duration(seconds: 1)) {
-            _queryOnlines(false);
-          }
-        } else {
-          final skipIfIsWeb =
-              isWeb && !(stateGlobal.isWebVisible && stateGlobal.isInMainPage);
-          final skipIfMobile =
-              (isAndroid || isIOS) && !stateGlobal.isInMainPage;
-          final skipIfNotActive = skipIfIsWeb || skipIfMobile || !_isActive;
-          if (!skipIfNotActive && (_queryCount < _maxQueryCount || !p)) {
-            if (now.difference(_lastQueryTime) >= _queryInterval) {
-              if (_curPeers.isNotEmpty) {
-                bind.queryOnlines(ids: _curPeers.toList(growable: false));
-                _lastQueryTime = DateTime.now();
-                _queryCount += 1;
-              }
-            }
-          }
+      Widget buildOnePeer(Peer peer, bool isPortrait, PeerUiType uiType) {
+        final visibilityChild = VisibilityDetector(
+          key: ValueKey(_cardId(peer.id)),
+          onVisibilityChanged: onVisibilityChanged,
+          child: widget.peerCardBuilder(peer),
+        );
+        // `Provider.of<PeerTabModel>(context)` will causes infinete loop.
+        // Because `gFFI.peerTabModel.setCurrentTabCachedPeers(peers)` will trigger `notifyListeners()`.
+        //
+        // No need to listen the currentTab change event.
+        // Because the currentTab change event will trigger the peers change event,
+        // and the peers change event will trigger _buildPeersView().
+        if (isPortrait) {
+          return Container(child: visibilityChild);
         }
-        await Future.delayed(const Duration(milliseconds: 300));
+        if (uiType == PeerUiType.list) {
+          return SizedBox(
+              height: peerCardHeight(context, uiType), child: visibilityChild);
+        }
+        return visibilityChild;
       }
-    }();
+
+      // We should avoid too many rebuilds. Win10(Some machines) on Flutter 3.19.6.
+      // Continuous rebuilds of `ListView.builder` will cause memory leak.
+      // Simple demo can reproduce this issue.
+      final Widget child = Obx(() {
+        final uiType = peerCardUiType.value;
+        if (stateGlobal.isPortrait.isTrue || isAndroid) {
+          return ListView.builder(
+            itemCount: peers.length,
+            itemBuilder: (BuildContext context, int index) {
+              if (isAndroid) {
+                return buildOnePeer(peers[index], true, uiType);
+              }
+              return buildOnePeer(peers[index], true, uiType).marginOnly(
+                  top: index == 0 ? 0 : space / 2, bottom: space / 2);
+            },
+          );
+        }
+        if (uiType == PeerUiType.list) {
+          return ListView.builder(
+            controller: _scrollController,
+            itemCount: peers.length,
+            itemBuilder: (BuildContext context, int index) {
+              return buildOnePeer(peers[index], false, uiType).marginOnly(
+                  right: space,
+                  top: index == 0 ? 0 : space / 2,
+                  bottom: space / 2);
+            },
+          );
+        }
+        const double spacing = 10.0;
+        const double minCardWidth = peerCardMinWidth;
+        final cardHeight = peerCardHeight(context, uiType);
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final maxWidth = math.max(120.0, constraints.maxWidth);
+            final cols = math.max(
+              1,
+              ((maxWidth + spacing) / (minCardWidth + spacing)).floor(),
+            );
+            return GridView.builder(
+              controller: _scrollController,
+              padding: EdgeInsets.zero,
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: cols,
+                mainAxisSpacing: spacing,
+                crossAxisSpacing: spacing,
+                mainAxisExtent: cardHeight,
+              ),
+              itemCount: peers.length,
+              itemBuilder: (BuildContext context, int index) {
+                return buildOnePeer(peers[index], false, uiType);
+              },
+            );
+          },
+        );
+      });
+
+      return child;
+    });
   }
 
-  _queryOnlines(bool isLoadEvent) {
+  bool get _canQuery =>
+      mounted &&
+      _isActive &&
+      !(isWeb && !(stateGlobal.isWebVisible && stateGlobal.isInMainPage)) &&
+      !((isAndroid || isIOS) && !stateGlobal.isInMainPage);
+
+  Future<void> _startCheckOnlines() async {
+    final usingPublicServer = await bind.mainIsUsingPublicServer();
+    if (!mounted) return;
+    final interval = Duration(seconds: usingPublicServer ? 20 : 6);
+    _onlineTimer?.cancel();
+    _onlineTimer = Timer.periodic(const Duration(milliseconds: 300), (_) {
+      if (!_canQuery) return;
+      final now = DateTime.now();
+      if (_loadPending && _curPeers.isNotEmpty) {
+        _loadPending = false;
+        _queryOnlines(true);
+      } else if (!setEquals(_curPeers, _lastQueryPeers)) {
+        if (now.difference(_lastChangeTime) > const Duration(seconds: 1)) {
+          _queryOnlines(false);
+        }
+      } else if (_curPeers.isNotEmpty &&
+          (_queryCount < _maxQueryCount || !usingPublicServer) &&
+          now.difference(_lastQueryTime) >= interval) {
+        bind.queryOnlines(ids: _curPeers.toList(growable: false));
+        _lastQueryTime = now;
+        _queryCount++;
+      }
+    });
+  }
+
+  void _queryOnlines(bool isLoadEvent) {
+    if (!_canQuery) return;
     if (_curPeers.isNotEmpty) {
       bind.queryOnlines(ids: _curPeers.toList(growable: false));
       _queryCount = 0;
     }
     _lastQueryPeers = {..._curPeers};
-    if (isLoadEvent) {
-      _lastChangeTime = DateTime.now();
-    } else {
-      _lastQueryTime = DateTime.now().subtract(_queryInterval);
-    }
+    _lastQueryTime = DateTime.now();
+    if (isLoadEvent) _lastChangeTime = _lastQueryTime;
   }
 
-  Future<List<Peer>>? matchPeers(
-      String searchText, String sortedBy, List<Peer> peers) async {
+  List<Peer> _matchPeers(String searchText, String sortedBy, List<Peer> peers) {
     if (_desktopLan) {
-      peers = peers.toList();
       if (sortedBy == PeerSortType.status) sortedBy = PeerSortType.remoteId;
     }
     if (widget.peerFilter != null) {
@@ -448,7 +458,11 @@ class _PeersViewState extends State<_PeersView>
               p1.username.toLowerCase().compareTo(p2.username.toLowerCase()));
           break;
         case PeerSortType.status:
-          peers.sort((p1, p2) => p1.online ? -1 : 1);
+          peers.sort((p1, p2) => p1.online == p2.online
+              ? 0
+              : p1.online
+                  ? -1
+                  : 1);
           break;
       }
     }
@@ -460,27 +474,10 @@ class _PeersViewState extends State<_PeersView>
       ];
     }
 
-    searchText = searchText.trim();
-    if (searchText.isEmpty) {
-      return peers;
-    }
-    searchText = searchText.toLowerCase();
-    final compactQuery = searchText.replaceAll(' ', '');
-    final matches = await Future.wait(
-        peers.map((peer) => matchPeer(searchText, peer, widget.peerTabIndex)));
-    final filteredList = List<Peer>.empty(growable: true);
-    for (var i = 0; i < peers.length; i++) {
-      final peer = peers[i];
-      if (matches[i] ||
-          peer.id.replaceAll(' ', '').toLowerCase().contains(compactQuery) ||
-          peer.ipAddresses.toLowerCase().contains(searchText) ||
-          (_desktopLan &&
-              peer.lanAddresses.any((ip) => ip.contains(searchText)))) {
-        filteredList.add(peer);
-      }
-    }
-
-    return filteredList;
+    if (searchText.trim().isEmpty) return peers;
+    final filter = peerSearchFilter(searchText,
+        includeNotes: peerTabShowNote(widget.peerTabIndex));
+    return peers.where(filter).toList();
   }
 }
 

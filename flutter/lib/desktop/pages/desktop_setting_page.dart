@@ -6,6 +6,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common.dart';
+import 'package:flutter_hbb/common/widgets/client_palette.dart';
 import 'package:flutter_hbb/common/widgets/audio_input.dart';
 import 'package:flutter_hbb/common/widgets/dialog.dart';
 import 'package:flutter_hbb/common/widgets/keyboard_shortcuts/page_body.dart';
@@ -15,6 +16,8 @@ import 'package:flutter_hbb/desktop/pages/desktop_home_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_keyboard_shortcuts_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_tab_page.dart';
 import 'package:flutter_hbb/desktop/widgets/remote_toolbar.dart';
+import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart'
+    show DesktopTabController;
 import 'package:flutter_hbb/desktop/widgets/update_progress.dart';
 import 'package:flutter_hbb/desktop/widgets/account_ownership.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
@@ -27,10 +30,9 @@ import 'package:get/get.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-const double _kSidebarWidth = 224;
+const double _kSidebarWidth = 214;
 const double _kCompactBreakpoint = 680;
-const double _kContentMaxWidth = 920;
-const Color _accentColor = MyTheme.accent;
+const double _kContentMaxWidth = 800;
 const String _kSettingPageControllerTag = 'settingPageController';
 const String _kSettingPageTabKeyTag = 'settingPageTabKey';
 const String _kSettingPageClearSearchTag = 'settingPageClearSearch';
@@ -381,7 +383,7 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
           titleKey: 'Incoming session and verification',
           keywords: const [
             'Hide connection management window',
-            'Accept sessions',
+            'Connection approval',
             'Accept sessions via password',
             'Accept sessions via click',
             'Accept sessions via both',
@@ -659,6 +661,8 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
         case SettingsTabKey.general:
           children.add(_SettingsTabScrollView(
             title: translate('General'),
+            description:
+                translate('Adjust appearance, language and startup behavior.'),
             children: [
               const _GeneralAppearanceCard(),
               const _GeneralWindowServiceCard(),
@@ -670,6 +674,8 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
         case SettingsTabKey.safety:
           children.add(_SettingsTabScrollView(
             title: translate('Security'),
+            description: translate(
+                'Choose how others can connect and what they can do.'),
             children: [
               if (!isWeb && bind.mainIsInstalled())
                 Obx(() => _UnlockBanner(
@@ -690,6 +696,8 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
               bind.mainGetBuildinOption(key: kOptionHideServerSetting) == 'Y';
           children.add(_SettingsTabScrollView(
             title: translate('Network'),
+            description:
+                translate('Manage your connection and network preferences.'),
             children: [
               if (!isWeb && bind.mainIsInstalled())
                 Obx(() => _UnlockBanner(
@@ -707,6 +715,8 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
         case SettingsTabKey.display:
           children.add(_SettingsTabScrollView(
             title: translate('Display'),
+            description: translate(
+                'Choose display quality and defaults for remote sessions.'),
             children: [
               const _DisplayHwCodecCard(),
               if (!isWeb && isLinux) const WaylandCard(),
@@ -717,17 +727,25 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
         case SettingsTabKey.account:
           children.add(_SettingsTabScrollView(
             title: translate('Account'),
-            children: const [
-              _GroupCard(icon: Icons.person_outline, title: '控制端账户',
-                  children: [ControllerAccount()]),
-              _GroupCard(icon: Icons.devices_outlined, title: '本机被控归属',
-                  children: [LocalAccount()]),
+            description: translate(
+                'Signing in does not change ownership of this device.'),
+            children: [
+              _GroupCard(
+                  icon: Icons.person_outline,
+                  title: translate('Controller account'),
+                  children: const [_SettingsPanel(child: ControllerAccount())]),
+              _GroupCard(
+                  icon: Icons.devices_outlined,
+                  title: translate('Ownership and access'),
+                  children: const [_SettingsPanel(child: LocalAccount())]),
             ],
           ));
           break;
         case SettingsTabKey.printer:
           children.add(_SettingsTabScrollView(
             title: translate('Printer'),
+            description: translate(
+                'Select a printer and how to handle remote print jobs.'),
             children: const [
               _PrinterOutgoingCard(),
               _PrinterIncomingCard(),
@@ -737,6 +755,8 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
         case SettingsTabKey.about:
           children.add(_SettingsTabScrollView(
             title: translate('About'),
+            description:
+                translate('View version information and diagnostic files.'),
             children: const [
               _AboutCard(),
             ],
@@ -771,10 +791,9 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
 
   Widget _buildSearchField(BuildContext context, {required double height}) {
     final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final strongBorderColor =
-        isDark ? const Color(0xFF374258) : const Color(0xFFCBD5E1);
-    final textSec = isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569);
+    final p = ClientPalette.of(context);
+    final strongBorderColor = p.strongBorder;
+    final textSec = p.label;
 
     return SizedBox(
       height: height,
@@ -794,13 +813,13 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
           hintText: translate('Search settings...'),
           hintStyle: TextStyle(
             fontSize: 12.5,
-            color: isDark ? const Color(0xFF64748B) : const Color(0xFF94A3B8),
+            color: p.muted,
           ),
           contentPadding: const EdgeInsets.symmetric(vertical: 0),
           prefixIcon: Icon(
             Icons.search_rounded,
             size: 16,
-            color: isDark ? const Color(0xFF64748B) : const Color(0xFF94A3B8),
+            color: p.muted,
           ),
           prefixIconConstraints: BoxConstraints(
             minWidth: 32,
@@ -831,7 +850,7 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
           ),
           focusedBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(8),
-            borderSide: const BorderSide(color: _accentColor, width: 1.2),
+            borderSide: BorderSide(color: p.primaryFg, width: 1.2),
           ),
         ),
       ).workaroundFreezeLinuxMint(),
@@ -840,12 +859,9 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
 
   Widget _buildSidebar(BuildContext context) {
     final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final sidebarBg =
-        isDark ? const Color(0xFF12161E) : const Color(0xFFF3F6FA);
-    final borderColor =
-        isDark ? const Color(0xFF283040) : const Color(0xFFE2E8F0);
-    final textSec = isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569);
+    final p = ClientPalette.of(context);
+    final sidebarBg = p.subtleSurface;
+    final textSec = p.label;
     final tabs = _settingTabs();
 
     return Container(
@@ -885,6 +901,30 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
                 ],
               ),
             ),
+          if (isDesktop) ...[
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                alignment: AlignmentDirectional.centerStart,
+                minimumSize: const Size(0, 32),
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                visualDensity: VisualDensity.compact,
+                foregroundColor: p.label,
+                side: BorderSide(color: p.border),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8)),
+              ),
+              onPressed: () {
+                if (Get.isRegistered<DesktopTabController>()) {
+                  Get.find<DesktopTabController>()
+                      .jumpToByKey(kTabLabelHomePage);
+                }
+              },
+              icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 12),
+              label: Text(translate('Back to home'),
+                  style: const TextStyle(fontSize: 12.5)),
+            ),
+            const SizedBox(height: 12),
+          ],
           _buildSearchField(context, height: 32),
           const SizedBox(height: 10),
           Expanded(
@@ -899,14 +939,8 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
                   final active =
                       _searchQuery.trim().isEmpty && currentTab == tab.key;
                   return Material(
-                    color: active ? theme.cardColor : Colors.transparent,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
-                      side: BorderSide(
-                        color: active ? borderColor : Colors.transparent,
-                        width: 1,
-                      ),
-                    ),
+                    color: active ? p.primaryBg : Colors.transparent,
+                    borderRadius: BorderRadius.circular(8),
                     child: InkWell(
                       borderRadius: BorderRadius.circular(8),
                       hoverColor: const Color(0xFF94A3B8).withOpacity(0.10),
@@ -928,7 +962,7 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
                             Icon(
                               active ? tab.selected : tab.unselected,
                               size: 16,
-                              color: active ? _accentColor : textSec,
+                              color: active ? p.primaryFg : textSec,
                             ),
                             const SizedBox(width: 9),
                             Expanded(
@@ -937,8 +971,10 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  color: active ? _accentColor : textSec,
+                                  fontWeight: active
+                                      ? FontWeight.w600
+                                      : FontWeight.w500,
+                                  color: active ? p.primaryFg : textSec,
                                 ),
                               ),
                             ),
@@ -1016,15 +1052,13 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
 
   Widget _buildCompactTopNav(BuildContext context) {
     final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final navBg = isDark ? const Color(0xFF12161E) : const Color(0xFFF3F6FA);
-    final bottomBorderColor =
-        isDark ? const Color(0xFF262D3B) : const Color(0xFFE2E8F0);
-    final textSec = isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569);
-    final activeBg = isDark ? const Color(0x332563EB) : const Color(0xFFEFF6FF);
-    final activeFg = isDark ? const Color(0xFF60A5FA) : const Color(0xFF2563EB);
-    final activeBorder =
-        isDark ? const Color(0x4D60A5FA) : const Color(0xFFBFDBFE);
+    final p = ClientPalette.of(context);
+    final navBg = p.subtleSurface;
+    final bottomBorderColor = p.border;
+    final textSec = p.label;
+    final activeBg = p.primaryBg;
+    final activeFg = p.primaryFg;
+    final activeBorder = p.primaryBorder;
     final tabs = _settingTabs();
     final searching = _searchQuery.trim().isNotEmpty;
 
@@ -1098,7 +1132,7 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final horizontalPadding =
-        MediaQuery.sizeOf(context).width < _kCompactBreakpoint ? 12.0 : 22.0;
+        MediaQuery.sizeOf(context).width < _kCompactBreakpoint ? 14.0 : 28.0;
     final query = _searchQuery.trim();
     final matched =
         _buildCardSpecs().where((spec) => spec.matches(query)).toList();
@@ -1196,9 +1230,7 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final contentBg =
-        isDark ? const Color(0xFF161B24) : const Color(0xFFF8FAFC);
+    final contentBg = ClientPalette.of(context).surface;
     final searching = _searchQuery.trim().isNotEmpty;
 
     final contentPane = Container(
@@ -1250,11 +1282,30 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
 
 //#region Reusable Clean Building Blocks
 
+class _SettingsPanel extends StatelessWidget {
+  final Widget child;
+  const _SettingsPanel({required this.child});
+  @override
+  Widget build(BuildContext context) {
+    final p = ClientPalette.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: p.border),
+          color: p.subtleSurface),
+      child: child,
+    );
+  }
+}
+
 class _SettingsTabScrollView extends StatefulWidget {
+  final String description;
   final String title;
   final List<Widget> children;
 
   const _SettingsTabScrollView({
+    required this.description,
     required this.title,
     required this.children,
   });
@@ -1280,7 +1331,7 @@ class _SettingsTabScrollViewState extends State<_SettingsTabScrollView>
   Widget build(BuildContext context) {
     super.build(context);
     final horizontalPadding =
-        MediaQuery.sizeOf(context).width < _kCompactBreakpoint ? 12.0 : 22.0;
+        MediaQuery.sizeOf(context).width < _kCompactBreakpoint ? 14.0 : 28.0;
     return SingleChildScrollView(
       controller: _scrollController,
       padding:
@@ -1295,12 +1346,18 @@ class _SettingsTabScrollViewState extends State<_SettingsTabScrollView>
               Text(
                 widget.title,
                 style: TextStyle(
-                  fontSize: 16.5,
+                  fontSize: 19,
                   fontWeight: FontWeight.w700,
                   color: Theme.of(context).colorScheme.onSurface,
                 ),
               ),
-              const SizedBox(height: 13),
+              const SizedBox(height: 6),
+              Text(widget.description,
+                  style: TextStyle(
+                      color: ClientPalette.of(context).muted,
+                      fontSize: 13,
+                      height: 1.5)),
+              const SizedBox(height: 20),
               for (int i = 0; i < widget.children.length; i++) ...[
                 widget.children[i],
                 if (i != widget.children.length - 1) const SizedBox(height: 13),
@@ -1333,24 +1390,12 @@ class _GroupCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final borderColor =
-        isDark ? const Color(0xFF283040) : const Color(0xFFE2E8F0);
-
+    final p = ClientPalette.of(context);
     return Container(
       decoration: BoxDecoration(
-        color: theme.cardColor,
-        borderRadius: BorderRadius.circular(11),
-        border: Border.all(color: borderColor, width: 1),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(isDark ? 0.18 : 0.03),
-            blurRadius: 3,
-            offset: const Offset(0, 1),
-          ),
-        ],
+        border: Border(top: BorderSide(color: p.border)),
       ),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      padding: const EdgeInsets.only(top: 17, bottom: 7),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -1363,7 +1408,7 @@ class _GroupCard extends StatelessWidget {
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(icon, size: 16, color: _accentColor),
+                  Icon(icon, size: 16, color: p.primaryFg),
                   const SizedBox(width: 7),
                   Flexible(
                     child: Text(
@@ -1395,7 +1440,7 @@ class _GroupCard extends StatelessWidget {
             ],
           ),
           if (children.isNotEmpty) ...[
-            const SizedBox(height: 11),
+            const SizedBox(height: 14),
             locked
                 ? Opacity(
                     opacity: 0.55,
@@ -1447,6 +1492,7 @@ class _SegmentedControl<T> extends StatelessWidget {
     final inactiveColor =
         isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569);
     final interactive = enabled && onChanged != null;
+    final selectedColor = ClientPalette(isDark).primaryFg;
 
     return Container(
       padding: const EdgeInsets.all(2),
@@ -1492,8 +1538,8 @@ class _SegmentedControl<T> extends StatelessWidget {
                     fontWeight: FontWeight.w600,
                     color: selected
                         ? (interactive
-                            ? _accentColor
-                            : _accentColor.withOpacity(0.55))
+                            ? selectedColor
+                            : selectedColor.withOpacity(0.55))
                         : (interactive
                             ? inactiveColor
                             : inactiveColor.withOpacity(0.5)),
@@ -1532,9 +1578,7 @@ class _SettingRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final dividerColor =
-        isDark ? const Color(0xFF283040) : const Color(0xFFE2E8F0);
+    final dividerColor = ClientPalette.of(context).border;
     final titleColor = enabled
         ? theme.colorScheme.onSurface
         : disabledTextColor(context, false);
@@ -1547,7 +1591,7 @@ class _SettingRow extends StatelessWidget {
             title,
             style: TextStyle(
               fontSize: 13,
-              fontWeight: FontWeight.w600,
+              fontWeight: FontWeight.w500,
               color: titleColor,
             ),
           ),
@@ -1574,7 +1618,7 @@ class _SettingRow extends StatelessWidget {
     );
 
     return Container(
-      constraints: const BoxConstraints(minHeight: 34),
+      constraints: const BoxConstraints(minHeight: 38),
       padding: EdgeInsets.only(top: showTopBorder ? 10 : 0, bottom: 2),
       margin: EdgeInsets.only(top: showTopBorder ? 8 : 0),
       decoration: showTopBorder
@@ -1640,6 +1684,7 @@ class _CleanSwitch extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final accent = ClientPalette(isDark).brand;
     final enabled = onChanged != null;
     return SizedBox(
       height: 26,
@@ -1660,13 +1705,13 @@ class _CleanSwitch extends StatelessWidget {
             final selected = states.contains(MaterialState.selected);
             if (!enabled) {
               return selected
-                  ? _accentColor.withOpacity(0.4)
+                  ? accent.withOpacity(0.4)
                   : (isDark
                       ? const Color(0xFF283040)
                       : const Color(0xFFE2E8F0));
             }
             return selected
-                ? _accentColor
+                ? accent
                 : (isDark ? const Color(0xFF374258) : const Color(0xFFCBD5E1));
           }),
         ),
@@ -1706,7 +1751,7 @@ class _SwitchCell extends StatelessWidget {
       ),
       child: InkWell(
         borderRadius: BorderRadius.circular(8),
-        hoverColor: _accentColor.withOpacity(0.05),
+        hoverColor: ClientPalette(isDark).primaryFg.withOpacity(0.05),
         onTap: enabled ? () => onChanged!(!value) : null,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
@@ -1967,7 +2012,7 @@ class _CompactButton extends StatelessWidget {
         child: ElevatedButton(
           onPressed: onPressed,
           style: ElevatedButton.styleFrom(
-            backgroundColor: danger ? dangerColor : _accentColor,
+            backgroundColor: danger ? dangerColor : ClientPalette(isDark).brand,
             foregroundColor: Colors.white,
             elevation: 0,
             padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -2146,7 +2191,7 @@ InputDecoration _compactInputDecoration(
     ),
     focusedBorder: OutlineInputBorder(
       borderRadius: BorderRadius.circular(7),
-      borderSide: const BorderSide(color: _accentColor, width: 1.2),
+      borderSide: BorderSide(color: ClientPalette(isDark).primaryFg, width: 1.2),
     ),
   );
 }
@@ -2288,33 +2333,36 @@ class _GeneralWindowServiceCardState extends State<_GeneralWindowServiceCard> {
       }
       final stopped = _serviceStop.value;
       return Padding(
-        padding: const EdgeInsets.only(bottom: 10),
-        child: _SettingRow(
-          title: translate('Service'),
-          showTopBorder: false,
-          titleBadge: _StatusPill(
-            isOk: !stopped,
-            text: stopped ? translate('Stop') : translate('Ready'),
-          ),
-          trailing: _CompactButton(
-            label: translate(stopped ? 'Start' : 'Stop'),
-            icon:
-                stopped ? Icons.play_arrow_rounded : Icons.stop_circle_outlined,
-            onPressed: _serviceBtnEnabled.value
-                ? () async {
-                    _serviceBtnEnabled.value = false;
-                    await start_service(stopped);
-                    _serviceBtnTimer?.cancel();
-                    _serviceBtnTimer = Timer(const Duration(seconds: 1), () {
-                      if (mounted) {
-                        _serviceBtnEnabled.value = true;
+          padding: const EdgeInsets.only(bottom: 10),
+          child: _SettingsPanel(
+            child: _SettingRow(
+              title: translate('Service'),
+              showTopBorder: false,
+              titleBadge: _StatusPill(
+                isOk: !stopped,
+                text: stopped ? translate('Stop') : translate('Ready'),
+              ),
+              trailing: _CompactButton(
+                label: translate(stopped ? 'Start' : 'Stop'),
+                icon: stopped
+                    ? Icons.play_arrow_rounded
+                    : Icons.stop_circle_outlined,
+                onPressed: _serviceBtnEnabled.value
+                    ? () async {
+                        _serviceBtnEnabled.value = false;
+                        await start_service(stopped);
+                        _serviceBtnTimer?.cancel();
+                        _serviceBtnTimer =
+                            Timer(const Duration(seconds: 1), () {
+                          if (mounted) {
+                            _serviceBtnEnabled.value = true;
+                          }
+                        });
                       }
-                    });
-                  }
-                : null,
-          ),
-        ),
-      );
+                    : null,
+              ),
+            ),
+          ));
     });
   }
 
@@ -2559,6 +2607,7 @@ class _GeneralAudioRecordCardState extends State<_GeneralAudioRecordCard> {
   Widget build(BuildContext context) {
     final outgoingOnly = bind.isOutgoingOnly();
     final incomingOnly = bind.isIncomingOnly();
+    final linkColor = ClientPalette.of(context).primaryFg;
     final title = outgoingOnly
         ? translate('Recording')
         : '${translate('Audio Input Device')} / ${translate('Recording')}';
@@ -2637,7 +2686,7 @@ class _GeneralAudioRecordCardState extends State<_GeneralAudioRecordCard> {
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             fontSize: 12,
-                            color: rootDirExists ? _accentColor : null,
+                            color: rootDirExists ? linkColor : null,
                             decoration:
                                 rootDirExists ? TextDecoration.underline : null,
                           ),
@@ -2666,7 +2715,7 @@ class _GeneralAudioRecordCardState extends State<_GeneralAudioRecordCard> {
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   fontSize: 12,
-                                  color: userDirExists ? _accentColor : null,
+                                  color: userDirExists ? linkColor : null,
                                   decoration: userDirExists
                                       ? TextDecoration.underline
                                       : null,
@@ -2778,7 +2827,7 @@ class _SafetyIncomingCardState extends State<_SafetyIncomingCard> {
                   ),
                 ),
                 _SettingRow(
-                  title: translate('Accept sessions'),
+                  title: translate('Connection approval'),
                   enabled: !locked && !isApproveModeFixed,
                   wrap: true,
                   trailing: _SegmentedControl<String>(
@@ -4775,6 +4824,7 @@ class _AboutCardState extends State<_AboutCard> {
     required String value,
     bool copyable = false,
   }) {
+    final linkColor = ClientPalette.of(context).primaryFg;
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final fill = isDark ? const Color(0xFF11151D) : const Color(0xFFF4F7FB);
@@ -4817,14 +4867,14 @@ class _AboutCardState extends State<_AboutCard> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Icon(Icons.content_copy_rounded,
-                            size: 13, color: _accentColor),
+                            size: 13, color: linkColor),
                         const SizedBox(width: 4),
                         Text(
                           translate('Copy'),
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.w600,
-                            color: _accentColor,
+                            color: linkColor,
                           ),
                         ),
                       ],

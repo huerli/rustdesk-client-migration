@@ -14,6 +14,7 @@ import '../../models/chat_model.dart';
 import '../../models/model.dart';
 import '../../models/video_timing.dart';
 import 'chat_page.dart';
+import 'client_palette.dart';
 
 class DraggableChatWindow extends StatelessWidget {
   const DraggableChatWindow(
@@ -69,89 +70,79 @@ class DraggableChatWindow extends StatelessWidget {
                 ),
                 body: ChatPage(chatModel: chatModel),
               );
-              return Container(
-                  decoration:
-                      BoxDecoration(border: Border.all(color: MyTheme.border)),
+              final p = ClientPalette.of(context);
+              return Material(
+                  color: p.surface,
+                  elevation: 8,
+                  shadowColor: Colors.black45,
+                  clipBehavior: Clip.antiAlias,
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      side: BorderSide(color: p.strongBorder)),
                   child: child);
             });
   }
 
   Widget _buildMobileAppBar(BuildContext context) {
+    final p = ClientPalette.of(context);
     return Container(
-      color: Theme.of(context).colorScheme.primary,
-      height: 50,
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 15),
-              child: Text(
-                translate("Chat"),
-                style: const TextStyle(
-                    color: Colors.white,
-                    fontFamily: 'WorkSans',
-                    fontWeight: FontWeight.bold,
-                    fontSize: 20),
-              )),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              IconButton(
-                  onPressed: () {
-                    chatModel.hideChatWindowOverlay();
-                  },
-                  icon: const Icon(
-                    Icons.keyboard_arrow_down,
-                    color: Colors.white,
-                  )),
-              IconButton(
-                  onPressed: () {
-                    chatModel.hideChatWindowOverlay();
-                    chatModel.hideChatIconOverlay();
-                  },
-                  icon: const Icon(
-                    Icons.close,
-                    color: Colors.white,
-                  ))
-            ],
-          )
-        ],
-      ),
-    );
+        height: 48,
+        decoration: BoxDecoration(
+            color: p.surface,
+            border: Border(bottom: BorderSide(color: p.border))),
+        padding: const EdgeInsetsDirectional.only(start: 14),
+        child: Row(children: [
+          Expanded(
+              child: Text(translate('Chat'),
+                  style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: p.title,
+                      fontSize: 16),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis)),
+          IconButton(
+              tooltip: translate('Minimize'),
+              onPressed: chatModel.hideChatWindowOverlay,
+              icon: Icon(Icons.keyboard_arrow_down_rounded,
+                  color: p.label, size: 22)),
+          IconButton(
+              tooltip: translate('Close'),
+              onPressed: () {
+                chatModel.hideChatWindowOverlay();
+                chatModel.hideChatIconOverlay();
+              },
+              icon: Icon(Icons.close_rounded, color: p.label, size: 20)),
+        ]));
   }
 
   Widget _buildDesktopAppBar(BuildContext context) {
+    final p = ClientPalette.of(context);
     return Container(
-      decoration: BoxDecoration(
-          border: Border(
-              bottom: BorderSide(
-                  color: Theme.of(context).hintColor.withOpacity(0.4)))),
-      height: 38,
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 8),
-              child: Obx(() => Opacity(
-                  opacity: chatModel.isWindowFocus.value ? 1.0 : 0.4,
-                  child: Row(children: [
-                    Icon(Icons.chat_bubble_outline,
-                        size: 20, color: Theme.of(context).colorScheme.primary),
-                    SizedBox(width: 6),
-                    Text(translate("Chat"))
-                  ])))),
-          Padding(
-              padding: EdgeInsets.all(2),
-              child: ActionIcon(
-                message: 'Close',
-                icon: IconFont.close,
-                onTap: chatModel.hideChatWindowOverlay,
-                isClose: true,
-                boxSize: 32,
-              ))
-        ],
-      ),
-    );
+        height: 38,
+        decoration: BoxDecoration(
+            color: p.surface,
+            border: Border(bottom: BorderSide(color: p.border))),
+        padding: const EdgeInsetsDirectional.only(start: 12, end: 2),
+        child: Row(children: [
+          Obx(() => Icon(Icons.chat_bubble_outline_rounded,
+              size: 15,
+              color: chatModel.isWindowFocus.value ? p.primaryFg : p.muted)),
+          const SizedBox(width: 7),
+          Expanded(
+              child: Text(translate('Session chat'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: p.title))),
+          ActionIcon(
+              message: 'Close',
+              icon: IconFont.close,
+              onTap: chatModel.hideChatWindowOverlay,
+              isClose: true,
+              boxSize: 32),
+        ]));
   }
 }
 
@@ -195,58 +186,51 @@ class DraggableMobileActions extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    Widget action(String label, IconData icon, VoidCallback? press) =>
+        IconButton(
+          tooltip: translate(label),
+          constraints: BoxConstraints.tightFor(
+              width: 47 * scale, height: 42 * scale),
+          padding: EdgeInsets.zero,
+          color: Colors.white,
+          onPressed: press,
+          splashRadius: kDesktopIconButtonSplashRadius,
+          icon: Icon(icon),
+          iconSize: 20 * scale,
+        );
+
     return Draggable(
-        position: position,
-        width: scale * width,
-        height: scale * height,
-        builder: (_, onPanUpdate) {
-          return GestureDetector(
-              onPanUpdate: onPanUpdate,
-              child: Card(
-                  color: Colors.transparent,
-                  shadowColor: Colors.transparent,
-                  child: Container(
-                    decoration: BoxDecoration(
-                        color: MyTheme.accent.withOpacity(0.4),
-                        borderRadius:
-                            BorderRadius.all(Radius.circular(15 * scale))),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceAround,
-                      children: [
-                        IconButton(
-                            color: Colors.white,
-                            onPressed: onBackPressed,
-                            splashRadius: kDesktopIconButtonSplashRadius,
-                            icon: const Icon(Icons.arrow_back),
-                            iconSize: 24 * scale),
-                        IconButton(
-                            color: Colors.white,
-                            onPressed: onHomePressed,
-                            splashRadius: kDesktopIconButtonSplashRadius,
-                            icon: const Icon(Icons.home),
-                            iconSize: 24 * scale),
-                        IconButton(
-                            color: Colors.white,
-                            onPressed: onRecentPressed,
-                            splashRadius: kDesktopIconButtonSplashRadius,
-                            icon: const Icon(Icons.more_horiz),
-                            iconSize: 24 * scale),
-                        const VerticalDivider(
-                          width: 0,
-                          thickness: 2,
-                          indent: 10,
-                          endIndent: 10,
-                        ),
-                        IconButton(
-                            color: Colors.white,
-                            onPressed: onHidePressed,
-                            splashRadius: kDesktopIconButtonSplashRadius,
-                            icon: const Icon(Icons.keyboard_arrow_down),
-                            iconSize: 24 * scale),
-                      ],
-                    ),
-                  )));
-        });
+      position: position,
+      width: scale * width,
+      height: scale * height,
+      builder: (_, onPanUpdate) => GestureDetector(
+        onPanUpdate: onPanUpdate,
+        child: Material(
+          color: ClientPalette.sessionBar,
+          elevation: 4,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(11 * scale),
+            side: const BorderSide(color: Colors.white24),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              action('Back', Icons.arrow_back, onBackPressed),
+              action('Home', Icons.home_outlined, onHomePressed),
+              action('Recent apps', Icons.apps_outlined, onRecentPressed),
+              const VerticalDivider(
+                width: 1,
+                color: Colors.white24,
+                indent: 11,
+                endIndent: 11,
+              ),
+              action('Hide navigation buttons', Icons.keyboard_arrow_down,
+                  onHidePressed),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
 
@@ -845,10 +829,6 @@ class BlockableOverlayState extends OverlayKeyState {
   VoidCallback? onMiddleBlockedClick; // to-do use listener
 
   RxBool get middleBlocked => _middleBlocked;
-
-  void addMiddleBlockedListener(void Function(bool) cb) {
-    _middleBlocked.listen(cb);
-  }
 
   void setMiddleBlocked(bool blocked) {
     if (blocked != _middleBlocked.value) {

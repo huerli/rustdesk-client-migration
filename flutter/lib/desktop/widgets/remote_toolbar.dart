@@ -25,6 +25,7 @@ import './popup_menu.dart';
 import './kb_layout_type_chooser.dart';
 import 'package:flutter_hbb/utils/scale.dart';
 import 'package:flutter_hbb/common/widgets/custom_scale_base.dart';
+import 'package:flutter_hbb/common/widgets/client_palette.dart';
 
 enum _ToolbarEdge { top, right, bottom, left }
 
@@ -353,10 +354,8 @@ class _ToolbarLayoutScope extends InheritedWidget {
 }
 
 class _ToolbarTheme {
-  static const double dividerHeight = 12.0;
-
   static const double buttonSize = 30;
-  static const double iconSize = 25;
+  static const double iconSize = 21;
   static const double buttonAxisMargin = 1.5;
   static const double iconRadius = 7.0;
 
@@ -368,14 +367,10 @@ class _ToolbarTheme {
   static bool isDark(BuildContext context) =>
       Theme.of(context).brightness == Brightness.dark;
 
-  static Color surfaceColor(BuildContext context) =>
-      isDark(context) ? const Color(0xF5181E29) : const Color(0xFAFFFFFF);
-
-  static Color borderColor(BuildContext context) =>
-      isDark(context) ? const Color(0xFF2B3547) : const Color(0xFFE2E8F0);
-
+  static Color surfaceColor(BuildContext context) => ClientPalette.sessionBar;
+  static Color borderColor(BuildContext context) => const Color(0x30FFFFFF);
   static Color toolbarDividerColor(BuildContext context) =>
-      isDark(context) ? const Color(0xFF2B3547) : const Color(0xFFE2E8F0);
+      const Color(0x30FFFFFF);
 
   static Color dividerColor(BuildContext context) =>
       isDark(context) ? const Color(0xFF262F40) : const Color(0xFFEAEFF5);
@@ -394,53 +389,25 @@ class _ToolbarTheme {
     _ToolbarButtonTone tone, {
     required bool hovered,
   }) {
-    final dark = isDark(context);
-    switch (tone) {
-      case _ToolbarButtonTone.normal:
-        if (hovered) {
-          return (
-            bg: dark ? const Color(0xFF263043) : const Color(0xFFF1F5F9),
-            fg: dark ? Colors.white : const Color(0xFF0F172A),
-          );
-        }
-        return (
-          bg: Colors.transparent,
-          fg: dark ? const Color(0xFFCBD5E1) : const Color(0xFF334155),
-        );
-      case _ToolbarButtonTone.active:
-        if (hovered) {
-          return (
-            bg: dark ? const Color(0x4D2563EB) : const Color(0xFFDBEAFE),
-            fg: dark ? const Color(0xFF93C5FD) : const Color(0xFF1D4ED8),
-          );
-        }
-        return (
-          bg: dark ? const Color(0x332563EB) : const Color(0xFFEFF6FF),
-          fg: dark ? const Color(0xFF60A5FA) : const Color(0xFF2563EB),
-        );
-      case _ToolbarButtonTone.dangerActive:
-        if (hovered) {
-          return (
-            bg: dark ? const Color(0x4DEF4444) : const Color(0xFFFEE2E2),
-            fg: dark ? const Color(0xFFFCA5A5) : const Color(0xFFB91C1C),
-          );
-        }
-        return (
-          bg: dark ? const Color(0x33EF4444) : const Color(0xFFFEF2F2),
-          fg: dark ? const Color(0xFFF87171) : const Color(0xFFDC2626),
-        );
-      case _ToolbarButtonTone.close:
-        if (hovered) {
-          return (
-            bg: dark ? const Color(0x33EF4444) : const Color(0xFFFEF2F2),
-            fg: dark ? const Color(0xFFFCA5A5) : const Color(0xFFBE123C),
-          );
-        }
-        return (
-          bg: Colors.transparent,
-          fg: dark ? const Color(0xFFF87171) : const Color(0xFFE11D48),
-        );
-    }
+    const p = ClientPalette(true);
+    return switch (tone) {
+      _ToolbarButtonTone.normal => (
+          bg: hovered ? p.trackSurface : Colors.transparent,
+          fg: hovered ? Colors.white : p.body
+        ),
+      _ToolbarButtonTone.active => (
+          bg: hovered ? p.brandHover : const Color(0xFF1D3B79),
+          fg: Colors.white
+        ),
+      _ToolbarButtonTone.dangerActive => (
+          bg: hovered ? p.dangerSolid : p.dangerBg,
+          fg: hovered ? Colors.white : const Color(0xFFFCA5A5)
+        ),
+      _ToolbarButtonTone.close => (
+          bg: hovered ? p.dangerBg : Colors.transparent,
+          fg: const Color(0xFFFCA5A5)
+        ),
+    };
   }
 
   static MenuStyle defaultMenuStyle(BuildContext context) {
@@ -846,9 +813,14 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
                   : EdgeInsets.zero,
               child: KeyedSubtree(
                 key: _toolbarKey,
-                child: collapse.isFalse
-                    ? _buildToolbar(context, edge, isHorizontal)
-                    : _buildCollapsedMiniPill(context, edge, isHorizontal),
+                child: Theme(
+                  data: MyTheme.darkTheme,
+                  child: Builder(
+                      builder: (barContext) => collapse.isFalse
+                          ? _buildToolbar(barContext, edge, isHorizontal)
+                          : _buildCollapsedMiniPill(
+                              barContext, edge, isHorizontal)),
+                ),
               ),
             ),
           );
@@ -1090,6 +1062,30 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
     // 2) Subtle separator
     toolbarItems.add(_buildToolbarSeparator(context, isHorizontal));
 
+    final displayEnabled =
+        bind.mainGetBuildinOption(key: kOptionHideToolbarDisplaySettings) !=
+            'Y';
+    if (displayEnabled) {
+      final canvas = widget.ffi.canvasModel;
+      toolbarItems.add(ListenableBuilder(
+          listenable: canvas,
+          builder: (context, _) {
+            final fit = canvas.viewStyle.style == kRemoteViewStyleAdaptive;
+            return _IconMenuButton(
+              icon: const Icon(Icons.fit_screen_outlined, size: 17),
+              tooltip: 'Scale adaptive',
+              label: 'Fit to window',
+              tone: fit ? _ToolbarButtonTone.active : _ToolbarButtonTone.normal,
+              onPressed: () async {
+                await bind.sessionSetViewStyle(
+                    sessionId: widget.ffi.sessionId,
+                    value: kRemoteViewStyleAdaptive);
+                if (mounted) await canvas.updateViewStyle();
+              },
+            );
+          }));
+    }
+
     // 3) Equal-height multi-monitor segmented group + trailing separator
     toolbarItems.add(Obx(() {
       final privacyModeState = PrivacyModeState.find(widget.id);
@@ -1119,8 +1115,7 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
     }
     toolbarItems
         .add(_ControlMenu(id: widget.id, ffi: widget.ffi, state: widget.state));
-    if (bind.mainGetBuildinOption(key: kOptionHideToolbarDisplaySettings) !=
-        'Y') {
+    if (displayEnabled) {
       toolbarItems.add(_DisplayMenu(
         id: widget.id,
         ffi: widget.ffi,
@@ -1197,7 +1192,7 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
       child: SingleChildScrollView(
         scrollDirection: innerAxis,
         child: Theme(
-          data: themeData(),
+          data: themeData(context),
           child: _ToolbarLayoutScope(
             isHorizontal: isHorizontal,
             child: _ToolbarTheme.borderWrapper(
@@ -1221,7 +1216,7 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
     );
   }
 
-  ThemeData themeData() {
+  ThemeData themeData(BuildContext context) {
     final isDark = _ToolbarTheme.isDark(context);
     return Theme.of(context).copyWith(
       menuButtonTheme: MenuButtonThemeData(
@@ -1298,16 +1293,22 @@ class _MobileActionMenu extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!ffi.ffiModel.isPeerAndroid) return Offstage();
-    return Obx(() => _IconMenuButton(
-          assetName: 'assets/actions_mobile.svg',
-          tooltip: 'Mobile Actions',
-          onPressed: () => ffi.dialogManager.setMobileActionsOverlayVisible(
-              !ffi.dialogManager.mobileActionsOverlayVisible.value),
-          tone: ffi.dialogManager.mobileActionsOverlayVisible.isTrue
-              ? _ToolbarButtonTone.active
-              : _ToolbarButtonTone.normal,
-        ));
+    final manager = ffi.dialogManager;
+    return ListenableBuilder(
+      listenable: ffi.ffiModel,
+      builder: (context, _) {
+        if (!ffi.ffiModel.canNavigateAndroid) return const SizedBox.shrink();
+        return Obx(() => _IconMenuButton(
+              assetName: 'assets/actions_mobile.svg',
+              tooltip: 'Mobile Actions',
+              onPressed: () => manager.setMobileActionsOverlayVisible(
+                  !manager.mobileActionsOverlayVisible.value),
+              tone: manager.mobileActionsOverlayVisible.isTrue
+                  ? _ToolbarButtonTone.active
+                  : _ToolbarButtonTone.normal,
+            ));
+      },
+    );
   }
 }
 
@@ -2207,6 +2208,7 @@ class _DisplayMenuState extends State<_DisplayMenu> {
 
     return _IconSubmenuButton(
       tooltip: 'Display Settings',
+      label: 'Image Quality',
       svg: "assets/display.svg",
       ffi: widget.ffi,
       tone: _ToolbarButtonTone.normal,
@@ -2982,6 +2984,7 @@ class _KeyboardMenu extends StatelessWidget {
 
     return _IconSubmenuButton(
         tooltip: 'Keyboard Settings',
+        label: 'Keyboard',
         svg: "assets/keyboard_mouse.svg",
         ffi: ffi,
         tone: _ToolbarButtonTone.normal,
@@ -3252,6 +3255,7 @@ class _ChatMenuState extends State<_ChatMenu> {
     } else {
       return _IconSubmenuButton(
           tooltip: 'Chat',
+          label: 'Chat',
           key: chatButtonKey,
           svg: 'assets/chat.svg',
           ffi: widget.ffi,
@@ -3264,6 +3268,7 @@ class _ChatMenuState extends State<_ChatMenu> {
     return _IconMenuButton(
       assetName: 'assets/message_24dp_5F6368.svg',
       tooltip: 'Text chat',
+      label: 'Chat',
       key: chatButtonKey,
       onPressed: _textChatOnPressed,
       tone: _ToolbarButtonTone.normal,
@@ -3278,13 +3283,9 @@ class _ChatMenuState extends State<_ChatMenu> {
   }
 
   _textChatOnPressed() {
-    RenderBox? renderBox =
-        chatButtonKey.currentContext?.findRenderObject() as RenderBox?;
-    Offset? initPos;
-    if (renderBox != null) {
-      final pos = renderBox.localToGlobal(Offset.zero);
-      initPos = Offset(pos.dx, pos.dy + _ToolbarTheme.dividerHeight);
-    }
+    final viewport = MediaQuery.sizeOf(context);
+    final initPos = Offset(
+        (viewport.width - 302).clamp(0.0, viewport.width).toDouble(), 50);
     widget.ffi.chatModel
         .changeCurrentKey(MessageKey(widget.ffi.id, ChatModel.clientModeID));
     widget.ffi.chatModel.toggleChatOverlay(chatInitPos: initPos);
@@ -3412,8 +3413,9 @@ class _CloseMenu extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return _IconMenuButton(
-      assetName: 'assets/close.svg',
-      tooltip: 'Close',
+      icon: const Icon(Icons.power_settings_new_rounded, size: 17),
+      tooltip: 'Disconnect',
+      label: 'Disconnect',
       onPressed: () async {
         if (await showConnEndAuditDialogCloseCanceled(ffi: ffi)) {
           return;
@@ -3425,10 +3427,45 @@ class _CloseMenu extends StatelessWidget {
   }
 }
 
+// Keep vertical and narrow bars compact without removing tooltips or actions.
+Widget _toolbarButtonContent(
+    BuildContext context, Widget icon, String? label, Color fg, Color bg) {
+  final showLabel = label != null &&
+      _ToolbarLayoutScope.isHorizontalOf(context) &&
+      MediaQuery.sizeOf(context).width >= 880;
+  return AnimatedContainer(
+    duration: const Duration(milliseconds: 120),
+    constraints: const BoxConstraints(minWidth: _ToolbarTheme.buttonSize),
+    height: _ToolbarTheme.buttonSize,
+    padding:
+        showLabel ? const EdgeInsets.symmetric(horizontal: 7) : EdgeInsets.zero,
+    decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(_ToolbarTheme.iconRadius),
+        color: bg),
+    child: Row(
+        mainAxisSize: MainAxisSize.min,
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          icon,
+          if (showLabel) ...[
+            const SizedBox(width: 4),
+            ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 78),
+                child: Text(translate(label),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontSize: 12, fontWeight: FontWeight.w500, color: fg))),
+          ]
+        ]),
+  );
+}
+
 class _IconMenuButton extends StatefulWidget {
   final String? assetName;
   final Widget? icon;
   final String tooltip;
+  final String? label;
   final _ToolbarButtonTone tone;
   final VoidCallback? onPressed;
   const _IconMenuButton({
@@ -3436,6 +3473,7 @@ class _IconMenuButton extends StatefulWidget {
     this.assetName,
     this.icon,
     required this.tooltip,
+    this.label,
     this.tone = _ToolbarButtonTone.normal,
     required this.onPressed,
   }) : super(key: key);
@@ -3477,22 +3515,12 @@ class _IconMenuButtonState extends State<_IconMenuButton> {
         ),
       );
     }
-    final content = AnimatedContainer(
-      duration: const Duration(milliseconds: 120),
-      width: _ToolbarTheme.buttonSize,
-      height: _ToolbarTheme.buttonSize,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(_ToolbarTheme.iconRadius),
-        color: colors.bg,
-      ),
-      child: icon,
-    );
+    final content = _toolbarButtonContent(
+        context, icon, widget.label, colors.fg, colors.bg);
     final isHorizontal = _ToolbarLayoutScope.isHorizontalOf(context);
     final defaultHMargin = isHorizontal ? _ToolbarTheme.buttonAxisMargin : 0.0;
     final defaultVMargin = isHorizontal ? 0.0 : _ToolbarTheme.buttonAxisMargin;
     final button = SizedBox(
-      width: _ToolbarTheme.buttonSize,
       height: _ToolbarTheme.buttonSize,
       child: MenuItemButton(
         style: _ToolbarTheme.defaultMenuButtonStyle,
@@ -3521,6 +3549,7 @@ class _IconMenuButtonState extends State<_IconMenuButton> {
 
 class _IconSubmenuButton extends StatefulWidget {
   final String tooltip;
+  final String? label;
   final String svg;
   final _ToolbarButtonTone tone;
   final List<Widget> Function(_IconSubmenuButtonState state) menuChildrenGetter;
@@ -3530,6 +3559,7 @@ class _IconSubmenuButton extends StatefulWidget {
     Key? key,
     required this.svg,
     required this.tooltip,
+    this.label,
     this.tone = _ToolbarButtonTone.normal,
     required this.menuChildrenGetter,
     this.ffi,
@@ -3568,19 +3598,9 @@ class _IconSubmenuButtonState extends State<_IconSubmenuButton> {
         height: _ToolbarTheme.iconSize,
       ),
     );
-    final content = AnimatedContainer(
-      duration: const Duration(milliseconds: 120),
-      width: _ToolbarTheme.buttonSize,
-      height: _ToolbarTheme.buttonSize,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(_ToolbarTheme.iconRadius),
-        color: colors.bg,
-      ),
-      child: icon,
-    );
+    final content = _toolbarButtonContent(
+        context, icon, widget.label, colors.fg, colors.bg);
     final button = SizedBox(
-        width: _ToolbarTheme.buttonSize,
         height: _ToolbarTheme.buttonSize,
         child: SubmenuButton(
             menuStyle: _ToolbarTheme.defaultMenuStyle(context),

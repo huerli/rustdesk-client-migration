@@ -27,6 +27,13 @@ class GroupModel {
   String _session = '';
   bool _refreshAgain = false;
 
+  List<AccountPeer> get accountPeers {
+    if (peers.isEmpty || _session.isEmpty || _session != accountToken) {
+      return [];
+    }
+    return peers.whereType<AccountPeer>().toList();
+  }
+
   final Map<String, VoidCallback> _peerIdUpdateListeners = {};
 
   bool get emtpy => deviceGroups.isEmpty && users.isEmpty && peers.isEmpty;
@@ -42,14 +49,15 @@ class GroupModel {
 
   Future<void> pull({force = true, quiet = false}) async {
     if (bind.isDisableGroupPanel()) return;
-    if (isDesktop) {
+    if (isDesktop || isAndroid) {
       if (bind.isDisableAccount() || !gFFI.userModel.isLogin) return;
       final token = accountToken;
       if (token.isEmpty) return;
       if (_session != token) {
-        peers.clear();
-        deviceRevision = null;
         _session = token;
+        deviceRevision = null;
+        groupLoadError.value = '';
+        peers.clear();
       }
       if (groupLoading.value) {
         _refreshAgain = true;
@@ -67,7 +75,14 @@ class GroupModel {
         groupLoadError.value = '';
         _callbackPeerUpdate();
       } catch (e) {
-        if (_session == token) groupLoadError.value = '无法加载设备 · $e';
+        if (_session == token && accountToken == token) {
+          if (e is DeviceListDenied) {
+            deviceRevision = null;
+            peers.clear();
+            _callbackPeerUpdate();
+          }
+          groupLoadError.value = translate('Unable to load devices');
+        }
       } finally {
         groupLoading.value = false;
         if (_refreshAgain) {
@@ -348,7 +363,7 @@ class GroupModel {
   }
 
   Future<void> loadCache() async {
-    if (isDesktop) return;
+    if (isDesktop || isAndroid) return;
     try {
       if (_cacheLoadOnceFlag || groupLoading.value || initialized) return;
       _cacheLoadOnceFlag = true;

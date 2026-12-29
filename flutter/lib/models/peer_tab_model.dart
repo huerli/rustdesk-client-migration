@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
@@ -42,7 +43,9 @@ class PeerTabModel with ChangeNotifier {
     true,
     !isWeb && bind.mainGetLocalOption(key: "disable-discovery-panel") != "Y",
     false,
-    isDesktop && !bind.isDisableAccount() && !bind.isDisableGroupPanel(),
+    (isDesktop || isAndroid) &&
+        !bind.isDisableAccount() &&
+        !bind.isDisableGroupPanel(),
   ]);
   final List<bool> _isVisible = List.filled(maxTabCount, true, growable: false);
   List<bool> get isVisibleEnabled => () {
@@ -184,18 +187,23 @@ class PeerTabModel with ChangeNotifier {
     notifyListeners();
   }
 
-  // `notifyListeners()` will cause many rebuilds.
-  // So, we need to reduce the calls to "notifyListeners()" only when necessary.
-  // A better way is to use a new model.
-  setCurrentTabCachedPeers(List<Peer> peers) {
-    Future.delayed(Duration.zero, () {
-      final isPreEmpty = _currentTabCachedPeers.isEmpty;
+  // Multiple tab rebuilds can happen before a frame finishes. Only publish
+  // the latest selection source and notify when the toolbar state changes.
+  Timer? _cacheUpdate;
+  void setCurrentTabCachedPeers(List<Peer> peers) {
+    _cacheUpdate?.cancel();
+    _cacheUpdate = Timer(Duration.zero, () {
+      _cacheUpdate = null;
+      final wasEmpty = _currentTabCachedPeers.isEmpty;
       _currentTabCachedPeers = peers;
-      final isNowEmpty = _currentTabCachedPeers.isEmpty;
-      if (isPreEmpty != isNowEmpty) {
-        notifyListeners();
-      }
+      if (wasEmpty != peers.isEmpty) notifyListeners();
     });
+  }
+
+  @override
+  void dispose() {
+    _cacheUpdate?.cancel();
+    super.dispose();
   }
 
   selectAll() {

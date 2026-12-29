@@ -16,6 +16,8 @@ import 'package:get/get.dart';
 import 'package:provider/provider.dart';
 
 import '../../common.dart';
+import '../../common/formatter/id_formatter.dart';
+import '../../common/widgets/client_palette.dart';
 import '../../common/widgets/overlay.dart';
 import '../../common/widgets/dialog.dart';
 import '../../common/widgets/remote_input.dart';
@@ -91,6 +93,16 @@ class RemotePage extends StatefulWidget {
 class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   Timer? _timer;
   Timer? _orientationTimer;
+  Timer? _keyboardLayoutTimer;
+  bool _keyboardChanging = false;
+  final _androidViewportKey = GlobalKey();
+
+  Size? get _androidViewportSize {
+    final box = _androidViewportKey.currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.hasSize || !box.attached) return null;
+    return box.size;
+  }
+
   Timer? _orientationCheck;
   int _orientationRequest = 0;
   SessionOrientation _sessionOrientation = SessionOrientation.landscape;
@@ -194,6 +206,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   void dispose() {
     _timer?.cancel();
     _orientationTimer?.cancel();
+    _keyboardLayoutTimer?.cancel();
     _orientationCheck?.cancel();
     if (isAndroid) unawaited(_requestOrientation(SessionOrientation.system));
     _iosKeyboardWorkaroundTimer?.cancel();
@@ -289,7 +302,51 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
         ),
       );
 
+  @override
+  void didChangeMetrics() {
+    if (!mounted || !isAndroid) return;
+    if (View.of(context).viewInsets.bottom > 0) {
+      _keyboardChanging = true;
+      _keyboardLayoutTimer?.cancel();
+      _orientationTimer?.cancel();
+    } else if (_keyboardChanging) {
+      _restoreAndroidLayout();
+    }
+  }
+
+  // The last layout can precede the IME inset reaching zero. In that case
+  // LayoutBuilder may not run again, so read the laid-out canvas directly.
+  void _restoreAndroidLayout() {
+    _keyboardLayoutTimer?.cancel();
+    _keyboardLayoutTimer = Timer(const Duration(milliseconds: 280), () {
+      if (!mounted || View.of(context).viewInsets.bottom > 0) return;
+      _keyboardChanging = false;
+      final size = _androidViewportSize;
+      if (size == null || size.isEmpty || !size.isFinite) return;
+      final orientation = size.width > size.height
+          ? Orientation.landscape
+          : Orientation.portrait;
+      if (_currentOrientation != orientation ||
+          gFFI.canvasModel.androidViewport != size) {
+        _currentOrientation = orientation;
+        gFFI.dialogManager.resetMobileActionsOverlay(ffi: gFFI);
+      }
+      gFFI.canvasModel.androidViewport = size;
+      gFFI.canvasModel.updateViewStyle();
+    });
+  }
+
   void onSoftKeyboardChanged(bool visible) {
+    if (!mounted) return;
+    if (isAndroid) {
+      _keyboardChanging = true;
+      _orientationTimer?.cancel();
+      _keyboardLayoutTimer?.cancel();
+      // Floating keyboards can signal visibility without reserving space.
+      if (!visible || View.of(context).viewInsets.bottom == 0) {
+        _restoreAndroidLayout();
+      }
+    }
     if (!visible) {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual, overlays: []);
       // [pi.version.isNotEmpty] -> check ready or not, avoid login without soft-keyboard
@@ -513,55 +570,57 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
         clientClose(sessionId, gFFI, peerId: widget.id);
       },
       child: Scaffold(
-          // workaround for https://github.com/rustdesk/rustdesk/issues/3131
-          floatingActionButtonLocation: keyboardIsVisible
-              ? FABLocation(FloatingActionButtonLocation.endFloat, 0, -35)
-              : null,
-          floatingActionButton: !showActionButton
-              ? null
-              : FloatingActionButton(
-                  tooltip: translate(keyboardIsVisible || _showGestureHelp
-                      ? 'Close'
-                      : 'Show Toolbar'),
-                  mini: !keyboardIsVisible,
-                  child: Icon(
-                    (keyboardIsVisible || _showGestureHelp)
-                        ? Icons.expand_more
-                        : Icons.expand_less,
-                    color: Colors.white,
-                  ),
-                  backgroundColor: MyTheme.accent,
-                  onPressed: () {
-                    setState(() {
-                      if (keyboardIsVisible) {
-                        _showEdit = false;
-                        gFFI.invokeMethod("enable_soft_keyboard", false);
-                        _mobileFocusNode.unfocus();
-                        _physicalFocusNode.requestFocus();
-                      } else if (_showGestureHelp) {
-                        _showGestureHelp = false;
-                      } else {
-                        _showBar = !_showBar;
-                      }
-                    });
-                  }),
-          bottomNavigationBar: Obx(() => Stack(
-                alignment: Alignment.bottomCenter,
-                children: [
-                  gFFI.ffiModel.pi.isSet.isTrue &&
-                          gFFI.ffiModel.waitForFirstImage.isTrue
-                      ? emptyOverlay(MyTheme.canvasColor)
-                      : () {
-                          gFFI.ffiModel.tryShowAndroidActionsOverlay();
-                          return Offstage();
-                        }(),
-                  _bottomWidget(),
-                  gFFI.ffiModel.pi.isSet.isFalse
-                      ? emptyOverlay(MyTheme.canvasColor)
-                      : Offstage(),
-                ],
-              )),
-          body: Obx(
+        backgroundColor: isAndroid ? ClientPalette.session : null,
+        // workaround for https://github.com/rustdesk/rustdesk/issues/3131
+        floatingActionButtonLocation: keyboardIsVisible
+            ? FABLocation(FloatingActionButtonLocation.endFloat, 0, -35)
+            : null,
+        floatingActionButton: !showActionButton
+            ? null
+            : FloatingActionButton(
+                tooltip: translate(keyboardIsVisible || _showGestureHelp
+                    ? 'Close'
+                    : 'Show Toolbar'),
+                mini: !keyboardIsVisible,
+                child: Icon(
+                  (keyboardIsVisible || _showGestureHelp)
+                      ? Icons.expand_more
+                      : Icons.expand_less,
+                  color: Colors.white,
+                ),
+                backgroundColor: MyTheme.accent,
+                onPressed: () {
+                  setState(() {
+                    if (keyboardIsVisible) {
+                      _showEdit = false;
+                      gFFI.invokeMethod("enable_soft_keyboard", false);
+                      _mobileFocusNode.unfocus();
+                      _physicalFocusNode.requestFocus();
+                    } else if (_showGestureHelp) {
+                      _showGestureHelp = false;
+                    } else {
+                      _showBar = !_showBar;
+                    }
+                  });
+                }),
+        bottomNavigationBar: Obx(() => Stack(
+              alignment: Alignment.bottomCenter,
+              children: [
+                gFFI.ffiModel.pi.isSet.isTrue &&
+                        gFFI.ffiModel.waitForFirstImage.isTrue
+                    ? emptyOverlay(MyTheme.canvasColor)
+                    : () {
+                        gFFI.ffiModel.tryShowAndroidActionsOverlay();
+                        return Offstage();
+                      }(),
+                _bottomWidget(),
+                gFFI.ffiModel.pi.isSet.isFalse
+                    ? emptyOverlay(MyTheme.canvasColor)
+                    : Offstage(),
+              ],
+            )),
+        body: Stack(fit: StackFit.expand, children: [
+          Obx(
             () => getRawPointerAndKeyBody(Overlay(
               initialEntries: [
                 OverlayEntry(builder: (context) {
@@ -576,27 +635,33 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                                       ? Orientation.landscape
                                       : Orientation.portrait;
                               final viewport = bounds.biggest;
+                              final stable = !isAndroid ||
+                                  (View.of(ctx).viewInsets.bottom == 0 &&
+                                      viewport.isFinite &&
+                                      !viewport.isEmpty);
                               final resized = isAndroid &&
-                                  View.of(ctx).viewInsets.bottom == 0 &&
-                                  viewport.isFinite &&
-                                  !viewport.isEmpty &&
+                                  stable &&
+                                  !_keyboardChanging &&
                                   gFFI.canvasModel.androidViewport != viewport;
                               if (resized) {
                                 gFFI.canvasModel.androidViewport = viewport;
                               }
-                              if (_currentOrientation != orientation ||
-                                  resized) {
+                              if (stable &&
+                                  !_keyboardChanging &&
+                                  (_currentOrientation != orientation ||
+                                      resized)) {
                                 _currentOrientation = orientation;
                                 _orientationTimer?.cancel();
                                 _orientationTimer = Timer(
                                     const Duration(milliseconds: 200), () {
-                                  if (!mounted) return;
+                                  if (!mounted || _keyboardChanging) return;
                                   gFFI.dialogManager
                                       .resetMobileActionsOverlay(ffi: gFFI);
                                   gFFI.canvasModel.updateViewStyle();
                                 });
                               }
                               return Container(
+                                key: isAndroid ? _androidViewportKey : null,
                                 color: MyTheme.canvasColor,
                                 child: withKeyHelpTools(
                                     inputModel.isPhysicalMouse.value
@@ -612,7 +677,35 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                 })
               ],
             )),
-          )),
+          ),
+          if (isAndroid && _showBar && !_showGestureHelp && !keyboardIsVisible)
+            Obx(() {
+              final model = gFFI.ffiModel;
+              if (model.waitForFirstImage.isTrue || !model.pi.isSet.value) {
+                return const SizedBox.shrink();
+              }
+              return IgnorePointer(
+                  child: SafeArea(
+                      child: Align(
+                alignment: Alignment.topLeft,
+                child: Padding(
+                    padding: const EdgeInsets.all(10),
+                    child: FractionallySizedBox(
+                        widthFactor: .65,
+                        child: Align(
+                            alignment: AlignmentDirectional.topStart,
+                            heightFactor: 1,
+                            child: SessionLabel(
+                                [
+                                  if (model.pi.hostname.isNotEmpty)
+                                    model.pi.hostname,
+                                  formatID(widget.id)
+                                ].join('  '),
+                                connected: true)))),
+              )));
+            }),
+        ]),
+      ),
     );
   }
 
@@ -636,14 +729,30 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     );
   }
 
+  bool get _canChangeInputMode {
+    final model = gFFI.ffiModel;
+    return !model.viewOnly &&
+        model.keyboard &&
+        !model.isPeerAndroid &&
+        bind.mainGetBuildinOption(key: kOptionHideToolbarKeyboardSettings) !=
+            'Y';
+  }
+
+  void _chooseInputMode(bool touch) {
+    final model = gFFI.ffiModel;
+    if (!mounted ||
+        (isAndroid && !_canChangeInputMode) ||
+        model.touchMode == touch) return;
+    if (touch) gFFI.inputModel.setRelativeMouseMode(false);
+    model.toggleTouchMode();
+    bind.mainSetLocalOption(
+        key: kOptionTouchMode, value: model.touchMode ? 'Y' : 'N');
+  }
+
   Widget getBottomAppBar() {
     final ffiModel = Provider.of<FfiModel>(context);
     if (isAndroid) {
       final input = !ffiModel.viewOnly && ffiModel.keyboard;
-      final showMode = input &&
-          !ffiModel.isPeerAndroid &&
-          bind.mainGetBuildinOption(key: kOptionHideToolbarKeyboardSettings) !=
-              'Y';
       final showDisplay =
           bind.mainGetBuildinOption(key: kOptionHideToolbarDisplaySettings) !=
               'Y';
@@ -652,7 +761,9 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
         orientation: _sessionOrientation,
         onOrientation: _chooseOrientation,
         onKeyboard: input ? openKeyboard : null,
-        onMode: showMode ? () => setState(() => _showGestureHelp = true) : null,
+        onMode: _canChangeInputMode
+            ? () => _chooseInputMode(!ffiModel.touchMode)
+            : null,
         onMobileActions: input && ffiModel.isPeerAndroid
             ? () => gFFI.dialogManager.toggleMobileActionsOverlay(ffi: gFFI)
             : null,
@@ -662,16 +773,24 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                 showOptions(context, widget.id, gFFI.dialogManager);
               }
             : null,
-        onChat: () async {
-          final voice =
-              await gFFI.invokeMethod('get_value', 'KEY_IS_SUPPORT_VOICE_CALL');
-          if (!mounted) return;
-          if (voice == true) {
-            showChatOptions(widget.id);
-          } else {
-            onPressedTextChat(widget.id);
-          }
-        },
+        onFit: !showDisplay
+            ? null
+            : () async {
+                final current = sessionId;
+                await bind.sessionSetViewStyle(
+                    sessionId: current, value: kRemoteViewStyleAdaptive);
+                if (!mounted || sessionId != current) return;
+                final layout = _androidViewportSize;
+                if (!_keyboardChanging &&
+                    layout != null &&
+                    !layout.isEmpty &&
+                    layout.isFinite &&
+                    View.of(context).viewInsets.bottom == 0) {
+                  gFFI.canvasModel.androidViewport = layout;
+                }
+                await gFFI.canvasModel.updateViewStyle();
+                if (mounted && sessionId == current) gFFI.canvasModel.reset();
+              },
         onMore: () {
           setState(() => _showEdit = false);
           showActions(widget.id);
@@ -1010,6 +1129,16 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     final menus = toolbarControls(context, id, gFFI);
 
     final List<PopupMenuEntry<int>> more = [
+      if (isAndroid) ...[
+        if (bind.mainGetBuildinOption(key: kOptionHideToolbarDisplaySettings) !=
+            'Y')
+          PopupMenuItem<int>(value: -2, child: Text(translate('Display'))),
+        if (_canChangeInputMode)
+          PopupMenuItem<int>(
+              value: -3, child: Text(translate('Gestures and virtual mouse'))),
+        PopupMenuItem<int>(value: -1, child: Text(translate('Chat'))),
+        const PopupMenuDivider(),
+      ],
       ...mobileActionMenus
           .asMap()
           .entries
@@ -1028,7 +1157,20 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     if (more.isEmpty) return;
     final index = await _showToolbarMenu(more);
     if (!mounted || index == null) return;
-    if (index < mobileActionMenus.length) {
+    if (index == -3) {
+      if (_canChangeInputMode) setState(() => _showGestureHelp = true);
+    } else if (index == -2) {
+      showOptions(context, widget.id, gFFI.dialogManager);
+    } else if (index == -1) {
+      final voice =
+          await gFFI.invokeMethod('get_value', 'KEY_IS_SUPPORT_VOICE_CALL');
+      if (!mounted) return;
+      if (voice == true) {
+        showChatOptions(widget.id);
+      } else {
+        onPressedTextChat(widget.id);
+      }
+    } else if (index < mobileActionMenus.length) {
       mobileActionMenus[index].onPressed?.call();
     } else if (index < mobileActionMenus.length + menus.length) {
       menus[index - mobileActionMenus.length].onPressed?.call();
@@ -1122,12 +1264,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
             padding: EdgeInsets.symmetric(vertical: 10),
             child: GestureHelp(
               touchMode: gFFI.ffiModel.touchMode,
-              onTouchModeChange: (t) {
-                if (t == gFFI.ffiModel.touchMode) return;
-                gFFI.ffiModel.toggleTouchMode();
-                final v = gFFI.ffiModel.touchMode ? 'Y' : 'N';
-                bind.mainSetLocalOption(key: kOptionTouchMode, value: v);
-              },
+              onTouchModeChange: _chooseInputMode,
               virtualMouseMode: gFFI.ffiModel.virtualMouseMode,
               inputModel: gFFI.inputModel,
             )));
