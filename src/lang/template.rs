@@ -1135,5 +1135,14 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("High quality", ""),
         ("Fast", ""),
         ("View only", ""),
+        ("Shortcuts", ""),
+        ("Quick shortcuts", ""),
+        ("Customize shortcuts", ""),
+        ("Add custom shortcut", ""),
+        ("Touchpad pointer speed", ""),
+        ("Allow edge margin when zoomed", ""),
+        ("Auto-dim collapsed toolbar handle", ""),
+        ("Remote touch controls", ""),
+        ("Reset to default", ""),
     ].iter().cloned().collect();
 }

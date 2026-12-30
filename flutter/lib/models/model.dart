@@ -40,6 +40,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:vector_math/vector_math.dart' show Vector2;
 
 import '../common.dart';
+import '../mobile/widgets/android_remote_controls.dart';
 import '../utils/image.dart' as img;
 import '../common/widgets/dialog.dart';
 import '../common/widgets/connection_log.dart';
@@ -2115,7 +2116,12 @@ class ImageModel with ChangeNotifier {
     final size = parent.target!.canvasModel.getSize();
     final xscale = size.width / _image!.width;
     final yscale = size.height / _image!.height;
-    return max(1.5, max(xscale, yscale));
+    final base = max(1.5, max(xscale, yscale));
+    if (isAndroid) {
+      final fit = min(xscale, yscale);
+      return max(base, fit * 16.0);
+    }
+    return base;
   }
 
   // mobile only
@@ -2808,9 +2814,41 @@ class CanvasModel with ChangeNotifier {
     notifyListeners();
   }
 
+  void _clampAndroidPan() {
+    if (!isAndroid) return;
+    AndroidRemotePrefs.ensureLoaded();
+    final w = getDisplayWidth();
+    final h = getDisplayHeight();
+    if (w <= 0 || h <= 0 || _size.width <= 0 || _size.height <= 0) return;
+    final imgW = w * _scale;
+    final imgH = h * _scale;
+    if (AndroidRemotePrefs.canvasOverscroll.value) {
+      final marginX = _size.width * 0.48;
+      final marginY = _size.height * 0.48;
+      final minX = _size.width - imgW - marginX;
+      final maxX = marginX;
+      final minY = _size.height - imgH - marginY;
+      final maxY = marginY;
+      _x = _x.clamp(min(minX, maxX), max(minX, maxX)).toDouble();
+      _y = _y.clamp(min(minY, maxY), max(minY, maxY)).toDouble();
+    } else {
+      if (imgW <= _size.width) {
+        _x = (_size.width - imgW) / 2;
+      } else {
+        _x = _x.clamp(_size.width - imgW, 0.0).toDouble();
+      }
+      if (imgH <= _size.height) {
+        _y = (_size.height - imgH) / 2;
+      } else {
+        _y = _y.clamp(_size.height - imgH, 0.0).toDouble();
+      }
+    }
+  }
+
   panX(double dx) {
     _x += dx;
     if (isMobile) {
+      _clampAndroidPan();
       isMobileCanvasChanged = true;
     }
     notifyListeners();
@@ -2828,6 +2866,7 @@ class CanvasModel with ChangeNotifier {
   panY(double dy) {
     _y += dy;
     if (isMobile) {
+      _clampAndroidPan();
       isMobileCanvasChanged = true;
     }
     notifyListeners();
@@ -2850,6 +2889,7 @@ class CanvasModel with ChangeNotifier {
     // _y_2 = focalPoint.dy - adjust - (focalPoint.dy - _y_1 - adjust) / s1 * s2
     _y = focalPoint.dy - adjust - (focalPoint.dy - _y - adjust) / s * _scale;
     if (isMobile) {
+      _clampAndroidPan();
       isMobileCanvasChanged = true;
     }
     notifyListeners();
@@ -3466,8 +3506,10 @@ class CursorModel with ChangeNotifier {
       await _handleTouchMode(delta, localPosition);
       return;
     }
-    double dx = delta.dx;
-    double dy = delta.dy;
+    if (isAndroid) AndroidRemotePrefs.ensureLoaded();
+    final speed = isAndroid ? AndroidRemotePrefs.touchpadSpeed.value : 1.0;
+    double dx = delta.dx * speed;
+    double dy = delta.dy * speed;
     if (parent.target?.imageModel.image == null) return;
     final scale = parent.target?.canvasModel.scale ?? 1.0;
     dx /= scale;

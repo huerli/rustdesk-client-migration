@@ -1135,5 +1135,14 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("High quality", "高畫質"),
         ("Fast", "流暢"),
         ("View only", "僅檢視"),
+        ("Shortcuts", "快捷"),
+        ("Quick shortcuts", "快捷組合鍵"),
+        ("Customize shortcuts", "自訂快捷組合鍵"),
+        ("Add custom shortcut", "新增自訂組合鍵"),
+        ("Touchpad pointer speed", "觸控板指標靈敏度"),
+        ("Allow edge margin when zoomed", "放大後允許邊緣留白平移"),
+        ("Auto-dim collapsed toolbar handle", "貼邊把手閒置自動半透明"),
+        ("Remote touch controls", "遠端觸控與快捷列"),
+        ("Reset to default", "重設為預設值"),
     ].iter().cloned().collect();
 }

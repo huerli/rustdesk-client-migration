@@ -9,6 +9,7 @@ import '../../common/widgets/client_palette.dart';
 import '../../common/widgets/toolbar.dart';
 import '../../consts.dart';
 import '../../models/model.dart';
+import 'android_remote_controls.dart';
 import 'android_session_menu.dart';
 import 'custom_scale_widget.dart';
 import 'dialog.dart';
@@ -357,6 +358,7 @@ class _SessionGestureSettingsState extends State<SessionGestureSettings> {
       ('Two-Finger Move', 'Canvas Move'),
       ('Pinch to Zoom', 'Canvas Zoom'),
     ];
+    if (isAndroid) AndroidRemotePrefs.ensureLoaded();
     return Column(mainAxisSize: MainAxisSize.min, children: [
       SessionMenuGroup(minWidth: 110, children: [
         for (final value in [false, true])
@@ -371,6 +373,38 @@ class _SessionGestureSettingsState extends State<SessionGestureSettings> {
             child: Text(translate(value ? 'Touch mode' : 'Mouse mode')),
           ),
       ]),
+      if (isAndroid) ...[
+        const SizedBox(height: 8),
+        const AndroidTouchpadSpeedControl(compact: true),
+        const SizedBox(height: 4),
+        ValueListenableBuilder<bool>(
+          valueListenable: AndroidRemotePrefs.canvasOverscroll,
+          builder: (context, overscroll, _) => _optionSwitch(
+            Text(translate('Allow edge margin when zoomed')),
+            overscroll,
+            (v) {
+              AndroidRemotePrefs.setCanvasOverscroll(v);
+              widget.ffi.canvasModel.panX(0);
+            },
+          ),
+        ),
+        ListenableBuilder(
+          listenable: widget.ffi.canvasModel,
+          builder: (context, _) => _optionSwitch(
+            Text(translate('Lock canvas')),
+            widget.ffi.canvasModel.locked,
+            (v) => widget.ffi.canvasModel.setLocked(v),
+          ),
+        ),
+        ValueListenableBuilder<bool>(
+          valueListenable: AndroidRemotePrefs.edgeHandleAutoDim,
+          builder: (context, autoDim, _) => _optionSwitch(
+            Text(translate('Auto-dim collapsed toolbar handle')),
+            autoDim,
+            AndroidRemotePrefs.setEdgeHandleAutoDim,
+          ),
+        ),
+      ],
       _optionSwitch(
           Text(translate('Show virtual mouse')),
           mouse.showVirtualMouse,

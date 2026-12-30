@@ -225,31 +225,8 @@ class _PeerCardState extends State<_PeerCard>
     });
   }
 
-  Widget _favorite(Peer peer, {bool compact = false}) {
-    final p = ClientPalette.of(context);
-    final selected = context.select<PeerFavorites?, bool>(
-      (favorites) => favorites?.contains(peer.id) ?? false,
-    );
-    if (!selected && isLocalPeerId(peer.id)) return const SizedBox.shrink();
-    final extent = compact ? 27.0 : 44.0;
-    return SizedBox.square(
-      dimension: extent,
-      child: IconButton(
-        padding: EdgeInsets.zero,
-        constraints: const BoxConstraints(),
-        tooltip:
-            translate(selected ? 'Remove from Favorites' : 'Add to Favorites'),
-        iconSize: compact ? 16 : 21,
-        color: selected ? p.warningFg : p.muted,
-        icon: Icon(selected ? Icons.star_rounded : Icons.star_outline_rounded),
-        onPressed: () => PeerFavorites.update([peer.id], null),
-      ),
-    );
-  }
-
   Widget _androidRow(Peer peer) {
     final p = ClientPalette.of(context);
-    final multi = context.watch<PeerTabModel>().multiSelectionMode;
     final active = peer.online;
     final status = active ? p.successFg : p.muted;
     final self = isLocalPeerId(peer.id);
@@ -322,7 +299,6 @@ class _PeerCardState extends State<_PeerCard>
                     style: TextStyle(fontSize: 12, color: p.muted)),
             ],
           )),
-          if (!multi) _favorite(peer),
           checkBoxOrActionMorePortrait(peer),
         ]),
       ),
@@ -1061,8 +1037,6 @@ class _PeerCardState extends State<_PeerCard>
                 ],
                 const SizedBox(width: 4),
               ],
-              if (w >= 258 && !context.watch<PeerTabModel>().multiSelectionMode)
-                _favorite(peer, compact: true),
               checkBoxOrActionMoreLandscape(peer, isTile: true),
             ],
           );
@@ -1198,8 +1172,6 @@ class _PeerCardState extends State<_PeerCard>
                       ]),
                 ),
               ),
-              if (!multiple && bounds.maxWidth >= 122)
-                _favorite(peer, compact: true),
               checkBoxOrActionMoreLandscape(peer, isTile: false),
             ]),
             Expanded(
@@ -2116,7 +2088,6 @@ class RecentPeerCard extends BasePeerCard {
   @override
   Future<List<MenuEntryBase<String>>> _buildMenuItems(
       BuildContext context) async {
-    final List favs = (await bind.mainGetFav()).toList();
     final isSelf = isLocalPeerId(peer.id);
 
     final menuItems = await _buildConnectionMenuItems(context);
@@ -2131,14 +2102,6 @@ class RecentPeerCard extends BasePeerCard {
     }
     if (await bind.mainPeerHasPassword(id: peer.id)) {
       menuItems.add(_unrememberPasswordAction(peer.id));
-    }
-
-    if (!favs.contains(peer.id)) {
-      if (!isSelf) {
-        menuItems.add(_addFavAction(peer.id));
-      }
-    } else {
-      menuItems.add(_rmFavAction(peer.id, () async {}));
     }
 
     menuItems.add(MenuEntryDivider());
@@ -2199,7 +2162,6 @@ class DiscoveredPeerCard extends BasePeerCard {
   @override
   Future<List<MenuEntryBase<String>>> _buildMenuItems(
       BuildContext context) async {
-    final List favs = (await bind.mainGetFav()).toList();
     final isSelf = isLocalPeerId(peer.id);
 
     final menuItems = await _buildConnectionMenuItems(context);
@@ -2251,14 +2213,6 @@ class DiscoveredPeerCard extends BasePeerCard {
     }
     if (isWindows && !isSelf) {
       menuItems.add(_createShortCutAction(peer.id));
-    }
-
-    if (!favs.contains(peer.id)) {
-      if (!isSelf) {
-        menuItems.add(_addFavAction(peer.id));
-      }
-    } else {
-      menuItems.add(_rmFavAction(peer.id, () async {}));
     }
 
     menuItems.add(MenuEntryDivider());
@@ -2435,7 +2389,6 @@ class AccountPeerCard extends BasePeerCard {
       BuildContext context) async {
     final device = peer as AccountPeer;
     final isSelf = isLocalPeerId(device.id);
-    final favorites = await bind.mainGetFav();
     if (!context.mounted) return [];
     final windows = device.platform == kPeerPlatformWindows;
     final items = isSelf
@@ -2472,11 +2425,9 @@ class AccountPeerCard extends BasePeerCard {
         );
     final hasManage = isDesktop && device.mine;
     final showShortcut = isWindows && !isSelf;
-    final isFav = favorites.contains(device.id);
-    final showFav = !isSelf || isFav;
     final menu = <MenuEntryBase<String>>[
       ...items,
-      if (items.isNotEmpty && (hasManage || showShortcut || showFav))
+      if (items.isNotEmpty && (hasManage || showShortcut))
         MenuEntryDivider<String>(),
       if (hasManage) ...[
         manage('修改别名与标签', Icons.sell_outlined,
@@ -2486,13 +2437,9 @@ class AccountPeerCard extends BasePeerCard {
         manage('远程解绑', Icons.link_off_rounded,
             () => unbindAccountDevice(context, device),
             destructive: true),
-        if (showShortcut || showFav) MenuEntryDivider<String>(),
+        if (showShortcut) MenuEntryDivider<String>(),
       ],
       if (showShortcut) _createShortCutAction(device.id),
-      if (showFav)
-        isFav
-            ? _rmFavAction(device.id, () async {})
-            : _addFavAction(device.id),
     ];
     if (menu.isEmpty) {
       menu.add(manage('复制设备 ID', Icons.copy_rounded, () async {

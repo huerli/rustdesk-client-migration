@@ -8,6 +8,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/consts.dart';
+import 'package:flutter_hbb/mobile/widgets/android_remote_controls.dart';
 import 'package:flutter_hbb/models/model.dart';
 import 'package:flutter_hbb/models/input_model.dart';
 
@@ -440,7 +441,10 @@ class _RawTouchGestureDetectorRegionState
     }
     // In relative mouse mode, send delta directly without position tracking.
     if (inputModel.relativeMouseMode.value) {
-      await inputModel.sendMobileRelativeMouseMove(d.delta.dx, d.delta.dy);
+      if (isAndroid) AndroidRemotePrefs.ensureLoaded();
+      final speed = isAndroid ? AndroidRemotePrefs.touchpadSpeed.value : 1.0;
+      await inputModel.sendMobileRelativeMouseMove(
+          d.delta.dx * speed, d.delta.dy * speed);
     } else {
       await ffi.cursorModel.updatePan(d.delta, d.localPosition, handleTouch);
     }

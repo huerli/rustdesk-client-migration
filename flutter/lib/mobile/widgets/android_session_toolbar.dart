@@ -122,6 +122,8 @@ class AndroidSessionToolbar extends StatelessWidget {
     required this.orientation,
     required this.onOrientation,
     required this.onKeyboard,
+    this.quickShortcutsOpen = false,
+    this.onQuickShortcuts,
     required this.onMode,
     required this.onMobileActions,
     required this.onDisplay,
@@ -135,6 +137,8 @@ class AndroidSessionToolbar extends StatelessWidget {
   final SessionOrientation orientation;
   final VoidCallback onOrientation;
   final VoidCallback? onKeyboard;
+  final bool quickShortcutsOpen;
+  final VoidCallback? onQuickShortcuts;
   final VoidCallback? onMode;
   final VoidCallback? onMobileActions;
   final VoidCallback? onDisplay;
@@ -197,6 +201,9 @@ class AndroidSessionToolbar extends StatelessWidget {
     final actions = [
       if (onKeyboard != null)
         action(Icons.keyboard_outlined, 'Keyboard', onKeyboard),
+      if (onQuickShortcuts != null)
+        action(Icons.bolt_rounded, 'Shortcuts', onQuickShortcuts,
+            active: quickShortcutsOpen, hint: translate('Quick shortcuts')),
       if (onMode != null)
         action(touchMode ? Icons.touch_app_outlined : Icons.mouse_outlined,
             touchMode ? 'Touch' : 'Mouse', onMode,

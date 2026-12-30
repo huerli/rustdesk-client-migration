@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common/shared_state.dart';
 import 'package:flutter_hbb/common/widgets/toolbar.dart';
 import 'package:flutter_hbb/consts.dart';
+import 'package:flutter_hbb/mobile/widgets/android_remote_controls.dart';
 import 'package:flutter_hbb/mobile/widgets/android_remote_keyboard.dart';
 import 'package:flutter_hbb/mobile/widgets/android_session_actions.dart';
 import 'package:flutter_hbb/mobile/widgets/android_session_toolbar.dart';
@@ -109,6 +110,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   int _orientationRequest = 0;
   SessionOrientation _sessionOrientation = SessionOrientation.landscape;
   bool _showBar = !isWebDesktop;
+  bool _showQuickShortcuts = false;
   bool _showGestureHelp = false;
   bool _showQwerty = false;
   bool _restoreActions = false;
@@ -143,7 +145,10 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
-    if (isAndroid) unawaited(_setOrientation(_sessionOrientation));
+    if (isAndroid) {
+      AndroidRemotePrefs.ensureLoaded();
+      unawaited(_setOrientation(_sessionOrientation));
+    }
     gFFI.ffiModel.updateEventListener(sessionId, widget.id);
     gFFI.start(
       widget.id,
@@ -581,12 +586,26 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   }
 
   void _sendPanelKey(RemoteKeyStroke stroke) {
-    if (!_showQwerty || !_canType || !inputModel.keyboardInputAllowed ||
+    if (!_showQwerty) return;
+    _sendRemoteKeyStroke(stroke);
+  }
+
+  void _sendRemoteKeyStroke(RemoteKeyStroke stroke) {
+    if (!_canType || !inputModel.keyboardInputAllowed ||
         gFFI.chatModel.softKeyboardRequested.value ||
         ModalRoute.of(context)?.isCurrent != true ||
         WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
     inputModel.inputPanelKey(stroke.name, alt: stroke.alt, ctrl: stroke.ctrl,
         shift: stroke.shift, command: stroke.command);
+  }
+
+  void _sendQuickShortcut(RemoteKeyStroke stroke, String label) {
+    if (!_canType || !inputModel.keyboardInputAllowed ||
+        gFFI.chatModel.softKeyboardRequested.value ||
+        ModalRoute.of(context)?.isCurrent != true ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
+    _sendRemoteKeyStroke(stroke);
+    showToast(label);
   }
 
   void openKeyboard() {
@@ -650,7 +669,14 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     // A physical or floating IME can be active with zero bottom inset.
     final keyboardIsVisible =
         _showEdit && (isAndroid || keyboardVisibilityController.isVisible);
-    final showActionButton = !_showQwerty && !(isAndroid && keyboardIsVisible) &&
+    final showAndroidEdgeHandle = isAndroid &&
+        !_showBar &&
+        !_showQwerty &&
+        !keyboardIsVisible &&
+        !_showGestureHelp;
+    final showActionButton = !showAndroidEdgeHandle &&
+        !_showQwerty &&
+        !(isAndroid && keyboardIsVisible) &&
         (!_showBar || keyboardIsVisible || _showGestureHelp);
 
     return PopScope(
@@ -790,6 +816,10 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                 }),
             )),
           ),
+          if (showAndroidEdgeHandle)
+            AndroidEdgeToolbarHandle(
+              onExpand: () => setState(() => _showBar = true),
+            ),
           if (isAndroid && _showBar && !_showGestureHelp && !keyboardIsVisible && !_showQwerty)
             Obx(() {
               final model = gFFI.ffiModel;
@@ -865,14 +895,20 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     final ffiModel = Provider.of<FfiModel>(context);
     if (isAndroid) {
       final input = !ffiModel.viewOnly && ffiModel.keyboard;
+      final canQuickShortcut = input && !ffiModel.isPeerAndroid;
       final showDisplay =
           bind.mainGetBuildinOption(key: kOptionHideToolbarDisplaySettings) !=
               'Y';
-      return AndroidSessionToolbar(
+      final isMacPeer = ffiModel.pi.platform == kPeerPlatformMacOS;
+      final toolbar = AndroidSessionToolbar(
         touchMode: ffiModel.touchMode,
         orientation: _sessionOrientation,
         onOrientation: _chooseOrientation,
         onKeyboard: input ? openKeyboard : null,
+        quickShortcutsOpen: _showQuickShortcuts && canQuickShortcut,
+        onQuickShortcuts: canQuickShortcut
+            ? () => setState(() => _showQuickShortcuts = !_showQuickShortcuts)
+            : null,
         onMode: _canChangeInputMode
             ? () => _chooseInputMode(!ffiModel.touchMode)
             : null,
@@ -911,6 +947,22 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
             ? null
             : () => setState(() => _showBar = false),
         onDisconnect: () => clientClose(sessionId, gFFI, peerId: widget.id),
+      );
+      if (!_showQuickShortcuts || !canQuickShortcut) return toolbar;
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          AndroidQuickShortcutStrip(
+            mac: isMacPeer,
+            onSend: _sendQuickShortcut,
+            onEdit: () => showAndroidQuickShortcutEditor(
+              context,
+              mac: isMacPeer,
+            ),
+            onClose: () => setState(() => _showQuickShortcuts = false),
+          ),
+          toolbar,
+        ],
       );
     }
     return BottomAppBar(

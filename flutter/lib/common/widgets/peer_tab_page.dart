@@ -28,7 +28,6 @@ enum _DesktopWorkspaceTab {
   group,
   lan,
   recent,
-  fav,
 }
 
 class PeerTabPage extends StatefulWidget {
@@ -93,7 +92,6 @@ class _PeerTabPageState extends State<PeerTabPage>
       if (gFFI.peerTabModel.isEnabled[PeerTabIndex.lan.index]) {
         bind.mainLoadLanPeers();
       }
-      bind.mainLoadFavPeers();
       bind.mainLoadRecentPeers();
       gFFI.recentPeersModel.addListener(_onOverviewRecentUpdated);
     }
@@ -163,7 +161,6 @@ class _PeerTabPageState extends State<PeerTabPage>
       if (gFFI.peerTabModel.isEnabled[PeerTabIndex.lan.index]) {
         bind.mainLoadLanPeers();
       }
-      bind.mainLoadFavPeers();
       bind.mainLoadRecentPeers();
     } else if (tab == _DesktopWorkspaceTab.lan) {
       handleTabSelection(PeerTabIndex.lan.index);
@@ -171,16 +168,11 @@ class _PeerTabPageState extends State<PeerTabPage>
       handleTabSelection(PeerTabIndex.group.index);
     } else if (tab == _DesktopWorkspaceTab.recent) {
       handleTabSelection(PeerTabIndex.recent.index);
-    } else if (tab == _DesktopWorkspaceTab.fav) {
-      handleTabSelection(PeerTabIndex.fav.index);
     }
   }
 
   @override
-  Widget build(BuildContext context) => ChangeNotifierProvider(
-        create: (_) => PeerFavorites(),
-        child: _buildWorkspace(context),
-      );
+  Widget build(BuildContext context) => _buildWorkspace(context);
 
   Widget _buildWorkspace(BuildContext context) {
     if (isAndroid) return _androidWorkspace(context);
@@ -374,7 +366,6 @@ class _PeerTabPageState extends State<PeerTabPage>
               gFFI.lanPeersModel,
               gFFI.recentPeersModel,
               if (showAccount) gFFI.groupModel.peersModel,
-              gFFI.favoritePeersModel
             ]),
             builder: (context, _) => Obx(() {
               final loggedIn = gFFI.userModel.userName.isNotEmpty;
@@ -407,7 +398,6 @@ class _PeerTabPageState extends State<PeerTabPage>
                   _DesktopWorkspaceTab.group: account.length,
                 if (showLan) _DesktopWorkspaceTab.lan: lan.length,
                 _DesktopWorkspaceTab.recent: recent.length,
-                _DesktopWorkspaceTab.fav: gFFI.favoritePeersModel.peers.length,
               };
               final child = overview
                   ? _buildDesktopOverview(
@@ -419,8 +409,7 @@ class _PeerTabPageState extends State<PeerTabPage>
                   : entries[switch (_desktopTab) {
                       _DesktopWorkspaceTab.group => PeerTabIndex.group.index,
                       _DesktopWorkspaceTab.lan => PeerTabIndex.lan.index,
-                      _DesktopWorkspaceTab.recent => PeerTabIndex.recent.index,
-                      _ => PeerTabIndex.fav.index,
+                      _ => PeerTabIndex.recent.index,
                     }]
                       .widget;
               return Column(
@@ -580,7 +569,6 @@ class _PeerTabPageState extends State<PeerTabPage>
                   tab(_DesktopWorkspaceTab.group, 'Account devices'),
                 if (showLan) tab(_DesktopWorkspaceTab.lan, 'Discovered'),
                 tab(_DesktopWorkspaceTab.recent, 'Recent sessions'),
-                tab(_DesktopWorkspaceTab.fav, 'Favorites'),
               ]),
             ),
           ),
@@ -1100,7 +1088,6 @@ class _PeerTabPageState extends State<PeerTabPage>
           child: Row(
             children: [
               deleteSelection(),
-              addSelectionToFav(),
             ],
           ),
         ),
@@ -1157,27 +1144,6 @@ class _PeerTabPageState extends State<PeerTabPage>
           deleteConfirmDialog(onSubmit, translate('Delete'));
         },
         child: Icon(Icons.delete, color: Colors.red));
-  }
-
-  Widget addSelectionToFav() {
-    final model = Provider.of<PeerTabModel>(context);
-    return Offstage(
-      offstage:
-          model.currentTab != PeerTabIndex.recent.index, // show based on recent
-      child: _hoverAction(
-        context: context,
-        toolTip: translate('Add to Favorites'),
-        onTap: () async {
-          final peers = model.selectedPeers;
-          final ok = await PeerFavorites.update(
-              peers.map((p) => p.id), true);
-          if (!ok) return;
-          model.setMultiSelectionMode(false);
-          showToast(translate('Successful'));
-        },
-        child: Icon(PeerTabModel.icons[PeerTabIndex.fav.index]),
-      ).marginOnly(left: !(isDesktop || isWebDesktop) ? 11 : 6),
-    );
   }
 
   Widget selectionCount(int count) {

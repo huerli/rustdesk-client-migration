@@ -23,6 +23,8 @@ import '../widgets/android_update.dart';
 import '../widgets/deploy_dialog.dart';
 import '../../models/shortcut_model.dart';
 import '../widgets/dialog.dart';
+import '../widgets/android_remote_controls.dart';
+import '../widgets/android_session_menu.dart';
 import 'home_page.dart';
 import 'mobile_keyboard_shortcuts_page.dart';
 import 'scan_page.dart';
@@ -956,6 +958,79 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
                   showThemeSettings(gFFI.dialogManager);
                 },
               ),
+              if (isAndroid && !incomingOnly)
+                SettingsTile.navigation(
+                  leading: const Icon(Icons.touch_app_outlined),
+                  title: Text(translate('Remote touch controls')),
+                  description: ValueListenableBuilder<double>(
+                    valueListenable: AndroidRemotePrefs.touchpadSpeed,
+                    builder: (_, speed, __) => Text(
+                        '${translate('Touchpad pointer speed')} ${AndroidRemotePrefs.formatSpeed(speed)}'),
+                  ),
+                  trailing: const Icon(Icons.arrow_forward_ios),
+                  onPressed: (context) {
+                    AndroidRemotePrefs.ensureLoaded();
+                    showDialog<void>(
+                      context: context,
+                      builder: (ctx) => AndroidSessionMenu(
+                        title: translate('Remote touch controls'),
+                        session: false,
+                        children: [
+                          const SizedBox(height: 4),
+                          const AndroidTouchpadSpeedControl(compact: true),
+                          const SizedBox(height: 4),
+                          ValueListenableBuilder<bool>(
+                            valueListenable:
+                                AndroidRemotePrefs.canvasOverscroll,
+                            builder: (_, overscroll, __) =>
+                                SwitchListTile.adaptive(
+                              contentPadding:
+                                  const EdgeInsetsDirectional.only(
+                                      start: 7, end: 4),
+                              visualDensity: VisualDensity.compact,
+                              dense: true,
+                              title: Text(
+                                translate('Allow edge margin when zoomed'),
+                                style: const TextStyle(fontSize: 13),
+                              ),
+                              value: overscroll,
+                              onChanged: AndroidRemotePrefs.setCanvasOverscroll,
+                            ),
+                          ),
+                          ValueListenableBuilder<bool>(
+                            valueListenable:
+                                AndroidRemotePrefs.edgeHandleAutoDim,
+                            builder: (_, autoDim, __) =>
+                                SwitchListTile.adaptive(
+                              contentPadding:
+                                  const EdgeInsetsDirectional.only(
+                                      start: 7, end: 4),
+                              visualDensity: VisualDensity.compact,
+                              dense: true,
+                              title: Text(
+                                translate('Auto-dim collapsed toolbar handle'),
+                                style: const TextStyle(fontSize: 13),
+                              ),
+                              value: autoDim,
+                              onChanged:
+                                  AndroidRemotePrefs.setEdgeHandleAutoDim,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          SessionMenuButton(
+                            icon: Icons.bolt_rounded,
+                            suffix:
+                                const Icon(Icons.chevron_right_rounded, size: 18),
+                            onPressed: () => showAndroidQuickShortcutEditor(
+                                ctx,
+                                mac: false),
+                            child: Text(translate('Customize shortcuts')),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
               if (!disabledSettings)
                 SettingsTile.navigation(
                   leading: Icon(Icons.keyboard_outlined),
