@@ -220,21 +220,13 @@ class _SessionDisplaySettingsState extends State<SessionDisplaySettings> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (_scales.isNotEmpty) _choices(_scales, _scale, (v) => _scale = v),
-        if (_remote && _scale == kRemoteViewStyleCustom)
-          MobileCustomScaleControls(ffi: ffi),
-        if (widget.quality != null) widget.quality!,
-        if (_codecs.isNotEmpty) ...[
-          label('Codec'),
-          _choices(_codecs, _codec, (v) => _codec = v),
-        ],
         if (pi.displays.length > 1 &&
             pi.currentDisplay != kAllDisplayValue &&
             (!_remote ||
                 privacy.value.isEmpty ||
                 allowDisplaySwitchInPrivacyMode(pi, privacy.value))) ...[
           label('Switch display'),
-          SessionMenuGroup(columns: 5, minWidth: 48, children: [
+          SessionMenuGroup(columns: pi.displays.length <= 3 ? pi.displays.length : 4, minWidth: 72, children: [
             for (var i = 0; i < pi.displays.length; i++)
               SessionMenuButton(
                 tile: true,
@@ -251,9 +243,32 @@ class _SessionDisplaySettingsState extends State<SessionDisplaySettings> {
                     }
                   });
                 },
-                child: Text((i + 1).toString()),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('${translate('Display')} ${i + 1}'),
+                    if (pi.displays[i].width > 0 && pi.displays[i].height > 0)
+                      Text(
+                        '${pi.displays[i].width}×${pi.displays[i].height}',
+                        style: TextStyle(
+                          fontSize: 10,
+                          color: p.muted,
+                          fontFamily: 'monospace',
+                        ),
+                      ),
+                  ],
+                ),
               ),
           ]),
+          const SizedBox(height: 6),
+        ],
+        if (_scales.isNotEmpty) _choices(_scales, _scale, (v) => _scale = v),
+        if (_remote && _scale == kRemoteViewStyleCustom)
+          MobileCustomScaleControls(ffi: ffi),
+        if (widget.quality != null) widget.quality!,
+        if (_codecs.isNotEmpty) ...[
+          label('Codec'),
+          _choices(_codecs, _codec, (v) => _codec = v),
         ],
         for (final item in widget.extraActions?.call() ?? <TTextMenu>[])
           SessionMenuButton(
@@ -265,6 +280,15 @@ class _SessionDisplaySettingsState extends State<SessionDisplaySettings> {
             child: item.child,
           ),
         Divider(color: p.border),
+        if (_remote)
+          ValueListenableBuilder<bool>(
+            valueListenable: AndroidRemotePrefs.showSessionHud,
+            builder: (context, showHud, _) => _optionSwitch(
+              Text(translate('Show connection status')),
+              showHud,
+              (v) => AndroidRemotePrefs.setShowSessionHud(v),
+            ),
+          ),
         for (final item in _toggles)
           if (item.actionId == kShortcutActionToggleShowRemoteCursor)
             Obx(() {

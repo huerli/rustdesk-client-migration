@@ -124,6 +124,10 @@ class AndroidSessionToolbar extends StatelessWidget {
     required this.onKeyboard,
     this.quickShortcutsOpen = false,
     this.onQuickShortcuts,
+    this.displayCount = 1,
+    this.currentDisplay = 0,
+    this.onSwitchDisplay,
+    this.onLongPressSwitchDisplay,
     required this.onMode,
     required this.onMobileActions,
     required this.onDisplay,
@@ -139,6 +143,10 @@ class AndroidSessionToolbar extends StatelessWidget {
   final VoidCallback? onKeyboard;
   final bool quickShortcutsOpen;
   final VoidCallback? onQuickShortcuts;
+  final int displayCount;
+  final int currentDisplay;
+  final VoidCallback? onSwitchDisplay;
+  final VoidCallback? onLongPressSwitchDisplay;
   final VoidCallback? onMode;
   final VoidCallback? onMobileActions;
   final VoidCallback? onDisplay;
@@ -156,8 +164,12 @@ class AndroidSessionToolbar extends StatelessWidget {
   Widget build(BuildContext context) {
     const scheme = ClientPalette(true);
     Widget action(IconData icon, String key, VoidCallback? onTap,
-        {bool danger = false, bool active = false, String? hint}) {
-      final label = translate(key);
+        {bool danger = false,
+        bool active = false,
+        String? hint,
+        String? rawLabel,
+        VoidCallback? onLongPress}) {
+      final label = rawLabel ?? translate(key);
       final color = onTap == null
           ? scheme.label
           : danger
@@ -174,6 +186,7 @@ class AndroidSessionToolbar extends StatelessWidget {
           value: hint,
           child: InkWell(
             onTap: onTap,
+            onLongPress: onLongPress,
             borderRadius: BorderRadius.circular(10),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 2),
@@ -210,10 +223,21 @@ class AndroidSessionToolbar extends StatelessWidget {
             hint: translate(touchMode ? 'Touch mode' : 'Mouse mode')),
       if (onMobileActions != null)
         action(Icons.phone_android_rounded, 'Mobile Actions', onMobileActions),
+      if (onSwitchDisplay != null && displayCount > 1)
+        action(
+          Icons.desktop_windows_outlined,
+          'Switch screen',
+          onSwitchDisplay,
+          onLongPress: onLongPressSwitchDisplay,
+          active: true,
+          rawLabel:
+              '${translate('Switch screen')} ${(currentDisplay >= 0 ? currentDisplay : 0) + 1}/$displayCount',
+          hint: translate('Switch display'),
+        ),
       if (onFit != null)
         action(Icons.fit_screen_outlined, 'Fit', onFit,
             hint: translate('Scale adaptive')),
-      if (onKeyboard == null && onDisplay != null)
+      if (onKeyboard == null && onDisplay != null && onSwitchDisplay == null)
         action(Icons.desktop_windows_outlined, 'Display', onDisplay),
       action(orientation.icon, orientation.label, onOrientation,
           hint: translate('Screen orientation'),

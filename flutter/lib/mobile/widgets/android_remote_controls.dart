@@ -4,8 +4,11 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 
 import '../../common.dart';
+import '../../common/formatter/id_formatter.dart';
 import '../../common/widgets/client_palette.dart';
+import '../../models/model.dart';
 import '../../models/platform_model.dart';
+import '../../models/video_timing.dart';
 import 'android_remote_keyboard.dart';
 import 'android_session_menu.dart';
 
@@ -13,6 +16,7 @@ const String kAndroidTouchpadSpeedOption = 'android-touchpad-speed';
 const String kAndroidCanvasOverscrollOption = 'android-canvas-overscroll';
 const String kAndroidEdgeHandleAutoDimOption = 'android-edge-handle-auto-dim';
 const String kAndroidQuickShortcutsOption = 'android-quick-shortcuts';
+const String kAndroidSessionHudOption = 'android-session-hud';
 
 class AndroidQuickShortcut {
   const AndroidQuickShortcut({
@@ -145,6 +149,7 @@ class AndroidRemotePrefs {
   static final ValueNotifier<bool> canvasOverscroll = ValueNotifier<bool>(true);
   static final ValueNotifier<bool> edgeHandleAutoDim =
       ValueNotifier<bool>(true);
+  static final ValueNotifier<bool> showSessionHud = ValueNotifier<bool>(true);
   static final ValueNotifier<List<AndroidQuickShortcut>> quickShortcuts =
       ValueNotifier<List<AndroidQuickShortcut>>(
           List<AndroidQuickShortcut>.from(AndroidQuickShortcut.defaults));
@@ -171,6 +176,11 @@ class AndroidRemotePrefs {
           bind.getLocalFlutterOption(k: kAndroidEdgeHandleAutoDimOption).trim();
       if (rawAutoDim.isNotEmpty) {
         edgeHandleAutoDim.value = rawAutoDim != 'N';
+      }
+      final rawHud =
+          bind.getLocalFlutterOption(k: kAndroidSessionHudOption).trim();
+      if (rawHud.isNotEmpty) {
+        showSessionHud.value = rawHud != 'N';
       }
       final rawShortcuts =
           bind.getLocalFlutterOption(k: kAndroidQuickShortcutsOption).trim();
@@ -220,6 +230,16 @@ class AndroidRemotePrefs {
     try {
       bind.setLocalFlutterOption(
           k: kAndroidEdgeHandleAutoDimOption, v: enabled ? 'Y' : 'N');
+    } catch (_) {}
+  }
+
+  static void setShowSessionHud(bool enabled) {
+    ensureLoaded();
+    if (showSessionHud.value == enabled) return;
+    showSessionHud.value = enabled;
+    try {
+      bind.setLocalFlutterOption(
+          k: kAndroidSessionHudOption, v: enabled ? 'Y' : 'N');
     } catch (_) {}
   }
 
@@ -771,4 +791,405 @@ class AndroidTouchpadSpeedControl extends StatelessWidget {
       },
     );
   }
+}
+
+/// UU-style translucent live telemetry HUD anchored at the top-left of Android
+/// remote sessions. Tapping toggles between the full telemetry stack and a
+/// single-line compact pill.
+class AndroidSessionHud extends StatefulWidget {
+  const AndroidSessionHud({
+    super.key,
+    required this.ffi,
+    required this.peerId,
+    required this.connectedDuration,
+  });
+
+  final FFI ffi;
+  final String peerId;
+  final Duration Function() connectedDuration;
+
+  @override
+  State<AndroidSessionHud> createState() => _AndroidSessionHudState();
+}
+
+class _AndroidSessionHudState extends State<AndroidSessionHud> {
+  Timer? _clockTimer;
+  bool _compact = false;
+  int? _lastFrameMs;
+
+  @override
+  void initState() {
+    super.initState();
+    _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _clockTimer?.cancel();
+    super.dispose();
+  }
+
+  double? _rttMs(QualityMonitorData data) {
+    if ((data.rttUs ?? 0) > 0) return data.rttUs! / 1000.0;
+    final ms = int.tryParse(data.delay ?? '');
+    return ms != null && ms > 0 ? ms.toDouble() : null;
+  }
+
+  Color _dotColor(double? rtt) {
+    if (rtt == null || rtt < 60) return const Color(0xFF4ADE80);
+    if (rtt < 150) return const Color(0xFFFBBF24);
+    return const Color(0xFFF87171);
+  }
+
+  Color _rttTextColor(double? rtt) {
+    if (rtt == null || rtt < 60) return const Color(0xFF86EFAC);
+    if (rtt < 150) return const Color(0xFFFDE68A);
+    return const Color(0xFFFCA5A5);
+  }
+
+  String _transportLabel() {
+    final ffiModel = widget.ffi.ffiModel;
+    final raw = ffiModel.cachedPeerData.streamType.trim();
+    final direct = ffiModel.direct;
+    if (raw.startsWith('WebRTC')) {
+      return direct == false ? 'WebRTC TURN' : 'WebRTC P2P';
+    }
+    if (raw == 'WebSocket') return 'WS Relay';
+    if (raw == 'Relay') return 'TCP Relay';
+    if (raw == 'UDP') return direct == false ? 'UDP Relay' : 'UDP P2P';
+    if (raw == 'TCP') return direct == false ? 'TCP Relay' : 'TCP P2P';
+    if (raw.isNotEmpty) {
+      if (direct == true) return '$raw P2P';
+      if (direct == false) return '$raw Relay';
+      return raw;
+    }
+    if (direct == true) return 'P2P';
+    if (direct == false) return 'Relay';
+    return '—';
+  }
+
+  String _rateLabel(String? speed) {
+    if (speed == null || speed.isEmpty) return '0.0 Kbps';
+    final match = RegExp(r'([0-9]+(?:\.[0-9]+)?)\s*([kKmMgG]?B/s)').firstMatch(speed);
+    if (match == null) return speed;
+    final val = double.tryParse(match.group(1) ?? '');
+    final unit = (match.group(2) ?? '').toLowerCase();
+    if (val == null) return speed;
+    double kbps;
+    if (unit == 'mb/s') {
+      kbps = val * 1024.0 * 8.0;
+    } else if (unit == 'gb/s') {
+      kbps = val * 1024.0 * 1024.0 * 8.0;
+    } else if (unit == 'b/s') {
+      kbps = val * 8.0 / 1024.0;
+    } else {
+      kbps = val * 8.0;
+    }
+    if (kbps >= 1000.0) {
+      return '${(kbps / 1000.0).toStringAsFixed(2)} Mbps';
+    }
+    return '${kbps.toStringAsFixed(1)} Kbps';
+  }
+
+  int? _primaryFps(QualityMonitorData data) {
+    final raw = data.fps?.trim();
+    if (raw == null || raw.isEmpty) return null;
+    final first = raw.split(RegExp(r'\s+')).first;
+    return int.tryParse(first);
+  }
+
+  VideoTiming? _activeTiming(QualityMonitorModel model) {
+    final samples = model.visibleTimings.values.whereType<VideoTiming>().toList();
+    if (samples.isEmpty) return null;
+    return samples.reduce((a, b) => a.queue >= b.queue ? a : b);
+  }
+
+  int? _frameMs(VideoTiming? sample) {
+    if (sample == null) return _lastFrameMs;
+    final totalUs = (sample.capture ?? 0) +
+        (sample.encode ?? 0) +
+        sample.queue +
+        sample.decode +
+        (sample.submit ?? 0);
+    if (totalUs <= 0) return _lastFrameMs;
+    final ms = (totalUs / 1000.0).round().clamp(1, 99999);
+    _lastFrameMs = ms;
+    return ms;
+  }
+
+  double _dropPercent(int? fps, VideoTiming? sample) {
+    final skipped = sample?.skipped ?? 0;
+    if (skipped <= 0) return 0.0;
+    final delivered = fps ?? 0;
+    final total = delivered + skipped;
+    if (total <= 0) return 0.0;
+    return (skipped * 100.0) / total;
+  }
+
+  String _resolutionLabel() {
+    final displays = widget.ffi.ffiModel.pi.getCurDisplays();
+    if (displays.isEmpty) return '—';
+    final d = displays.first;
+    final h = d.height;
+    final w = d.width;
+    if (h <= 0 || w <= 0) return '—';
+    if (h >= 2160) return '4K';
+    if (h == 1440) return '1440P';
+    if (h == 1080) return '1080P';
+    if (h == 900) return '900P';
+    if (h == 720) return '720P';
+    return '${h}P';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final quality = widget.ffi.qualityMonitorModel;
+    final ffiModel = widget.ffi.ffiModel;
+    return ListenableBuilder(
+      listenable: Listenable.merge([quality, ffiModel]),
+      builder: (context, _) {
+        final data = quality.data;
+        final pi = ffiModel.pi;
+        final baseName = pi.hostname.isNotEmpty
+            ? pi.hostname
+            : formatID(widget.peerId);
+        final peerName = (pi.displays.length > 1 && pi.currentDisplay >= 0)
+            ? '$baseName · #${pi.currentDisplay + 1}'
+            : baseName;
+        final duration = widget.connectedDuration();
+        if (duration == Duration.zero) {
+          _lastFrameMs = null;
+        }
+        final rtt = _rttMs(data);
+        final dotColor = _dotColor(rtt);
+        final rttColor = _rttTextColor(rtt);
+        final fps = _primaryFps(data);
+        final timing = _activeTiming(quality);
+        final frameMs = _frameMs(timing);
+        final dropPct = _dropPercent(fps, timing);
+        final codec = data.codecFormat?.trim().toUpperCase() ?? '';
+        final res = _resolutionLabel();
+
+        const monoStyle = TextStyle(
+          color: Color(0xFFF1F5F9),
+          fontSize: 11.5,
+          height: 1.38,
+          fontFamily: 'monospace',
+          fontFeatures: [FontFeature.tabularFigures()],
+        );
+
+        return Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: () => setState(() => _compact = !_compact),
+            borderRadius: BorderRadius.circular(_compact ? 999 : 8),
+            child: Ink(
+              padding: _compact
+                  ? const EdgeInsets.symmetric(horizontal: 9, vertical: 5)
+                  : const EdgeInsets.fromLTRB(9, 6, 9, 7),
+              decoration: BoxDecoration(
+                color: const Color(0xB8181D26),
+                borderRadius: BorderRadius.circular(_compact ? 999 : 8),
+                border: Border.all(color: const Color(0x26FFFFFF)),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x40000000),
+                    blurRadius: 10,
+                    offset: Offset(0, 3),
+                  ),
+                ],
+              ),
+              child: _compact
+                  ? Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 7,
+                          height: 7,
+                          decoration: BoxDecoration(
+                            color: dotColor,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 110),
+                          child: Text(
+                            peerName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Color(0xFFF1F5F9),
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        const Text(
+                          ' · ',
+                          style: TextStyle(color: Color(0x55FFFFFF), fontSize: 11.5),
+                        ),
+                        Text(
+                          rtt != null ? '${rtt.round()}ms' : '—',
+                          style: monoStyle.copyWith(color: rttColor, height: 1.1),
+                        ),
+                        const Text(
+                          ' · ',
+                          style: TextStyle(color: Color(0x55FFFFFF), fontSize: 11.5),
+                        ),
+                        Text(
+                          '${fps ?? 0}fps',
+                          style: monoStyle.copyWith(height: 1.1),
+                        ),
+                      ],
+                    )
+                  : ConstrainedBox(
+                      constraints: const BoxConstraints(minWidth: 106, maxWidth: 148),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                width: 7,
+                                height: 7,
+                                decoration: BoxDecoration(
+                                  color: dotColor,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                              const SizedBox(width: 5),
+                              Flexible(
+                                child: Text(
+                                  peerName,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Color(0xFFE2E8F0),
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    height: 1.2,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          Container(
+                            height: 1,
+                            margin: const EdgeInsets.symmetric(vertical: 4),
+                            color: const Color(0x1FFFFFFF),
+                          ),
+                          Text(formatDurationToTime(duration), style: monoStyle),
+                          Text(_transportLabel(), style: monoStyle),
+                          Text('${fps ?? 0} fps', style: monoStyle),
+                          Text(_rateLabel(data.speed), style: monoStyle),
+                          Text(
+                            rtt != null ? '${rtt.round()} ms' : '— ms',
+                            style: monoStyle.copyWith(color: rttColor),
+                          ),
+                          Text(
+                            frameMs != null ? '$frameMs ms frm.' : '— ms frm.',
+                            style: monoStyle,
+                          ),
+                          Text(
+                            '${dropPct.toStringAsFixed(1)}% drop',
+                            style: monoStyle.copyWith(
+                              color: dropPct > 0.5
+                                  ? const Color(0xFFFDE68A)
+                                  : const Color(0xFFCBD5E1),
+                            ),
+                          ),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(res, style: monoStyle),
+                              if (codec.isNotEmpty) ...[
+                                const SizedBox(width: 6),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 4, vertical: 0.5),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0x403B82F6),
+                                    borderRadius: BorderRadius.circular(3),
+                                  ),
+                                  child: Text(
+                                    codec,
+                                    style: const TextStyle(
+                                      color: Color(0xFF93C5FD),
+                                      fontSize: 9.5,
+                                      fontWeight: FontWeight.w700,
+                                      height: 1.2,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Compact modal picker for switching between remote monitors on Android.
+Future<int?> showAndroidDisplayPicker(
+  BuildContext context, {
+  required PeerInfo pi,
+  required int currentDisplay,
+}) {
+  return showDialog<int>(
+    context: context,
+    useRootNavigator: false,
+    barrierColor: const Color(0x3809122A),
+    builder: (ctx) {
+      final p = ClientPalette.of(ctx);
+      return AndroidSessionMenu(
+        title: translate('Switch display'),
+        children: [
+          for (var i = 0; i < pi.displays.length; i++) ...[
+            if (i > 0) const SizedBox(height: 6),
+            SessionMenuButton(
+              icon: Icons.desktop_windows_outlined,
+              selected: i == currentDisplay,
+              suffix: i == currentDisplay
+                  ? Icon(Icons.check_rounded, size: 18, color: p.primaryFg)
+                  : null,
+              onPressed: () => Navigator.of(ctx).pop(i),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      pi.primaryDisplay == i
+                          ? '${translate('Display')} ${i + 1} (${translate('Primary')})'
+                          : '${translate('Display')} ${i + 1}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  if (pi.displays[i].width > 0 && pi.displays[i].height > 0)
+                    Text(
+                      '${pi.displays[i].width}×${pi.displays[i].height}',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: p.muted,
+                        fontFamily: 'monospace',
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      );
+    },
+  );
 }

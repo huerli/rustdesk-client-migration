@@ -19,7 +19,6 @@ import 'package:get/get.dart';
 import 'package:provider/provider.dart';
 
 import '../../common.dart';
-import '../../common/formatter/id_formatter.dart';
 import '../../common/widgets/client_palette.dart';
 import '../../common/widgets/overlay.dart';
 import '../../common/widgets/dialog.dart';
@@ -108,6 +107,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
 
   Timer? _orientationCheck;
   int _orientationRequest = 0;
+  final _connectedTime = Stopwatch();
   SessionOrientation _sessionOrientation = SessionOrientation.landscape;
   bool _showBar = !isWebDesktop;
   bool _showQuickShortcuts = false;
@@ -176,6 +176,9 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     _blockableOverlayState.applyFfi(gFFI);
     gFFI.imageModel.addCallbackOnFirstImage((String peerId) {
       if (!mounted) return;
+      if (!_connectedTime.isRunning) {
+        _connectedTime.start();
+      }
       gFFI.recordingModel
           .updateStatus(bind.sessionGetIsRecording(sessionId: gFFI.sessionId));
       if (gFFI.recordingModel.start) {
@@ -218,6 +221,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     _orientationTimer?.cancel();
     _keyboardLayoutTimer?.cancel();
     _orientationCheck?.cancel();
+    _connectedTime.stop();
     if (isAndroid) unawaited(_requestOrientation(SessionOrientation.system));
     _iosKeyboardWorkaroundTimer?.cancel();
     unawaited(keyboardSubscription.cancel());
@@ -820,32 +824,29 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
             AndroidEdgeToolbarHandle(
               onExpand: () => setState(() => _showBar = true),
             ),
-          if (isAndroid && _showBar && !_showGestureHelp && !keyboardIsVisible && !_showQwerty)
-            Obx(() {
-              final model = gFFI.ffiModel;
-              if (model.waitForFirstImage.isTrue || !model.pi.isSet.value) {
-                return const SizedBox.shrink();
-              }
-              return IgnorePointer(
-                  child: SafeArea(
-                      child: Align(
-                alignment: Alignment.topLeft,
-                child: Padding(
-                    padding: const EdgeInsets.all(10),
-                    child: FractionallySizedBox(
-                        widthFactor: .65,
-                        child: Align(
-                            alignment: AlignmentDirectional.topStart,
-                            heightFactor: 1,
-                            child: SessionLabel(
-                                [
-                                  if (model.pi.hostname.isNotEmpty)
-                                    model.pi.hostname,
-                                  formatID(widget.id)
-                                ].join('  '),
-                                connected: true)))),
-              )));
-            }),
+          if (isAndroid && !_showGestureHelp && !keyboardIsVisible && !_showQwerty)
+            ValueListenableBuilder<bool>(
+              valueListenable: AndroidRemotePrefs.showSessionHud,
+              builder: (context, showHud, _) {
+                if (!showHud) return const SizedBox.shrink();
+                return Obx(() {
+                  final model = gFFI.ffiModel;
+                  if (model.waitForFirstImage.isTrue || !model.pi.isSet.value) {
+                    return const SizedBox.shrink();
+                  }
+                  final pad = MediaQuery.paddingOf(context);
+                  return Positioned(
+                    top: pad.top + 10,
+                    left: pad.left + 10,
+                    child: AndroidSessionHud(
+                      ffi: gFFI,
+                      peerId: widget.id,
+                      connectedDuration: () => _connectedTime.elapsed,
+                    ),
+                  );
+                });
+              },
+            ),
         ]),
       ),
     );
@@ -900,6 +901,13 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
           bind.mainGetBuildinOption(key: kOptionHideToolbarDisplaySettings) !=
               'Y';
       final isMacPeer = ffiModel.pi.platform == kPeerPlatformMacOS;
+      final pi = ffiModel.pi;
+      final privacy = PrivacyModeState.find(widget.id);
+      final canSwitchDisplay = showDisplay &&
+          pi.displays.length > 1 &&
+          pi.currentDisplay != kAllDisplayValue &&
+          (privacy.value.isEmpty ||
+              allowDisplaySwitchInPrivacyMode(pi, privacy.value));
       final toolbar = AndroidSessionToolbar(
         touchMode: ffiModel.touchMode,
         orientation: _sessionOrientation,
@@ -909,6 +917,20 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
         onQuickShortcuts: canQuickShortcut
             ? () => setState(() => _showQuickShortcuts = !_showQuickShortcuts)
             : null,
+        displayCount: pi.displays.length,
+        currentDisplay: pi.currentDisplay,
+        onSwitchDisplay: canSwitchDisplay
+            ? () {
+                if (pi.displays.length == 2) {
+                  final next = pi.currentDisplay == 0 ? 1 : 0;
+                  _switchToDisplay(next);
+                } else {
+                  unawaited(_chooseDisplay());
+                }
+              }
+            : null,
+        onLongPressSwitchDisplay:
+            canSwitchDisplay ? () => unawaited(_chooseDisplay()) : null,
         onMode: _canChangeInputMode
             ? () => _chooseInputMode(!ffiModel.touchMode)
             : null,
@@ -1254,6 +1276,35 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
         () => showSessionOrientationSheet(context, _sessionOrientation));
     if (mounted && !gFFI.closed && mode != null) {
       await _setOrientation(mode);
+    }
+  }
+
+  void _switchToDisplay(int index) {
+    final pi = gFFI.ffiModel.pi;
+    if (index < 0 || index >= pi.displays.length || index == pi.currentDisplay) {
+      return;
+    }
+    final privacy = PrivacyModeState.find(widget.id);
+    if (privacy.value.isNotEmpty &&
+        !allowDisplaySwitchInPrivacyMode(pi, privacy.value)) {
+      return;
+    }
+    openMonitorInTheSameTab(index, gFFI, pi);
+    showToast('${translate('Display')} ${index + 1}/${pi.displays.length}');
+  }
+
+  Future<void> _chooseDisplay() async {
+    final pi = gFFI.ffiModel.pi;
+    if (pi.displays.length <= 1) return;
+    final picked = await _showToolbarPopup(
+      () => showAndroidDisplayPicker(
+        context,
+        pi: pi,
+        currentDisplay: pi.currentDisplay,
+      ),
+    );
+    if (mounted && !gFFI.closed && picked != null) {
+      _switchToDisplay(picked);
     }
   }
 

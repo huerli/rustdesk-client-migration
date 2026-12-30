@@ -1871,12 +1871,17 @@ class FfiModel with ChangeNotifier {
       {bool updateCursorPos = false}) {
     // no need to wait for the response
     pi.currentDisplay = display;
-    updateCurDisplay(sessionId, updateCursorPos: updateCursorPos);
+    updateCurDisplay(sessionId, updateCursorPos: updateCursorPos).then((_) {
+      if (isMobile && parent.target?.closed != true) {
+        parent.target?.canvasModel.reset();
+      }
+    });
     try {
       CurrentDisplayState.find(peerId).value = display;
     } catch (e) {
       //
     }
+    notifyListeners();
   }
 
   updateBlockInputState(Map<String, dynamic> evt, String peerId) {
@@ -2068,7 +2073,14 @@ class ImageModel with ChangeNotifier {
 
   decodeAndUpdate(int display, Uint8List rgba) async {
     final pid = parent.target?.id;
-    final rect = parent.target?.ffiModel.pi.getDisplayRect(display);
+    final pi = parent.target?.ffiModel.pi;
+    if (isMobile &&
+        pi != null &&
+        pi.currentDisplay != kAllDisplayValue &&
+        display != pi.currentDisplay) {
+      return;
+    }
+    final rect = pi?.getDisplayRect(display);
     final image = await img.decodeImageFromPixels(
       rgba,
       rect?.width.toInt() ?? 0,
@@ -4068,6 +4080,10 @@ class QualityMonitorModel with ChangeNotifier {
     _data.rttUs = null;
     _data.delay = null;
     _data.fps = null;
+    _data.speed = null;
+    _data.targetBitrate = null;
+    _data.codecFormat = null;
+    _data.chroma = null;
     notifyListeners();
   }
 
@@ -4148,7 +4164,7 @@ class QualityMonitorModel with ChangeNotifier {
       if (evt.containsKey('chroma') && (evt['chroma'] as String).isNotEmpty) {
         _data.chroma = evt['chroma'];
       }
-      if (isWindows) {
+      if (isWindows || isAndroid) {
         final timing = evt['video_timing'];
         if (timing is String && timing.isNotEmpty) {
           _data.timing = VideoTiming.parse(timing);

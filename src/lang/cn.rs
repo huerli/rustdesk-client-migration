@@ -1185,6 +1185,9 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Allow edge margin when zoomed", "放大后允许边缘留白平移"),
         ("Auto-dim collapsed toolbar handle", "贴边把手闲置自动半透明"),
         ("Remote touch controls", "远程触控与快捷栏"),
+        ("Show connection status", "显示连接状态浮窗"),
+        ("Switch screen", "切屏"),
+        ("Primary", "主屏"),
         ("Reset to default", "恢复默认"),
     ].iter().cloned().collect();
 }

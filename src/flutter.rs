@@ -1271,11 +1271,9 @@ impl FlutterHandler {
             if h.displays.len() > 1 {
                 continue;
             }
-            // If there're multiple ui sessions, we only notify the ui session that has the display.
-            if is_multi_sessions {
-                if !h.displays.contains(&display) {
-                    continue;
-                }
+            // Only notify sessions that have not bound to a different display.
+            if (is_multi_sessions || !h.displays.is_empty()) && !h.displays.contains(&display) {
+                continue;
             }
             if let Some(stream) = &h.event_stream {
                 stream.add(EventToUI::Rgba(display));
@@ -2311,7 +2309,6 @@ pub mod sessions {
             let mut write_lock = s.ui_handler.session_handlers.write().unwrap();
             if let Some(h) = write_lock.get_mut(&session_id) {
                 h.displays = value.iter().map(|x| *x as usize).collect::<_>();
-                #[cfg(not(any(target_os = "android", target_os = "ios")))]
                 let displays_refresh = value.clone();
                 if value.len() == 1 {
                     // Switch display.
@@ -2322,7 +2319,11 @@ pub mod sessions {
                     s.next_rgba(value[0] as usize);
 
                     if !is_desktop {
-                        s.capture_displays(vec![], vec![], value);
+                        // `s.switch_display` already sends `capture_displays` when software
+                        // rendering is active; avoid sending a duplicate packet in that case.
+                        if crate::ui_interface::use_texture_render() {
+                            s.capture_displays(vec![], vec![], value);
+                        }
                     } else {
                         // Check if other displays are needed.
                         if value.len() == 1 {
@@ -2344,7 +2345,6 @@ pub mod sessions {
                 // One more key frame (first frame) will be sent because the refresh message.
                 // 2. If this display is currently captured -> Not refresh -> Message "Refresh display" is required.
                 // Without the message, the control side cannot see the latest display image.
-                #[cfg(not(any(target_os = "android", target_os = "ios")))]
                 {
                     let is_support_multi_ui_session = crate::common::is_support_multi_ui_session(
                         &s.ui_handler.peer_info.read().unwrap().version,
