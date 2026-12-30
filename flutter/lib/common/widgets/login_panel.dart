@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../common.dart' hide Dialog;
-import '../../models/platform_model.dart';
 import '../../desktop/widgets/account_ui_kit.dart';
 import '../../mobile/widgets/account_ui.dart';
 import 'client_palette.dart';
@@ -72,7 +71,7 @@ class LoginPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = ClientPalette.of(context);
     final desktop = isDesktop;
-    final pad = desktop ? 26.0 : 18.0;
+    const pad = 18.0;
     final serverRow = _server(p);
     return CallbackShortcuts(
       bindings: {const SingleActivator(LogicalKeyboardKey.escape): onClose},
@@ -86,10 +85,10 @@ class LoginPanel extends StatelessWidget {
           elevation: 14,
           clipBehavior: Clip.antiAlias,
           shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(17),
+              borderRadius: BorderRadius.circular(desktop ? 12 : 17),
               side: BorderSide(color: p.border)),
           child: SizedBox(
-            width: desktop ? 552 : 388,
+            width: desktop ? 496 : 388,
             child: SingleChildScrollView(
               primary: false,
               child: Column(
@@ -105,21 +104,18 @@ class LoginPanel extends StatelessWidget {
                               width: 24,
                               height: 24,
                               decoration: BoxDecoration(
-                                  color: ClientPalette.accent,
+                                  color: DesktopPalette.accent,
                                   borderRadius: BorderRadius.circular(7)),
                               child: const Icon(Icons.desktop_windows_outlined,
                                   color: Colors.white, size: 15)),
                           const SizedBox(width: 9),
                         ],
                         Expanded(
-                            child: Text(
-                                desktop
-                                    ? bind.mainGetAppNameSync()
-                                    : translate('Sign in to your account'),
+                            child: Text(translate('Sign in to your account'),
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
-                                    fontSize: 16,
+                                    fontSize: desktop ? 14 : 16,
                                     fontWeight: FontWeight.w700,
                                     color: p.title))),
                         IconButton(
@@ -135,16 +131,24 @@ class LoginPanel extends StatelessWidget {
                       ]),
                     ),
                     if (desktop && labels.isNotEmpty)
-                      Padding(
-                          padding: EdgeInsets.symmetric(horizontal: pad),
-                          child: Wrap(spacing: 24, children: [
-                            for (var i = 0; i < labels.length; i++) _tab(p, i),
-                          ])),
+                      Container(
+                        margin: const EdgeInsets.fromLTRB(pad, 0, pad, 4),
+                        padding: const EdgeInsets.all(3),
+                        decoration: BoxDecoration(
+                          color: p.trackSurface,
+                          border: Border.all(color: p.border),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Row(children: [
+                          for (var i = 0; i < labels.length; i++)
+                            Expanded(child: _tab(p, i)),
+                        ]),
+                      ),
                     if (busy)
                       const LinearProgressIndicator(
                           minHeight: 2, color: ClientPalette.accent)
                     else if (desktop)
-                      Divider(height: 1, color: p.border),
+                      const SizedBox(height: 2),
                     if (!desktop && server.isNotEmpty)
                       Container(
                         margin: EdgeInsets.fromLTRB(pad, 0, pad, 12),
@@ -157,10 +161,10 @@ class LoginPanel extends StatelessWidget {
                         child: serverRow,
                       ),
                     Container(
-                      constraints: BoxConstraints(minHeight: desktop ? 330 : 0),
+                      constraints: BoxConstraints(minHeight: desktop ? 224 : 0),
                       alignment: Alignment.center,
                       padding: EdgeInsets.symmetric(
-                          horizontal: pad, vertical: desktop ? 22 : 0),
+                          horizontal: pad, vertical: desktop ? 14 : 0),
                       child: child,
                     ),
                     if (!desktop)
@@ -173,7 +177,7 @@ class LoginPanel extends StatelessWidget {
                       Padding(
                           padding: EdgeInsets.symmetric(horizontal: pad),
                           child: ConstrainedBox(
-                              constraints: const BoxConstraints(minHeight: 46),
+                              constraints: const BoxConstraints(minHeight: 38),
                               child: serverRow)),
                     ],
                   ]),
@@ -187,32 +191,32 @@ class LoginPanel extends StatelessWidget {
   Widget _tab(ClientPalette p, int index) {
     final active = !editing && index == selected;
     return Semantics(
-        selected: active,
-        button: true,
+      selected: active,
+      button: true,
+      child: Material(
+        color: active ? p.elevatedControl : Colors.transparent,
+        borderRadius: BorderRadius.circular(6),
         child: InkWell(
+          borderRadius: BorderRadius.circular(6),
           onTap: onSelect == null || editing || active
               ? null
               : () => onSelect!(index),
-          child: Container(
-            padding: const EdgeInsets.fromLTRB(1, 11, 1, 9),
-            decoration: BoxDecoration(
-                border: Border(
-                    bottom: BorderSide(
-                        width: 2,
-                        color: active
-                            ? ClientPalette.accent
-                            : Colors.transparent))),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
             child: Text(labels[index],
+                textAlign: TextAlign.center,
                 style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: active ? FontWeight.w600 : FontWeight.normal,
+                    fontSize: 12.5,
+                    fontWeight: active ? FontWeight.w600 : FontWeight.w500,
                     color: active
                         ? p.primaryFg
                         : editing
                             ? p.muted
                             : p.label)),
           ),
-        ));
+        ),
+      ),
+    );
   }
 
   Widget _server(ClientPalette p) {

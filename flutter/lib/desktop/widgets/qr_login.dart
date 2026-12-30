@@ -244,7 +244,7 @@ class _DesktopQrLoginState extends State<DesktopQrLogin> {
       decoration: BoxDecoration(
           color: p.recessedSurface,
           border: Border.all(color: p.border),
-          borderRadius: BorderRadius.circular(14)),
+          borderRadius: BorderRadius.circular(9)),
       child: Column(
           mainAxisSize: MainAxisSize.min,
           mainAxisAlignment: MainAxisAlignment.center,
@@ -286,7 +286,7 @@ class _DesktopQrLoginState extends State<DesktopQrLogin> {
         decoration: BoxDecoration(
             color: Colors.white,
             border: Border.all(color: p.border),
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(9),
             boxShadow: const [
               BoxShadow(
                   color: Color(0x0A0F172A),
@@ -330,9 +330,9 @@ class _DesktopQrLoginState extends State<DesktopQrLogin> {
         children: [
           if (!_scanned) ...[
             Row(children: [
-              Icon(Icons.desktop_windows_outlined, size: 34, color: p.label),
+              Icon(Icons.desktop_windows_outlined, size: 26, color: p.label),
               Icon(Icons.swap_horiz_rounded, size: 16, color: p.primaryFg),
-              Icon(Icons.phone_android_outlined, size: 28, color: p.primaryFg),
+              Icon(Icons.phone_android_outlined, size: 23, color: p.primaryFg),
             ]),
             const SizedBox(height: 14),
           ],
@@ -341,13 +341,13 @@ class _DesktopQrLoginState extends State<DesktopQrLogin> {
                   ? 'Waiting for phone approval'
                   : 'Scan with your phone'),
               style: TextStyle(
-                  fontSize: 19, fontWeight: FontWeight.w700, color: p.title)),
+                  fontSize: 16, fontWeight: FontWeight.w600, color: p.title)),
           const SizedBox(height: 8),
           Text(
               translate(_scanned
                   ? 'Check both numbers and confirm on your phone'
                   : 'Open Settings in RustDesk on your signed-in Android phone. Scan this code and compare the digits.'),
-              style: TextStyle(fontSize: 13, height: 1.6, color: p.body)),
+              style: TextStyle(fontSize: 13, height: 1.45, color: p.body)),
           if (_scanned) ...[
             const SizedBox(height: 12),
             Divider(color: p.border, height: 1),

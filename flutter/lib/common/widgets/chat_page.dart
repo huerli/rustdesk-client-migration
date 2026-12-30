@@ -166,7 +166,7 @@ class ChatPage extends StatelessWidget implements PageShape {
                           (message, previousMessage, nextMessage) {
                         final isOwnMessage = message.user.id == chatModel.me.id;
                         return defaultMessageDecoration(
-                          color: isOwnMessage ? p.brand : p.trackSurface,
+                          color: isOwnMessage ? p.brandSolid : p.trackSurface,
                           borderTopLeft: 8,
                           borderTopRight: 8,
                           borderBottomRight: isOwnMessage ? 2 : 8,

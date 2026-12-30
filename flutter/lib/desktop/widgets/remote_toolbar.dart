@@ -359,18 +359,20 @@ class _ToolbarTheme {
   static const double buttonAxisMargin = 1.5;
   static const double iconRadius = 7.0;
 
-  static const double menuBorderRadius = 14.0;
+  static const double menuBorderRadius = 10.0;
   static const EdgeInsets menuPadding =
       EdgeInsets.symmetric(horizontal: 5, vertical: 6);
-  static const double menuButtonBorderRadius = 9.0;
+  static const double menuButtonBorderRadius = 6.0;
 
   static bool isDark(BuildContext context) =>
       Theme.of(context).brightness == Brightness.dark;
 
-  static Color surfaceColor(BuildContext context) => ClientPalette.sessionBar;
-  static Color borderColor(BuildContext context) => const Color(0x30FFFFFF);
+  static Color surfaceColor(BuildContext context) =>
+      isDark(context) ? const Color(0xF5181E29) : const Color(0xFAFFFFFF);
+  static Color borderColor(BuildContext context) =>
+      isDark(context) ? const Color(0xFF2B3547) : const Color(0xFFE2E8F0);
   static Color toolbarDividerColor(BuildContext context) =>
-      const Color(0x30FFFFFF);
+      isDark(context) ? const Color(0xFF2B3547) : const Color(0xFFE2E8F0);
 
   static Color dividerColor(BuildContext context) =>
       isDark(context) ? const Color(0xFF262F40) : const Color(0xFFEAEFF5);
@@ -389,25 +391,53 @@ class _ToolbarTheme {
     _ToolbarButtonTone tone, {
     required bool hovered,
   }) {
-    const p = ClientPalette(true);
-    return switch (tone) {
-      _ToolbarButtonTone.normal => (
-          bg: hovered ? p.trackSurface : Colors.transparent,
-          fg: hovered ? Colors.white : p.body
-        ),
-      _ToolbarButtonTone.active => (
-          bg: hovered ? p.brandHover : const Color(0xFF1D3B79),
-          fg: Colors.white
-        ),
-      _ToolbarButtonTone.dangerActive => (
-          bg: hovered ? p.dangerSolid : p.dangerBg,
-          fg: hovered ? Colors.white : const Color(0xFFFCA5A5)
-        ),
-      _ToolbarButtonTone.close => (
-          bg: hovered ? p.dangerBg : Colors.transparent,
-          fg: const Color(0xFFFCA5A5)
-        ),
-    };
+    final dark = isDark(context);
+    switch (tone) {
+      case _ToolbarButtonTone.normal:
+        if (hovered) {
+          return (
+            bg: dark ? const Color(0xFF263043) : const Color(0xFFF1F5F9),
+            fg: dark ? Colors.white : const Color(0xFF0F172A),
+          );
+        }
+        return (
+          bg: Colors.transparent,
+          fg: dark ? const Color(0xFFCBD5E1) : const Color(0xFF334155),
+        );
+      case _ToolbarButtonTone.active:
+        if (hovered) {
+          return (
+            bg: dark ? const Color(0x4D2563EB) : const Color(0xFFDBEAFE),
+            fg: dark ? const Color(0xFF93C5FD) : const Color(0xFF1D4ED8),
+          );
+        }
+        return (
+          bg: dark ? const Color(0x332563EB) : const Color(0xFFEFF6FF),
+          fg: dark ? const Color(0xFF60A5FA) : const Color(0xFF2563EB),
+        );
+      case _ToolbarButtonTone.dangerActive:
+        if (hovered) {
+          return (
+            bg: dark ? const Color(0x4DEF4444) : const Color(0xFFFEE2E2),
+            fg: dark ? const Color(0xFFFCA5A5) : const Color(0xFFB91C1C),
+          );
+        }
+        return (
+          bg: dark ? const Color(0x33EF4444) : const Color(0xFFFEF2F2),
+          fg: dark ? const Color(0xFFF87171) : const Color(0xFFDC2626),
+        );
+      case _ToolbarButtonTone.close:
+        if (hovered) {
+          return (
+            bg: dark ? const Color(0x33EF4444) : const Color(0xFFFEF2F2),
+            fg: dark ? const Color(0xFFFCA5A5) : const Color(0xFFBE123C),
+          );
+        }
+        return (
+          bg: Colors.transparent,
+          fg: dark ? const Color(0xFFF87171) : const Color(0xFFE11D48),
+        );
+    }
   }
 
   static MenuStyle defaultMenuStyle(BuildContext context) {
@@ -416,7 +446,8 @@ class _ToolbarTheme {
     final size = MediaQuery.sizeOf(context);
     final width = (size.width - 16).clamp(0.0, 280.0).toDouble();
     return MenuStyle(
-      minimumSize: WidgetStatePropertyAll(Size(width.clamp(0, 240).toDouble(), 0)),
+      minimumSize:
+          WidgetStatePropertyAll(Size(width.clamp(0, 200).toDouble(), 0)),
       maximumSize: WidgetStatePropertyAll(Size(width, size.height * .7)),
       backgroundColor: WidgetStatePropertyAll(p.surface),
       surfaceTintColor: const MaterialStatePropertyAll(Colors.transparent),
@@ -428,8 +459,7 @@ class _ToolbarTheme {
         color: p.strongBorder,
       )),
       shape: MaterialStatePropertyAll(RoundedRectangleBorder(
-          borderRadius:
-              BorderRadius.circular(_ToolbarTheme.menuBorderRadius))),
+          borderRadius: BorderRadius.circular(_ToolbarTheme.menuBorderRadius))),
       padding: const MaterialStatePropertyAll(_ToolbarTheme.menuPadding),
     );
   }
@@ -817,14 +847,9 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
                   : EdgeInsets.zero,
               child: KeyedSubtree(
                 key: _toolbarKey,
-                child: Theme(
-                  data: MyTheme.darkTheme,
-                  child: Builder(
-                      builder: (barContext) => collapse.isFalse
-                          ? _buildToolbar(barContext, edge, isHorizontal)
-                          : _buildCollapsedMiniPill(
-                              barContext, edge, isHorizontal)),
-                ),
+                child: collapse.isFalse
+                    ? _buildToolbar(context, edge, isHorizontal)
+                    : _buildCollapsedMiniPill(context, edge, isHorizontal),
               ),
             ),
           );
@@ -1225,7 +1250,7 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
     return Theme.of(context).copyWith(
       menuButtonTheme: MenuButtonThemeData(
         style: ButtonStyle(
-          minimumSize: const WidgetStatePropertyAll(Size(164, 36)),
+          minimumSize: const WidgetStatePropertyAll(Size(164, 31)),
           visualDensity: VisualDensity.standard,
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           side: WidgetStateProperty.resolveWith((states) =>
@@ -3442,13 +3467,14 @@ Widget _toolbarButtonContent(
     BuildContext context, Widget icon, String? label, Color fg, Color bg) {
   final showLabel = label != null &&
       _ToolbarLayoutScope.isHorizontalOf(context) &&
-      MediaQuery.sizeOf(context).width >= 880;
+      MediaQuery.sizeOf(context).width >= 880 &&
+      MediaQuery.textScalerOf(context).scale(12) <= 15;
   return AnimatedContainer(
     duration: const Duration(milliseconds: 120),
     constraints: const BoxConstraints(minWidth: _ToolbarTheme.buttonSize),
     height: _ToolbarTheme.buttonSize,
     padding:
-        showLabel ? const EdgeInsets.symmetric(horizontal: 7) : EdgeInsets.zero,
+        showLabel ? const EdgeInsets.symmetric(horizontal: 5) : EdgeInsets.zero,
     decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(_ToolbarTheme.iconRadius),
         color: bg),

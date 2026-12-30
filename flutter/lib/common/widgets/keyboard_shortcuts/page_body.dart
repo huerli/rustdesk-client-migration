@@ -308,27 +308,28 @@ class KeyboardShortcutsPageBodyState extends State<KeyboardShortcutsPageBody> {
   Widget _buildGroup(BuildContext context, KeyboardShortcutActionGroup group) {
     final p = ClientPalette.of(context);
     return Container(
-      margin: const EdgeInsets.only(top: 12),
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 12),
+      margin: EdgeInsets.only(top: p is DesktopPalette ? 8 : 12),
+      padding: EdgeInsets.symmetric(
+          horizontal: 6, vertical: p is DesktopPalette ? 8 : 12),
       decoration: BoxDecoration(
         color: p.subtleSurface,
         border: Border.all(color: p.border),
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(p is DesktopPalette ? 8 : 14),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-        _buildHeading(context, group.titleKey, isSub: false),
-        const SizedBox(height: 4),
-        for (final child in group.children)
-          switch (child) {
-            KeyboardShortcutActionEntry() => Padding(
-                padding: const EdgeInsets.only(left: _kIndentStep),
-                child: _buildEntryRow(context, child),
-              ),
-            KeyboardShortcutActionSubgroup() =>
-              _buildSubgroup(context, child),
-          },
+          _buildHeading(context, group.titleKey, isSub: false),
+          const SizedBox(height: 4),
+          for (final child in group.children)
+            switch (child) {
+              KeyboardShortcutActionEntry() => Padding(
+                  padding: const EdgeInsets.only(left: _kIndentStep),
+                  child: _buildEntryRow(context, child),
+                ),
+              KeyboardShortcutActionSubgroup() =>
+                _buildSubgroup(context, child),
+            },
         ],
       ),
     );

@@ -141,19 +141,20 @@ ButtonStyle _desktopMenuPillStyle(
   final p = ClientPalette.of(context);
   return ButtonStyle(
     alignment: AlignmentDirectional.centerStart,
-    minimumSize: WidgetStatePropertyAll(
-        Size(0, isAndroid && height < 44 ? 44 : height)),
+    minimumSize:
+        WidgetStatePropertyAll(Size(0, isAndroid && height < 44 ? 44 : height)),
     visualDensity: VisualDensity.standard,
-    side: WidgetStateProperty.resolveWith((states) =>
-        states.contains(WidgetState.focused)
-            ? BorderSide(color: isDestructive ? p.danger : p.primaryFg, width: 2)
-            : BorderSide.none),
+    side: WidgetStateProperty.resolveWith((states) => states
+            .contains(WidgetState.focused)
+        ? BorderSide(color: isDestructive ? p.danger : p.primaryFg, width: 2)
+        : BorderSide.none),
     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
     padding: MaterialStatePropertyAll(
       padding ?? const EdgeInsets.symmetric(horizontal: 10),
     ),
     shape: MaterialStatePropertyAll(
-      RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+      RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(isDesktop ? 6 : 9)),
     ),
     overlayColor: const MaterialStatePropertyAll(Colors.transparent),
     splashFactory: NoSplash.splashFactory,
@@ -1275,6 +1276,6 @@ class _MenuEntryButtonItemState<T>
 class CustomPopupMenuTheme {
   static const Color commonColor = MyTheme.accent;
   // Interactive pill row height inside 5px horizontal / 1px vertical inset
-  static const double height = 36.0;
+  static double get height => isDesktop ? 30 : 36;
   static const double dividerHeight = 9.0;
 }

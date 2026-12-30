@@ -58,7 +58,7 @@ Future<void> _startCmWindowDragging() async {
 
 bool _cmClosedByOperator = false;
 
-class _CmPalette extends ClientPalette {
+class _CmPalette extends DesktopPalette {
   _CmPalette(BuildContext context)
       : super(Theme.of(context).brightness == Brightness.dark);
   factory _CmPalette.of(BuildContext context) => _CmPalette(context);
@@ -69,8 +69,9 @@ class _CmPalette extends ClientPalette {
   Color get borderStrong => strongBorder;
   Color get textPrimary => title;
   Color get textSecondary => muted;
-  Color get brandBlue => brand;
-  Color get brandBlueHover => brandHover;
+  Color get brandBlue => dark ? const Color(0xFF3B82F6) : DesktopPalette.accent;
+  Color get brandBlueHover =>
+      dark ? DesktopPalette.accent : DesktopPalette.accentHover;
   Color get brandSoftBg => primaryBg;
   Color get brandSoftBorder => primaryBorder;
   Color get connectedGreen => successFg;
@@ -2001,7 +2002,7 @@ class ConnectionManagerState extends State<ConnectionManager>
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              fontSize: 14,
+                              fontSize: 13,
                               fontWeight: FontWeight.w600,
                               color: palette.textPrimary,
                               height: 1.2,
@@ -2016,7 +2017,7 @@ class ConnectionManagerState extends State<ConnectionManager>
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
-                                    fontSize: 11.5,
+                                    fontSize: 11,
                                     color: palette.textSecondary,
                                     fontFeatures: const [
                                       FontFeature.tabularFigures(),
@@ -2324,27 +2325,27 @@ class ConnectionManagerState extends State<ConnectionManager>
                   Flexible(
                       flex: 2,
                       child: _CmHoverButton(
-                    height: wide ? 30 : 20,
-                    padding: const EdgeInsets.symmetric(horizontal: 6),
-                    borderRadius: 5,
-                    bgColor: palette.primaryBg,
-                    hoverBgColor: palette.primaryBorder,
-                    enabled: !limiting,
-                    onTap: limiting
-                        ? null
-                        : () => checkClickTime(
-                            client.id, () => _limitToViewing(client, pending)),
-                    child: Text(
-                        translate(pending
-                            ? 'Allow viewing only'
-                            : 'Pause all control'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                            color: palette.primaryFg,
-                            fontSize: wide ? 12 : 11,
-                            fontWeight: FontWeight.w600)),
-                  )),
+                        height: wide ? 30 : 20,
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        borderRadius: 5,
+                        bgColor: palette.primaryBg,
+                        hoverBgColor: palette.primaryBorder,
+                        enabled: !limiting,
+                        onTap: limiting
+                            ? null
+                            : () => checkClickTime(client.id,
+                                () => _limitToViewing(client, pending)),
+                        child: Text(
+                            translate(pending
+                                ? 'Allow viewing only'
+                                : 'Pause all control'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                color: palette.primaryFg,
+                                fontSize: wide ? 12 : 11,
+                                fontWeight: FontWeight.w600)),
+                      )),
                   const SizedBox(width: 8),
                 ],
                 Text(
@@ -2365,7 +2366,7 @@ class ConnectionManagerState extends State<ConnectionManager>
           for (var r = 0; r < rows; r++) ...[
             if (r > 0) const SizedBox(height: 5.0),
             SizedBox(
-              height: wide ? 54.0 : 30.0,
+              height: wide ? 48.0 : 30.0,
               child: Row(
                 children: [
                   Expanded(
@@ -2428,7 +2429,7 @@ class ConnectionManagerState extends State<ConnectionManager>
       child: Opacity(
         opacity: canModify ? 1.0 : 0.65,
         child: _CmHoverButton(
-          height: wide ? 54.0 : 30.0,
+          height: wide ? 48.0 : 30.0,
           padding: const EdgeInsets.symmetric(horizontal: 7),
           borderRadius: 6,
           bgColor: bgColor,
@@ -2489,10 +2490,11 @@ class ConnectionManagerState extends State<ConnectionManager>
                           ])
                     : Text(
                         label,
-                        maxLines: 1,
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 11,
+                          height: 1.1,
                           fontWeight:
                               item.enabled ? FontWeight.w600 : FontWeight.w500,
                           color: fgColor,

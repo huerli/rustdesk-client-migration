@@ -172,7 +172,7 @@ class _FileManagerPageState extends State<FileManagerPage>
         final p = ClientPalette.of(context);
         final tabs = widget.tabController;
         return willPopScope(Scaffold(
-          backgroundColor: p.surface,
+          backgroundColor: p.canvas,
           body: Column(children: [
             if (!isWeb && tabs != null)
               DesktopSessionHeader(
@@ -180,21 +180,32 @@ class _FileManagerPageState extends State<FileManagerPage>
                   tabKey: widget.id,
                   peerId: widget.id,
                   title: 'Transfer file',
-                  icon: Icons.folder_outlined),
+                  icon: Icons.folder_outlined,
+                  actions: [_transferControls(p)]),
+            if (!isWeb && tabs == null)
+              Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: _transferControls(p)),
             Expanded(
-                child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                  if (!isWeb) ...[
-                    Expanded(
-                        child: dropArea(FileManagerView(
-                            model.localController, _ffi, _mouseFocusScope))),
-                    _transferControls(p),
-                  ],
-                  Expanded(
-                      child: dropArea(FileManagerView(
-                          model.remoteController, _ffi, _mouseFocusScope))),
-                ])),
+                child: Padding(
+                    padding: const EdgeInsets.all(10),
+                    child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (!isWeb) ...[
+                            Expanded(
+                                child: dropArea(FileManagerView(
+                                    model.localController,
+                                    _ffi,
+                                    _mouseFocusScope))),
+                            const SizedBox(width: 10),
+                          ],
+                          Expanded(
+                              child: dropArea(FileManagerView(
+                                  model.remoteController,
+                                  _ffi,
+                                  _mouseFocusScope))),
+                        ]))),
             Obx(() {
               final jobs = jobController.jobTable.toList(growable: false);
               final height = MediaQuery.sizeOf(context).height;
@@ -204,7 +215,7 @@ class _FileManagerPageState extends State<FileManagerPage>
                       ? 2
                       : 3;
               return SizedBox(
-                  height: 36.0 + min(maxRows, jobs.length) * 48,
+                  height: _queueHeader + min(maxRows, jobs.length) * _queueRow,
                   child: _transferQueue(p, jobs));
             }),
           ]),
@@ -234,18 +245,20 @@ class _FileManagerPageState extends State<FileManagerPage>
                         }
                       : null,
                   style: OutlinedButton.styleFrom(
-                      minimumSize: const Size(0, 36),
+                      minimumSize: const Size(0, 25),
+                      visualDensity: VisualDensity.standard,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       padding: const EdgeInsets.symmetric(horizontal: 6),
-                      backgroundColor: local ? p.brand : p.surface,
+                      backgroundColor: local ? p.brandSolid : p.surface,
                       foregroundColor: local ? Colors.white : p.body,
                       disabledBackgroundColor:
-                          local ? p.brand.withOpacity(.38) : p.surface,
+                          local ? p.brandSolid.withOpacity(.38) : p.surface,
                       disabledForegroundColor: local ? Colors.white : p.muted,
                       side: local
                           ? BorderSide.none
                           : BorderSide(color: p.strongBorder),
                       shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(7))),
+                          borderRadius: BorderRadius.circular(6))),
                   child: Row(
                       textDirection: TextDirection.ltr,
                       mainAxisAlignment: MainAxisAlignment.center,
@@ -259,21 +272,16 @@ class _FileManagerPageState extends State<FileManagerPage>
                         if (local) arrow,
                       ])));
         });
-    return Container(
-        width: MediaQuery.sizeOf(context).width >= 880 ? 94 : 76,
-        decoration: BoxDecoration(
-            color: p.subtleSurface,
-            border: Border.symmetric(vertical: BorderSide(color: p.border))),
-        padding: const EdgeInsets.symmetric(horizontal: 7),
-        child: Center(
-            child: SingleChildScrollView(
-                primary: false,
-                child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  button(model.localController),
-                  const SizedBox(height: 6),
-                  button(model.remoteController)
-                ]))));
+    final width = MediaQuery.sizeOf(context).width >= 880 ? 88.0 : 72.0;
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      SizedBox(width: width, child: button(model.localController)),
+      const SizedBox(width: 6),
+      SizedBox(width: width, child: button(model.remoteController)),
+    ]);
   }
+
+  static const double _queueHeader = 32;
+  static const double _queueRow = 42;
 
   Widget dropArea(FileManagerView fileView) {
     return DropTarget(
@@ -296,7 +304,7 @@ class _FileManagerPageState extends State<FileManagerPage>
             border: Border(top: BorderSide(color: p.border))),
         child: Column(children: [
           SizedBox(
-              height: 35,
+              height: _queueHeader - 1,
               child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 14),
                   child: Row(children: [
@@ -326,7 +334,7 @@ class _FileManagerPageState extends State<FileManagerPage>
               child: ListView.builder(
                   controller: _queueScroll,
                   itemCount: jobs.length,
-                  itemExtent: 48,
+                  itemExtent: _queueRow,
                   itemBuilder: (context, index) {
                     final item = jobs[index];
                     final location = AndroidDocuments.displayPath(item.jobName);
@@ -486,7 +494,7 @@ class _FileManagerViewState extends State<FileManagerView> {
       DateTime.now().millisecondsSinceEpoch - bind.getDoubleClickTime() - 1000;
   Entry? _lastClickEntry;
 
-  double? _windowWidthPrev;
+  double? _columnsWidth;
   double _fileTransferMinimumWidth = 0.0;
 
   FileController get controller => widget.controller;
@@ -516,19 +524,23 @@ class _FileManagerViewState extends State<FileManagerView> {
 
   @override
   Widget build(BuildContext context) {
-    _handleColumnPorportions();
+    _updateColumnWidths();
+    final p = ClientPalette.of(context);
     return Container(
-      color: ClientPalette.of(context).surface,
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: p.surface,
+        border: Border.all(color: p.border),
+        borderRadius: BorderRadius.circular(8),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Container(
-              padding: const EdgeInsets.fromLTRB(12, 9, 12, 7),
+              padding: const EdgeInsets.fromLTRB(8, 6, 8, 5),
               decoration: BoxDecoration(
-                  color: ClientPalette.of(context).subtleSurface,
-                  border: Border(
-                      bottom:
-                          BorderSide(color: ClientPalette.of(context).border))),
+                  color: p.trackSurface,
+                  border: Border(bottom: BorderSide(color: p.border))),
               child: headTools()),
           Expanded(
             child: Row(
@@ -559,24 +571,25 @@ class _FileManagerViewState extends State<FileManagerView> {
     );
   }
 
-  void _handleColumnPorportions() {
-    final windowWidthNow = MediaQuery.of(context).size.width;
-    if (_windowWidthPrev == null) {
-      _windowWidthPrev = windowWidthNow;
-      final defaultColumnWidth = windowWidthNow * 0.115;
-      _fileTransferMinimumWidth = defaultColumnWidth / 3;
-      _nameColWidth.value = defaultColumnWidth;
-      _modifiedColWidth.value = defaultColumnWidth;
-      _sizeColWidth.value = defaultColumnWidth;
-    }
-
-    if (_windowWidthPrev != windowWidthNow) {
-      final difference = windowWidthNow / _windowWidthPrev!;
-      _windowWidthPrev = windowWidthNow;
-      _fileTransferMinimumWidth *= difference;
-      _nameColWidth.value *= difference;
-      _modifiedColWidth.value *= difference;
-      _sizeColWidth.value *= difference;
+  void _updateColumnWidths() {
+    // A child window can report a tiny placeholder size before GTK lays it out.
+    // Wait for a usable pane. Scaling zero-width columns cannot recover them.
+    final width = MediaQuery.sizeOf(context).width;
+    final available = isWeb ? width * .345 : width / 2 - 40;
+    if (available <= 0 || available == _columnsWidth) return;
+    final previous = _columnsWidth;
+    _columnsWidth = available;
+    _fileTransferMinimumWidth = available * .08;
+    if (previous == null) {
+      _nameColWidth.value = available * (isWeb ? 1 / 3 : .5);
+      _modifiedColWidth.value = available * (isWeb ? 1 / 3 : .3);
+      _sizeColWidth.value = available * (isWeb ? 1 / 3 : .2);
+    } else {
+      // Preserve the user's divider positions when the window is resized.
+      final scale = available / previous;
+      _nameColWidth.value *= scale;
+      _modifiedColWidth.value *= scale;
+      _sizeColWidth.value *= scale;
     }
   }
 
@@ -600,12 +613,12 @@ class _FileManagerViewState extends State<FileManagerView> {
       child: Column(
         children: [
           Padding(
-              padding: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.only(bottom: 4),
               child: Row(children: [
                 Icon(isLocal ? Icons.computer_rounded : Icons.dns_outlined,
                     size: 17, color: ClientPalette.of(context).primaryFg),
                 const SizedBox(width: 7),
-                Flexible(
+                Expanded(
                     child: Text(
                         translate(
                             isLocal ? 'Local Computer' : 'Remote Computer'),
@@ -623,6 +636,7 @@ class _FileManagerViewState extends State<FileManagerView> {
                     style: TextStyle(
                         color: ClientPalette.of(context).primaryFg,
                         fontWeight: FontWeight.w600))),
+                if (!isWeb) _fileActions(),
               ])),
           // buttons
           Row(
@@ -769,263 +783,266 @@ class _FileManagerViewState extends State<FileManagerView> {
               ),
             ],
           ),
-          Row(
-            textDirection: isLocal ? TextDirection.ltr : TextDirection.rtl,
-            children: [
-              Expanded(
-                child: Row(
-                  mainAxisAlignment:
-                      isLocal ? MainAxisAlignment.start : MainAxisAlignment.end,
-                  children: [
-                    MenuButton(
-                      tooltip: translate('Home'),
-                      padding: EdgeInsets.only(
-                        right: 3,
-                      ),
-                      onPressed: () {
-                        controller.goToHomeDirectory();
-                      },
-                      child: SvgPicture.asset(
-                        "assets/home.svg",
-                        colorFilter:
-                            svgColor(Theme.of(context).tabBarTheme.labelColor),
-                      ),
-                      color: Theme.of(context).cardColor,
-                      hoverColor: Theme.of(context).hoverColor,
-                    ),
-                    MenuButton(
-                      tooltip: translate('Create Folder'),
-                      onPressed: () {
-                        var name = '';
-                        String? errorText;
-                        _ffi.dialogManager.show((setState, close, context) {
-                          submit() {
-                            if (name.isNotEmpty) {
-                              if (!PathUtil.validName(
-                                  name, controller.options.value.isWindows)) {
-                                setState(() {
-                                  errorText = translate("Invalid folder name");
-                                });
-                                return;
-                              }
-                              controller.createDir(PathUtil.join(
-                                controller.directory.value.path,
-                                name,
-                                controller.options.value.isWindows,
-                              ));
-                              close();
-                            }
-                          }
-
-                          cancel() => close(false);
-                          return CustomAlertDialog(
-                            headerIcon: Icons.create_new_folder_outlined,
-                            title: Text(translate('Create Folder')),
-                            dialogWidth: 412,
-                            content: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                TextFormField(
-                                  decoration: InputDecoration(
-                                    labelText: translate(
-                                      "Please enter the folder name",
-                                    ),
-                                    errorText: errorText,
-                                  ),
-                                  onChanged: (value) {
-                                    name = value;
-                                    if (errorText != null) {
-                                      setState(() => errorText = null);
-                                    }
-                                  },
-                                  autofocus: true,
-                                ).workaroundFreezeLinuxMint(),
-                              ],
-                            ),
-                            actions: [
-                              dialogButton(
-                                "Cancel",
-                                icon: Icon(Icons.close_rounded),
-                                onPressed: cancel,
-                                isOutline: true,
-                              ),
-                              dialogButton(
-                                "OK",
-                                icon: Icon(Icons.done_rounded),
-                                onPressed: submit,
-                              ),
-                            ],
-                            onSubmit: submit,
-                            onCancel: cancel,
-                          );
-                        });
-                      },
-                      child: SvgPicture.asset(
-                        "assets/folder_new.svg",
-                        colorFilter:
-                            svgColor(Theme.of(context).tabBarTheme.labelColor),
-                      ),
-                      color: Theme.of(context).cardColor,
-                      hoverColor: Theme.of(context).hoverColor,
-                    ),
-                    Obx(() => MenuButton(
-                          tooltip: translate('Delete'),
-                          onPressed: SelectedItems.valid(selectedItems.items)
-                              ? () async {
-                                  await (controller
-                                      .removeAction(selectedItems));
-                                  selectedItems.clear();
-                                }
-                              : null,
-                          child: SvgPicture.asset(
-                            "assets/trash.svg",
-                            colorFilter: svgColor(
-                                Theme.of(context).tabBarTheme.labelColor),
+          if (isWeb)
+            Row(
+              textDirection: isLocal ? TextDirection.ltr : TextDirection.rtl,
+              children: [
+                Expanded(child: _fileActions()),
+                if (isWeb)
+                  Obx(() => ElevatedButton.icon(
+                        style: ButtonStyle(
+                          padding:
+                              MaterialStateProperty.all<EdgeInsetsGeometry>(
+                                  isLocal
+                                      ? EdgeInsets.only(left: 10)
+                                      : EdgeInsets.only(right: 10)),
+                          backgroundColor: MaterialStateProperty.all(
+                            selectedItems.items.isEmpty
+                                ? MyTheme.accent80
+                                : MyTheme.accent,
                           ),
-                          color: Theme.of(context).cardColor,
-                          hoverColor: Theme.of(context).hoverColor,
-                        )),
-                    menu(isLocal: isLocal),
-                  ],
-                ),
-              ),
-              if (isWeb)
-                Obx(() => ElevatedButton.icon(
-                      style: ButtonStyle(
-                        padding: MaterialStateProperty.all<EdgeInsetsGeometry>(
-                            isLocal
-                                ? EdgeInsets.only(left: 10)
-                                : EdgeInsets.only(right: 10)),
-                        backgroundColor: MaterialStateProperty.all(
-                          selectedItems.items.isEmpty
-                              ? MyTheme.accent80
-                              : MyTheme.accent,
                         ),
-                      ),
-                      onPressed: () =>
-                          {webselectFiles(is_folder: isUploadFolder.value)},
-                      label: InkWell(
-                        hoverColor: Colors.transparent,
-                        splashColor: Colors.transparent,
-                        highlightColor: Colors.transparent,
-                        focusColor: Colors.transparent,
-                        onTapDown: (e) {
-                          final x = e.globalPosition.dx;
-                          final y = e.globalPosition.dy;
-                          uploadButtonTapPosition =
-                              RelativeRect.fromLTRB(x, y, x, y);
-                        },
-                        onTap: () async {
-                          final value = await showMenu<bool>(
-                              context: context,
-                              position: uploadButtonTapPosition,
-                              items: [
-                                PopupMenuItem<bool>(
-                                  value: false,
-                                  child: Text(translate('Upload files')),
-                                ),
-                                PopupMenuItem<bool>(
-                                  value: true,
-                                  child: Text(translate('Upload folder')),
-                                ),
-                              ]);
-                          if (value != null) {
-                            isUploadFolder.value = value;
-                            bind.mainSetLocalOption(
-                                key: 'upload-folder-button',
-                                value: value ? 'Y' : '');
-                            webselectFiles(is_folder: value);
-                          }
-                        },
-                        child: Icon(Icons.arrow_drop_down),
-                      ),
-                      icon: Text(
-                        translate(isUploadFolder.isTrue
-                            ? 'Upload folder'
-                            : 'Upload files'),
-                        textAlign: TextAlign.right,
-                        style: TextStyle(
-                          color: Colors.white,
-                        ),
-                      ).marginOnly(left: 8),
-                    )).marginOnly(left: 16),
-              if (isWeb)
-                Obx(() => ElevatedButton.icon(
-                      style: ButtonStyle(
-                        padding: MaterialStateProperty.all<EdgeInsetsGeometry>(
-                            isLocal
-                                ? EdgeInsets.only(left: 10)
-                                : EdgeInsets.only(right: 10)),
-                        backgroundColor: MaterialStateProperty.all(
-                          selectedItems.items.isEmpty
-                              ? MyTheme.accent80
-                              : MyTheme.accent,
-                        ),
-                      ),
-                      onPressed: SelectedItems.valid(selectedItems.items)
-                          ? () {
-                              final otherSideData =
-                                  controller.getOtherSideDirectoryData();
-                              controller.sendFiles(
-                                  selectedItems, otherSideData);
-                              selectedItems.clear();
-                            }
-                          : null,
-                      icon: isLocal
-                          ? Text(
-                              translate('Send'),
-                              textAlign: TextAlign.right,
-                              style: TextStyle(
-                                color: selectedItems.items.isEmpty
-                                    ? Theme.of(context).brightness ==
-                                            Brightness.light
-                                        ? MyTheme.grayBg
-                                        : MyTheme.darkGray
-                                    : Colors.white,
-                              ),
-                            )
-                          : isWeb
-                              ? Offstage()
-                              : RotatedBox(
-                                  quarterTurns: 2,
-                                  child: SvgPicture.asset(
-                                    "assets/arrow.svg",
-                                    colorFilter: svgColor(
-                                        selectedItems.items.isEmpty
-                                            ? Theme.of(context).brightness ==
-                                                    Brightness.light
-                                                ? MyTheme.grayBg
-                                                : MyTheme.darkGray
-                                            : Colors.white),
-                                    alignment: Alignment.bottomRight,
+                        onPressed: () =>
+                            {webselectFiles(is_folder: isUploadFolder.value)},
+                        label: InkWell(
+                          hoverColor: Colors.transparent,
+                          splashColor: Colors.transparent,
+                          highlightColor: Colors.transparent,
+                          focusColor: Colors.transparent,
+                          onTapDown: (e) {
+                            final x = e.globalPosition.dx;
+                            final y = e.globalPosition.dy;
+                            uploadButtonTapPosition =
+                                RelativeRect.fromLTRB(x, y, x, y);
+                          },
+                          onTap: () async {
+                            final value = await showMenu<bool>(
+                                context: context,
+                                position: uploadButtonTapPosition,
+                                items: [
+                                  PopupMenuItem<bool>(
+                                    value: false,
+                                    child: Text(translate('Upload files')),
                                   ),
+                                  PopupMenuItem<bool>(
+                                    value: true,
+                                    child: Text(translate('Upload folder')),
+                                  ),
+                                ]);
+                            if (value != null) {
+                              isUploadFolder.value = value;
+                              bind.mainSetLocalOption(
+                                  key: 'upload-folder-button',
+                                  value: value ? 'Y' : '');
+                              webselectFiles(is_folder: value);
+                            }
+                          },
+                          child: Icon(Icons.arrow_drop_down),
+                        ),
+                        icon: Text(
+                          translate(isUploadFolder.isTrue
+                              ? 'Upload folder'
+                              : 'Upload files'),
+                          textAlign: TextAlign.right,
+                          style: TextStyle(
+                            color: Colors.white,
+                          ),
+                        ).marginOnly(left: 8),
+                      )).marginOnly(left: 16),
+                if (isWeb)
+                  Obx(() => ElevatedButton.icon(
+                        style: ButtonStyle(
+                          padding:
+                              MaterialStateProperty.all<EdgeInsetsGeometry>(
+                                  isLocal
+                                      ? EdgeInsets.only(left: 10)
+                                      : EdgeInsets.only(right: 10)),
+                          backgroundColor: MaterialStateProperty.all(
+                            selectedItems.items.isEmpty
+                                ? MyTheme.accent80
+                                : MyTheme.accent,
+                          ),
+                        ),
+                        onPressed: SelectedItems.valid(selectedItems.items)
+                            ? () {
+                                final otherSideData =
+                                    controller.getOtherSideDirectoryData();
+                                controller.sendFiles(
+                                    selectedItems, otherSideData);
+                                selectedItems.clear();
+                              }
+                            : null,
+                        icon: isLocal
+                            ? Text(
+                                translate('Send'),
+                                textAlign: TextAlign.right,
+                                style: TextStyle(
+                                  color: selectedItems.items.isEmpty
+                                      ? Theme.of(context).brightness ==
+                                              Brightness.light
+                                          ? MyTheme.grayBg
+                                          : MyTheme.darkGray
+                                      : Colors.white,
                                 ),
-                      label: isLocal
-                          ? SvgPicture.asset(
-                              "assets/arrow.svg",
-                              colorFilter: svgColor(selectedItems.items.isEmpty
-                                  ? Theme.of(context).brightness ==
-                                          Brightness.light
-                                      ? MyTheme.grayBg
-                                      : MyTheme.darkGray
-                                  : Colors.white),
-                            )
-                          : Text(
-                              translate(isWeb ? 'Download' : 'Receive'),
-                              style: TextStyle(
-                                color: selectedItems.items.isEmpty
-                                    ? Theme.of(context).brightness ==
-                                            Brightness.light
-                                        ? MyTheme.grayBg
-                                        : MyTheme.darkGray
-                                    : Colors.white,
+                              )
+                            : isWeb
+                                ? Offstage()
+                                : RotatedBox(
+                                    quarterTurns: 2,
+                                    child: SvgPicture.asset(
+                                      "assets/arrow.svg",
+                                      colorFilter: svgColor(
+                                          selectedItems.items.isEmpty
+                                              ? Theme.of(context).brightness ==
+                                                      Brightness.light
+                                                  ? MyTheme.grayBg
+                                                  : MyTheme.darkGray
+                                              : Colors.white),
+                                      alignment: Alignment.bottomRight,
+                                    ),
+                                  ),
+                        label: isLocal
+                            ? SvgPicture.asset(
+                                "assets/arrow.svg",
+                                colorFilter: svgColor(
+                                    selectedItems.items.isEmpty
+                                        ? Theme.of(context).brightness ==
+                                                Brightness.light
+                                            ? MyTheme.grayBg
+                                            : MyTheme.darkGray
+                                        : Colors.white),
+                              )
+                            : Text(
+                                translate(isWeb ? 'Download' : 'Receive'),
+                                style: TextStyle(
+                                  color: selectedItems.items.isEmpty
+                                      ? Theme.of(context).brightness ==
+                                              Brightness.light
+                                          ? MyTheme.grayBg
+                                          : MyTheme.darkGray
+                                      : Colors.white,
+                                ),
                               ),
-                            ),
-                    )),
-            ],
-          ).marginOnly(top: 8.0)
+                      )),
+              ],
+            ).marginOnly(top: 8.0)
         ],
       ),
+    );
+  }
+
+  Widget _fileActions() {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      mainAxisAlignment:
+          isLocal ? MainAxisAlignment.start : MainAxisAlignment.end,
+      children: [
+        MenuButton(
+          tooltip: translate('Home'),
+          padding: EdgeInsets.only(
+            right: 3,
+          ),
+          onPressed: () {
+            controller.goToHomeDirectory();
+          },
+          child: SvgPicture.asset(
+            "assets/home.svg",
+            colorFilter: svgColor(Theme.of(context).tabBarTheme.labelColor),
+          ),
+          color: Theme.of(context).cardColor,
+          hoverColor: Theme.of(context).hoverColor,
+        ),
+        MenuButton(
+          tooltip: translate('Create Folder'),
+          onPressed: () {
+            var name = '';
+            String? errorText;
+            _ffi.dialogManager.show((setState, close, context) {
+              submit() {
+                if (name.isNotEmpty) {
+                  if (!PathUtil.validName(
+                      name, controller.options.value.isWindows)) {
+                    setState(() {
+                      errorText = translate("Invalid folder name");
+                    });
+                    return;
+                  }
+                  controller.createDir(PathUtil.join(
+                    controller.directory.value.path,
+                    name,
+                    controller.options.value.isWindows,
+                  ));
+                  close();
+                }
+              }
+
+              cancel() => close(false);
+              return CustomAlertDialog(
+                headerIcon: Icons.create_new_folder_outlined,
+                title: Text(translate('Create Folder')),
+                dialogWidth: 412,
+                content: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextFormField(
+                      decoration: InputDecoration(
+                        labelText: translate(
+                          "Please enter the folder name",
+                        ),
+                        errorText: errorText,
+                      ),
+                      onChanged: (value) {
+                        name = value;
+                        if (errorText != null) {
+                          setState(() => errorText = null);
+                        }
+                      },
+                      autofocus: true,
+                    ).workaroundFreezeLinuxMint(),
+                  ],
+                ),
+                actions: [
+                  dialogButton(
+                    "Cancel",
+                    icon: Icon(Icons.close_rounded),
+                    onPressed: cancel,
+                    isOutline: true,
+                  ),
+                  dialogButton(
+                    "OK",
+                    icon: Icon(Icons.done_rounded),
+                    onPressed: submit,
+                  ),
+                ],
+                onSubmit: submit,
+                onCancel: cancel,
+              );
+            });
+          },
+          child: SvgPicture.asset(
+            "assets/folder_new.svg",
+            colorFilter: svgColor(Theme.of(context).tabBarTheme.labelColor),
+          ),
+          color: Theme.of(context).cardColor,
+          hoverColor: Theme.of(context).hoverColor,
+        ),
+        Obx(() => MenuButton(
+              tooltip: translate('Delete'),
+              onPressed: SelectedItems.valid(selectedItems.items)
+                  ? () async {
+                      await (controller.removeAction(selectedItems));
+                      selectedItems.clear();
+                    }
+                  : null,
+              child: SvgPicture.asset(
+                "assets/trash.svg",
+                colorFilter: svgColor(Theme.of(context).tabBarTheme.labelColor),
+              ),
+              color: Theme.of(context).cardColor,
+              hoverColor: Theme.of(context).hoverColor,
+            )),
+        menu(isLocal: isLocal),
+      ],
     );
   }
 

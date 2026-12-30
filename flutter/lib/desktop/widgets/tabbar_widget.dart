@@ -663,7 +663,9 @@ class _DesktopTabState extends State<DesktopTab>
                           });
                         }
                       }
-                    : (isIncomingHomePage ? () {} : null), // Keep tap recognizer for Windows touch.
+                    : (isIncomingHomePage
+                        ? () {}
+                        : null), // Keep tap recognizer for Windows touch.
                 onPanStart: (_) => startDragging(isMainWindow),
                 onPanCancel: () {
                   // We want to disable dragging of the tab area in the tab bar.
@@ -689,7 +691,7 @@ class _DesktopTabState extends State<DesktopTab>
                       child: Row(children: [
                         Offstage(
                           offstage: !showLogo,
-                          child: loadIcon(isMainWindow ? 20 : 16),
+                          child: loadIcon(16),
                         ),
                         Offstage(
                             offstage: !showTitle,
@@ -1153,8 +1155,6 @@ class _TabState extends State<_Tab> with RestorationMixin {
                   : widget.label.value,
               textAlign: TextAlign.center,
               style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
                   color: isSelected
                       ? MyTheme.tabbar(context).selectedTextColor
                       : MyTheme.tabbar(context).unSelectedTextColor),
@@ -1227,17 +1227,9 @@ class _TabState extends State<_Tab> with RestorationMixin {
                   )
                 : null,
             child: Container(
-              margin: widget.tabType == DesktopTabType.main
-                  ? const EdgeInsets.only(top: 2)
-                  : null,
-              decoration: BoxDecoration(
-                color: isSelected
-                    ? widget.selectedTabBackgroundColor
-                    : widget.unSelectedTabBackgroundColor,
-                borderRadius: widget.tabType == DesktopTabType.main
-                    ? const BorderRadius.vertical(top: Radius.circular(7))
-                    : null,
-              ),
+              color: isSelected
+                  ? widget.selectedTabBackgroundColor
+                  : widget.unSelectedTabBackgroundColor,
               child: Row(
                 children: [
                   SizedBox(
@@ -1435,20 +1427,30 @@ class _TabDropDownButtonState extends State<_TabDropDownButton> {
           constraints: const BoxConstraints(minWidth: 240, maxWidth: 320),
           items: [
             for (final key in sortedKeys)
-              if (state.tabs.indexWhere((tab) => tab.key == key) case final index when index >= 0)
+              if (state.tabs.indexWhere((tab) => tab.key == key)
+                  case final index when index >= 0)
                 mod_menu.PopupMenuItem<String>(
                   value: key,
-                  height: 36,
-                  padding: const EdgeInsetsDirectional.only(start: 10, end: 4).resolve(Directionality.of(context)),
+                  height: 32,
+                  padding: const EdgeInsetsDirectional.only(start: 10, end: 4)
+                      .resolve(Directionality.of(context)),
                   child: Row(children: [
-                    Icon(index == state.selected ? Icons.check_rounded : Icons.tab_outlined,
-                        color: index == state.selected ? p.primaryFg : p.muted, size: 16),
+                    Icon(
+                        index == state.selected
+                            ? Icons.check_rounded
+                            : Icons.tab_outlined,
+                        color: index == state.selected ? p.primaryFg : p.muted,
+                        size: 16),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
                         '${index + 1}. ${widget.labelGetter?.call(key).value ?? state.tabs[index].label}',
-                        maxLines: 1, overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: index == state.selected ? p.primaryFg : p.title, fontSize: 13),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            color:
+                                index == state.selected ? p.primaryFg : p.title,
+                            fontSize: 13),
                       ),
                     ),
                     if (state.tabs[index].onTabCloseButton != null)
@@ -1456,20 +1458,25 @@ class _TabDropDownButtonState extends State<_TabDropDownButton> {
                         tooltip: translate('Close'),
                         color: p.muted,
                         hoverColor: p.dangerBg,
-                        constraints: const BoxConstraints.tightFor(width: 36, height: 36),
+                        constraints: const BoxConstraints.tightFor(
+                            width: 36, height: 36),
                         icon: const Icon(Icons.close_rounded, size: 16),
                         onPressed: () {
                           Navigator.of(context).pop();
-                          widget.controller.state.value.tabs.firstWhereOrNull(
-                              (tab) => tab.key == key)?.onTabCloseButton?.call();
+                          widget.controller.state.value.tabs
+                              .firstWhereOrNull((tab) => tab.key == key)
+                              ?.onTabCloseButton
+                              ?.call();
                         },
                       ),
                   ]),
                 ),
           ],
         );
-        if (mounted && chosen != null &&
-            widget.controller.state.value.tabs.any((tab) => tab.key == chosen)) {
+        if (mounted &&
+            chosen != null &&
+            widget.controller.state.value.tabs
+                .any((tab) => tab.key == chosen)) {
           widget.controller.jumpToByKey(chosen);
         }
       },
@@ -1505,21 +1512,29 @@ class TabbarTheme extends ThemeExtension<TabbarTheme> {
       required this.closeHoverColor,
       required this.selectedTabBackgroundColor});
 
-  static final light = _clientBar(const ClientPalette(false));
-  static final dark = _clientBar(const ClientPalette(true));
+  static const light = TabbarTheme(
+      selectedTabIconColor: MyTheme.accent,
+      unSelectedTabIconColor: Color.fromARGB(255, 162, 203, 241),
+      selectedTextColor: Colors.black,
+      unSelectedTextColor: Color.fromARGB(255, 112, 112, 112),
+      selectedIconColor: Color.fromARGB(255, 26, 26, 26),
+      unSelectedIconColor: Color.fromARGB(255, 96, 96, 96),
+      dividerColor: Color.fromARGB(255, 238, 238, 238),
+      hoverColor: Colors.white54,
+      closeHoverColor: Colors.white,
+      selectedTabBackgroundColor: Colors.white54);
 
-  static TabbarTheme _clientBar(ClientPalette p) => TabbarTheme(
-        selectedTabIconColor: p.primaryFg,
-        unSelectedTabIconColor: p.muted,
-        selectedTextColor: p.title,
-        unSelectedTextColor: p.label,
-        selectedIconColor: p.title,
-        unSelectedIconColor: p.label,
-        dividerColor: p.border,
-        hoverColor: p.controlHover,
-        closeHoverColor: p.trackSurface,
-        selectedTabBackgroundColor: p.surface,
-      );
+  static const dark = TabbarTheme(
+      selectedTabIconColor: MyTheme.accent,
+      unSelectedTabIconColor: Color.fromARGB(255, 30, 65, 98),
+      selectedTextColor: Colors.white,
+      unSelectedTextColor: Color.fromARGB(255, 192, 192, 192),
+      selectedIconColor: Color.fromARGB(255, 192, 192, 192),
+      unSelectedIconColor: Color.fromARGB(255, 255, 255, 255),
+      dividerColor: Color.fromARGB(255, 64, 64, 64),
+      hoverColor: Colors.black26,
+      closeHoverColor: Colors.black,
+      selectedTabBackgroundColor: Colors.black26);
 
   @override
   ThemeExtension<TabbarTheme> copyWith({

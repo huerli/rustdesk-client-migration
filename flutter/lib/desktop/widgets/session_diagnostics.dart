@@ -81,7 +81,7 @@ class SessionDiagnosticsButton extends StatelessWidget {
         padding: const WidgetStatePropertyAll(EdgeInsets.zero),
         shape: WidgetStatePropertyAll(
           RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(9),
             side: BorderSide(
               color: isDark ? const Color(0xFF2A3446) : const Color(0xFFE2E8F0),
               width: 1,

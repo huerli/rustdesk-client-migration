@@ -410,7 +410,24 @@ class MyTheme {
   // Apply the shared chrome at the app boundary. Session surfaces use their
   // own contrast targets and explicit video, camera and terminal backgrounds.
   static ThemeData _clientTheme(ThemeData theme) {
-    if (!isAndroid && !isDesktop) return theme;
+    if (isDesktop) {
+      // Keep the compact desktop input, tab, dialog and button themes.
+      final p = DesktopPalette(theme.brightness == Brightness.dark);
+      return theme.copyWith(
+        primaryColor: p.brand,
+        cardColor: p.surface,
+        dialogBackgroundColor: p.surface,
+        scaffoldBackgroundColor: p.canvas,
+        dividerColor: p.border,
+        colorScheme: theme.colorScheme.copyWith(
+          primary: p.brand,
+          secondary: p.brand,
+          surface: p.surface,
+          onSurface: p.title,
+        ),
+      );
+    }
+    if (!isAndroid) return theme;
     final p = ClientPalette(theme.brightness == Brightness.dark);
     final action = p.primaryFg;
     return theme.copyWith(
@@ -490,10 +507,14 @@ class MyTheme {
           side: BorderSide(color: p.strongBorder),
         ),
         titleTextStyle: TextStyle(
-          fontSize: 16, fontWeight: FontWeight.w700, color: p.title,
+          fontSize: 16,
+          fontWeight: FontWeight.w700,
+          color: p.title,
         ),
         contentTextStyle: TextStyle(
-          fontSize: isAndroid ? 14 : 13, color: p.body, height: 1.4,
+          fontSize: isAndroid ? 14 : 13,
+          color: p.body,
+          height: 1.4,
         ),
       ),
       popupMenuTheme: theme.popupMenuTheme.copyWith(
@@ -1627,17 +1648,18 @@ class _CustomAlertDialogState extends State<CustomAlertDialog> {
       return wrapFocusScope(LayoutBuilder(builder: (context, bounds) {
         final media = MediaQuery.of(context);
         // In a nested overlay the Scaffold may have consumed the IME insets.
-        final height = min(bounds.maxHeight, media.size.height - media.viewInsets.vertical);
-        final compactInsets = isAndroid && height - media.padding.vertical < 200;
+        final height = min(
+            bounds.maxHeight, media.size.height - media.viewInsets.vertical);
+        final compactInsets =
+            isAndroid && height - media.padding.vertical < 200;
         final mobileActions = <Widget>[
           if (widget.leadingActions != null) ...widget.leadingActions!,
           if (widget.actions != null) ...widget.actions!,
         ];
         // With a landscape IME there may be room for just one line. Let
         // the title scroll as well in that case, keeping the actions reachable.
-        final fixedHeader = isAndroid &&
-            height > 260 &&
-            media.textScaler.scale(16) <= 24;
+        final fixedHeader =
+            isAndroid && height > 260 && media.textScaler.scale(16) <= 24;
         final body = ConstrainedBox(
           key: _mobileBodyKey,
           constraints: widget.contentBoxConstraints,
@@ -1691,7 +1713,8 @@ class _CustomAlertDialogState extends State<CustomAlertDialog> {
     final bodyColor = p.body;
     final mutedColor = p.muted;
     final iconBg = widget.destructiveHeader ? p.dangerBg : p.primaryBg;
-    final iconBorder = widget.destructiveHeader ? p.dangerBorder : p.primaryBorder;
+    final iconBorder =
+        widget.destructiveHeader ? p.dangerBorder : p.primaryBorder;
     final iconFg = widget.destructiveHeader ? p.danger : p.primaryFg;
 
     final hasHeader = widget.title != null || widget.headerIcon != null;
@@ -1710,14 +1733,14 @@ class _CustomAlertDialogState extends State<CustomAlertDialog> {
         (widget.contentBoxConstraints.maxWidth.isFinite
             ? (widget.contentBoxConstraints.maxWidth + 36.0).clamp(380.0, 760.0)
             : 536.0);
-    final double resolvedMinWidth = widget.dialogWidth ??
-        (hasFooter ? 380.0 : (hasHeader ? 340.0 : 260.0));
+    final double resolvedMinWidth =
+        widget.dialogWidth ?? (hasFooter ? 380.0 : (hasHeader ? 340.0 : 260.0));
 
     final panel = Container(
       width: widget.dialogWidth,
       decoration: BoxDecoration(
         color: surfaceColor,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(12),
         border: Border.all(color: borderColor, width: 1),
         boxShadow: [
           BoxShadow(
@@ -1729,7 +1752,7 @@ class _CustomAlertDialogState extends State<CustomAlertDialog> {
       ),
       child: Material(
         color: Colors.transparent,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(12),
         clipBehavior: Clip.antiAlias,
         child: Column(
           mainAxisSize: MainAxisSize.min,

@@ -67,15 +67,18 @@ class ClientDialogTarget extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = ClientPalette.of(context);
+    final desktop = p is DesktopPalette;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      padding: desktop
+          ? const EdgeInsets.symmetric(horizontal: 10, vertical: 7)
+          : const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
         color: p.subtleSurface,
         border: Border.all(color: p.border),
-        borderRadius: BorderRadius.circular(11),
+        borderRadius: BorderRadius.circular(desktop ? 7 : 11),
       ),
       child: Row(children: [
-        Icon(icon, size: 20, color: p.muted),
+        Icon(icon, size: desktop ? 16 : 20, color: p.muted),
         const SizedBox(width: 10),
         Expanded(
             child: Column(

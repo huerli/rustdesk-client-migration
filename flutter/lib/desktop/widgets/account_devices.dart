@@ -254,7 +254,8 @@ class _DeviceListState extends State<_DeviceList> with WindowListener {
               padding: const EdgeInsets.all(3),
               decoration: BoxDecoration(
                   color: p.trackSurface,
-                  borderRadius: BorderRadius.circular(9)),
+                  border: Border.all(color: p.border),
+                  borderRadius: BorderRadius.circular(8)),
               child: Row(mainAxisSize: MainAxisSize.min, children: [
                 segment(null, 'All'),
                 segment(true, 'My devices'),
@@ -272,7 +273,7 @@ class _DeviceListState extends State<_DeviceList> with WindowListener {
                     CheckedPopupMenuItem(
                         value: t,
                         checked: selectedTag == t,
-                        height: 34,
+                        height: 30,
                         child: Text(t.isEmpty ? translate('All tags') : t,
                             maxLines: 1, overflow: TextOverflow.ellipsis))
                 ],

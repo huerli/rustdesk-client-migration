@@ -405,7 +405,7 @@ class PopupMenuItemState<T, W extends PopupMenuItem<T>> extends State<W> {
             canRequestFocus: widget.enabled,
             mouseCursor: _EffectiveMouseCursor(
                 widget.mouseCursor, popupMenuTheme.mouseCursor),
-            borderRadius: BorderRadius.circular(9),
+            borderRadius: BorderRadius.circular(isDesktop ? 6 : 9),
             hoverColor: hoverBg,
             focusColor: ClientPalette.of(context).primaryBg,
             highlightColor: pressedBg,

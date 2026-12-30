@@ -14,7 +14,6 @@ import 'package:get/get.dart';
 import 'package:provider/provider.dart';
 
 import '../../common.dart';
-import 'peer_preview.dart';
 import '../../common/formatter/id_formatter.dart';
 import '../../desktop/widgets/device_dialogs.dart';
 import '../../desktop/widgets/remote_update_dialog.dart';
@@ -31,10 +30,13 @@ enum PeerUiType { grid, tile, list }
 
 final peerCardUiType = PeerUiType.grid.obs;
 
-const peerCardMinWidth = 210.0;
+const peerCardMinWidth = 224.0;
 double peerCardHeight(BuildContext context, PeerUiType type) {
   final text = MediaQuery.textScalerOf(context).scale(14);
   final extra = math.max(0.0, text - 14) * 2.6;
+  if (isDesktop || isWebDesktop) {
+    return (type == PeerUiType.grid ? 126.0 : 54.0) + extra;
+  }
   return (type == PeerUiType.grid
           ? 150
           : type == PeerUiType.list
@@ -1078,7 +1080,6 @@ class _PeerCardState extends State<_PeerCard>
     final firstIp = _firstIp(peer);
     final name = _peerTitle(peer);
     final subtitle = _peerSubtitle(peer);
-    final platform = _platformAvatarStyle(peer.platform, p.dark);
     final tags =
         peer.tags.whereType<String>().where((s) => s.isNotEmpty).toList();
     final metadata = {
@@ -1094,14 +1095,8 @@ class _PeerCardState extends State<_PeerCard>
     final canTransfer = peer is! AccountPeer || peer.permits(4);
     final canWake = _desktopLan && !active;
     final hasActions = self || canConnect || canTransfer || canWake;
-    Widget badge(Widget child) => DecoratedBox(
-        decoration: BoxDecoration(
-            color: p.surface,
-            borderRadius: BorderRadius.circular(5),
-            border: Border.all(color: p.border)),
-        child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-            child: child));
+    final direct = !self && active && (_desktopLan || firstIp.isNotEmpty);
+    final hint = metadata.isEmpty ? peer.platform : metadata.join(' · ');
     Widget actions() => SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         child: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -1130,150 +1125,134 @@ class _PeerCardState extends State<_PeerCard>
             ],
           ],
         ]));
-    return DecoratedBox(
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 120),
+      padding: const EdgeInsets.fromLTRB(11, 9, 11, 9),
       decoration: BoxDecoration(
         color: selected ? p.primaryBg : p.surface,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(10),
         border: Border.all(
-            color: selected
-                ? p.primaryFg
-                : _hover
-                    ? p.primaryBorder
-                    : p.border),
+          color: selected || (_hover && direct)
+              ? p.brand
+              : _hover
+                  ? p.strongBorder
+                  : direct
+                      ? p.primaryBorder
+                      : p.border,
+        ),
+        boxShadow: _hover
+            ? [
+                BoxShadow(
+                    color: Colors.black.withOpacity(p.dark ? .18 : .06),
+                    blurRadius: 10,
+                    offset: const Offset(0, 3))
+              ]
+            : null,
       ),
-      child: Padding(
-          padding: const EdgeInsets.all(1),
-          child: Column(children: [
-            Expanded(
-                child: ClipRRect(
-                    borderRadius:
-                        const BorderRadius.vertical(top: Radius.circular(11)),
-                    child: Stack(fit: StackFit.expand, children: [
-                      CustomPaint(
-                          painter: PeerPreview(peer.platform, active, p)),
-                      PositionedDirectional(
-                          top: 7,
-                          end: 7,
-                          child: badge(
-                              Row(mainAxisSize: MainAxisSize.min, children: [
-                            Icon(Icons.circle,
-                                size: 7, color: active ? p.successFg : p.muted),
-                            const SizedBox(width: 5),
-                            Text(translate(active ? 'Online' : 'Offline'),
-                                style: TextStyle(fontSize: 11, color: p.body)),
-                          ]))),
-                      PositionedDirectional(
-                          bottom: 7,
-                          start: 7,
-                          child: badge(
-                              Row(mainAxisSize: MainAxisSize.min, children: [
-                            if (platform.asset == null)
-                              Icon(Icons.devices_outlined,
-                                  size: 13, color: p.label)
-                            else
-                              SvgPicture.asset('assets/${platform.asset!}.svg',
-                                  width: 13,
-                                  height: 13,
-                                  colorFilter: ColorFilter.mode(
-                                      platform.fg, BlendMode.srcIn)),
-                            if (peer.platform.isNotEmpty) ...[
-                              const SizedBox(width: 4),
-                              ConstrainedBox(
-                                  constraints:
-                                      const BoxConstraints(maxWidth: 96),
-                                  child: Text(peer.platform,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                          fontSize: 11, color: p.label))),
-                            ],
-                            if (_shouldBuildPasswordIcon(peer))
-                              Padding(
-                                  padding: const EdgeInsets.only(left: 5),
-                                  child: Icon(Icons.vpn_key_rounded,
-                                      size: 10, color: p.label)),
-                          ]))),
-                      if (_hover && !multiple && hasActions)
-                        ColoredBox(
-                            color: p.surface.withOpacity(.76),
-                            child: Center(child: actions())),
-                    ]))),
-            Divider(height: 1, color: p.border),
-            Padding(
-                padding: const EdgeInsets.fromLTRB(12, 7, 7, 10),
-                child: Column(children: [
-                  Row(children: [
-                    Expanded(
-                        child: Tooltip(
-                            message: _subtitleTooltip(peer, title),
-                            child: Text(name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w600,
-                                    color: p.title)))),
-                    if (!multiple) _favorite(peer, compact: true),
-                    checkBoxOrActionMoreLandscape(peer, isTile: false),
-                  ]),
-                  const SizedBox(height: 3),
-                  Row(children: [
-                    Flexible(
-                        flex: 3,
-                        child: Text(formatID(peer.id),
+      child: LayoutBuilder(builder: (context, bounds) {
+        final narrow = bounds.maxWidth < 190;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(children: [
+              if (bounds.maxWidth >= 152) ...[
+                _buildPlatformAvatar(peer, size: 34, iconSize: 18),
+                const SizedBox(width: 8),
+              ],
+              Expanded(
+                child: Tooltip(
+                  message: title,
+                  waitDuration: const Duration(milliseconds: 600),
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(children: [
+                          Flexible(
+                              child: Text(name,
+                                  overflow: TextOverflow.ellipsis,
+                                  maxLines: 1,
+                                  style: TextStyle(
+                                      color: p.title,
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700))),
+                          if (self && !narrow) ...[
+                            const SizedBox(width: 4),
+                            _buildSelfBadge(p.dark),
+                          ],
+                          if (_shouldBuildPasswordIcon(peer) && !narrow) ...[
+                            const SizedBox(width: 4),
+                            Icon(Icons.vpn_key_rounded,
+                                size: 11, color: p.muted),
+                          ],
+                        ]),
+                        const SizedBox(height: 2),
+                        Text(formatID(peer.id),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                                fontSize: 12,
-                                color: p.body,
+                                color: p.muted,
+                                fontSize: 11.5,
                                 fontFeatures: const [
                                   FontFeature.tabularFigures()
-                                ]))),
-                    const SizedBox(width: 6),
-                    if (self)
-                      Expanded(
-                          flex: 2,
-                          child: Text(translate('This device'),
-                              textAlign: TextAlign.end,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style:
-                                  TextStyle(fontSize: 12, color: p.primaryFg)))
-                    else if (metadata.isNotEmpty)
-                      Expanded(
-                          flex: 2,
-                          child: Align(
-                              alignment: AlignmentDirectional.centerEnd,
-                              child: metadata.first == firstIp
-                                  ? _buildLanIpInline(peer, firstIp, p.dark,
-                                      fontSize: 11)
-                                  : Tooltip(
-                                      message: metadata.join(' · '),
-                                      child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            if (tags.isNotEmpty &&
-                                                tags.first == metadata.first)
-                                              Padding(
-                                                  padding:
-                                                      const EdgeInsets.only(
-                                                          right: 4),
-                                                  child: Icon(Icons.circle,
-                                                      size: 6,
-                                                      color: _accountTagColor(
-                                                          tags.first))),
-                                            Flexible(
-                                                child: Text(metadata.first,
-                                                    maxLines: 1,
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
-                                                    style: TextStyle(
-                                                        fontSize: 12,
-                                                        color: p.muted))),
-                                          ])))),
+                                ])),
+                      ]),
+                ),
+              ),
+              if (!multiple && bounds.maxWidth >= 122)
+                _favorite(peer, compact: true),
+              checkBoxOrActionMoreLandscape(peer, isTile: false),
+            ]),
+            Expanded(
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: Tooltip(
+                  message: title,
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    if (tags.isNotEmpty) ...[
+                      Icon(Icons.circle,
+                          size: 7, color: _accountTagColor(tags.first)),
+                      const SizedBox(width: 5),
+                    ],
+                    Flexible(
+                      child: Text(hint,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: p.muted, fontSize: 11.5)),
+                    ),
                   ]),
-                ])),
-          ])),
+                ),
+              ),
+            ),
+            Divider(color: p.border, height: 1),
+            const SizedBox(height: 7),
+            Row(children: [
+              Icon(Icons.circle,
+                  color: active ? p.successFg : p.muted, size: 7),
+              const SizedBox(width: 5),
+              Expanded(
+                child: firstIp.isNotEmpty && !narrow
+                    ? _buildLanIpInline(peer, firstIp, p.dark, fontSize: 11)
+                    : Text(translate(active ? 'Online' : 'Offline'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: active ? p.successFg : p.muted)),
+              ),
+              if (!multiple && hasActions) ...[
+                const SizedBox(width: 6),
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                      maxWidth:
+                          math.max(0, bounds.maxWidth - (narrow ? 24 : 54))),
+                  child: actions(),
+                ),
+              ],
+            ]),
+          ],
+        );
+      }),
     );
   }
 

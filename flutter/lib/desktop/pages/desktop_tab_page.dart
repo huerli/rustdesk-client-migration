@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common.dart';
-import 'package:flutter_hbb/common/widgets/client_palette.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_home_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_setting_page.dart';
@@ -33,7 +32,7 @@ class DesktopTabPage extends StatefulWidget {
             label: kTabLabelSettingPage,
             selectedIcon: Icons.settings_rounded,
             unselectedIcon: Icons.settings_outlined,
-            closable: true,
+            closable: bind.isIncomingOnly(),
             page: DesktopSettingPage(
               key: const ValueKey(kTabLabelSettingPage),
               initialTabkey: initialPage,
@@ -75,6 +74,18 @@ class _DesktopTabPageState extends State<DesktopTabPage> {
           connectionFocus: _connectionFocus,
           key: const ValueKey(kTabLabelHomePage),
         )));
+    if (!bind.isIncomingOnly() && !bind.isDisableSettings()) {
+      tabState.tabs.add(TabInfo(
+          key: kTabLabelSettingPage,
+          label: kTabLabelSettingPage,
+          selectedIcon: Icons.settings_rounded,
+          unselectedIcon: Icons.settings_outlined,
+          closable: false,
+          page: DesktopSettingPage(
+            key: const ValueKey(kTabLabelSettingPage),
+            initialTabkey: SettingsTabKey.general,
+          )));
+    }
     tabState.scrollController.itemCount = tabState.tabs.length;
     tabState.selected = 0;
     if (bind.isIncomingOnly()) {
@@ -117,9 +128,8 @@ class _DesktopTabPageState extends State<DesktopTabPage> {
 
   @override
   Widget build(BuildContext context) {
-    final p = ClientPalette.of(context);
     final tabWidget = Scaffold(
-      backgroundColor: p.subtleSurface,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       body: DesktopTab(
         controller: tabController,
         afterTabs: bind.isIncomingOnly()
@@ -127,22 +137,10 @@ class _DesktopTabPageState extends State<DesktopTabPage> {
             : ActionIcon(
                 message: 'New Connection',
                 icon: Icons.add_rounded,
-                iconSize: 17,
+                iconSize: 16,
                 onTap: _newConnection,
                 isClose: false,
               ),
-        tail: bind.isDisableSettings() || bind.isIncomingOnly()
-            ? null
-            : Row(mainAxisSize: MainAxisSize.min, children: [
-                ActionIcon(
-                    message: 'Settings',
-                    icon: Icons.settings_outlined,
-                    iconSize: 16,
-                    isClose: false,
-                    onTap: DesktopTabPage.onAddSetting),
-                VerticalDivider(
-                    color: p.border, width: 12, indent: 6, endIndent: 6),
-              ]),
       ),
     );
     return isMacOS || kUseCompatibleUiMode

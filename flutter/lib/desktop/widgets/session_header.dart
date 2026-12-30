@@ -41,10 +41,10 @@ class DesktopSessionHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = ClientPalette.of(context);
     return Container(
-        height: 44,
-        padding: const EdgeInsets.symmetric(horizontal: 12),
+        height: 34,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
         decoration: BoxDecoration(
-            color: p.surface,
+            color: p.trackSurface,
             border: Border(bottom: BorderSide(color: p.border))),
         child: LayoutBuilder(builder: (context, bounds) {
           final wide = bounds.maxWidth >= 720 &&
@@ -58,7 +58,7 @@ class DesktopSessionHeader extends StatelessWidget {
                       onTap: () => rustDeskWinManager.call(
                           WindowType.Main, kWindowMainWindowOnTop, ''),
                       child: Container(
-                          height: 28,
+                          height: 24,
                           padding: const EdgeInsets.symmetric(horizontal: 8),
                           decoration: BoxDecoration(
                               borderRadius: BorderRadius.circular(6),
@@ -78,7 +78,7 @@ class DesktopSessionHeader extends StatelessWidget {
                                           fontSize: 12, color: p.body))),
                             ],
                           ])))),
-              const SizedBox(width: 12),
+              const SizedBox(width: 9),
             ],
             Icon(icon, size: 16, color: p.primaryFg),
             const SizedBox(width: 7),
@@ -101,7 +101,7 @@ class DesktopSessionHeader extends StatelessWidget {
                         ]),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 13)))),
+                        style: const TextStyle(fontSize: 12)))),
             if (actions.isNotEmpty)
               ConstrainedBox(
                   constraints: BoxConstraints(
@@ -118,9 +118,10 @@ class DesktopSessionHeader extends StatelessWidget {
                     style: OutlinedButton.styleFrom(
                         visualDensity: VisualDensity.compact,
                         foregroundColor: p.danger,
-                        minimumSize: const Size(30, 32),
+                        minimumSize: const Size(30, 30),
                         padding: const EdgeInsets.symmetric(horizontal: 9),
-                        side: BorderSide(color: p.dangerBorder),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        side: BorderSide.none,
                         shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(7))),
                     onPressed: _disconnect,

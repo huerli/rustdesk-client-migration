@@ -166,8 +166,8 @@ String get displayedLoginServer {
 }
 
 class AccountEntry extends StatefulWidget {
-  final VoidCallback open;
-  const AccountEntry({super.key, required this.open});
+  final VoidCallback? open;
+  const AccountEntry({super.key, this.open});
 
   @override
   State<AccountEntry> createState() => _AccountEntryState();
@@ -196,9 +196,11 @@ class _AccountEntryState extends State<AccountEntry>
   @override
   Widget build(BuildContext context) {
     final p = DesktopUiPalette.of(context);
+    final open = widget.open;
     void openSettings() {
+      if (open == null) return;
       localOwnership.refresh();
-      widget.open();
+      open();
     }
 
     return Obx(() {
@@ -207,132 +209,103 @@ class _AccountEntryState extends State<AccountEntry>
       final name =
           loggedIn ? user.accountLabelWithHandle : translate('Not signed in');
       final server = displayedLoginServer;
-      final endpoint = Uri.tryParse(server);
-      final label = endpoint?.host.isNotEmpty == true ? endpoint!.host : server;
       final canScan =
           bind.mainGetBuildinOption(key: kOptionHideAccountPasswordLogin) !=
                   'Y' &&
               !isPublicApiServer(server) &&
               QrLoginServer.supports(server);
-      final avatar = CircleAvatar(
-          radius: 17,
-          backgroundColor: loggedIn ? p.brand : p.trackSurface,
-          foregroundColor: loggedIn ? Colors.white : p.muted,
-          child: loggedIn && name.isNotEmpty
-              ? Text(name.characters.first.toUpperCase(),
-                  style: const TextStyle(fontSize: 15))
-              : const Icon(Icons.person_outline, size: 19));
+      final theme = Theme.of(context);
+      final account = [translate('Controller account'), name].join(' · ');
+      final device = [translate('This device'), _ownership].join(' · ');
+      final action = canScan ? 'QR login' : 'Login';
+      final headline = loggedIn ? name : translate(action);
       final image = loggedIn
           ? buildAvatarWidget(
               avatar: bind.mainResolveAvatarUrl(avatar: user.avatar.value),
-              size: 34,
-              borderRadius: 17,
-              fallback: avatar)
+              size: 20,
+              borderRadius: 10)
           : null;
-      return Material(
-          color: Colors.transparent,
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            InkWell(
-              onTap: loggedIn ? openSettings : () => loginDialog(),
-              borderRadius: BorderRadius.circular(8),
-              child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 6),
-                  child: Row(children: [
-                    image ?? avatar,
-                    const SizedBox(width: 10),
-                    Expanded(
-                        child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
+      return Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: Material(
+          color: theme.cardColor,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+            side: BorderSide(color: p.border),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Row(children: [
+            Expanded(
+              child: Tooltip(
+                message: [
+                  if (!loggedIn) translate(action),
+                  account,
+                  device,
+                  if (server.isNotEmpty) server,
+                ].join('\n'),
+                child: InkWell(
+                  onTap: loggedIn
+                      ? (open != null ? openSettings : null)
+                      : () => loginDialog(),
+                  child: Padding(
+                    padding: EdgeInsetsDirectional.fromSTEB(
+                        10, 10, open != null ? 0 : 10, 10),
+                    child: Row(children: [
+                      image ??
+                          Icon(
+                              loggedIn
+                                  ? Icons.account_circle_outlined
+                                  : (canScan
+                                      ? Icons.qr_code_rounded
+                                      : Icons.login_rounded),
+                              size: 20,
+                              color: p.brand),
+                      const SizedBox(width: 7),
+                      Expanded(
+                          child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
                           Row(children: [
                             Flexible(
-                                child: Text(name,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                        color: p.title,
-                                        fontWeight: FontWeight.w600,
-                                        fontSize: 14))),
-                            if (loggedIn)
-                              Padding(
-                                  padding: const EdgeInsets.only(left: 6),
-                                  child: Icon(Icons.circle,
-                                      size: 7, color: p.successFg)),
-                          ]),
-                          if (label.isNotEmpty)
-                            Tooltip(
-                                message: server,
-                                child: Text(label,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                        color: p.muted, fontSize: 12))),
-                        ])),
-                    IconButton(
-                        tooltip: translate('Account'),
-                        icon: Icon(Icons.settings_outlined,
-                            size: 16, color: p.label),
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints.tightFor(
-                            width: 30, height: 30),
-                        onPressed: openSettings),
-                  ])),
-            ),
-            const SizedBox(height: 5),
-            Row(children: [
-              Text(translate('This device'),
-                  style: TextStyle(color: p.muted, fontSize: 12)),
-              const SizedBox(width: 8),
-              Expanded(
-                  child: Tooltip(
-                      message: _ownership,
-                      child: Text(_ownership,
-                          maxLines: 1,
-                          textAlign: TextAlign.end,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: p.body, fontSize: 12)))),
-            ]),
-            const SizedBox(height: 4),
-            Row(children: [
-              if (!loggedIn)
-                Flexible(
-                    child: TextButton(
-                        style: TextButton.styleFrom(
-                            foregroundColor: p.primaryFg,
-                            minimumSize: const Size(0, 30),
-                            padding: const EdgeInsets.symmetric(horizontal: 3)),
-                        onPressed: () => loginDialog(),
-                        child: Row(mainAxisSize: MainAxisSize.min, children: [
-                          Icon(
-                              canScan
-                                  ? Icons.qr_code_rounded
-                                  : Icons.login_rounded,
-                              size: 15),
-                          const SizedBox(width: 5),
-                          Flexible(
-                              child: Text(
-                                  translate(canScan ? 'QR login' : 'Login'),
+                              child: Text(headline,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(fontSize: 12))),
-                        ]))),
-              if (!loggedIn) const SizedBox(width: 6),
-              Expanded(
-                  child: Align(
-                      alignment: AlignmentDirectional.centerEnd,
-                      child: TextButton(
-                          style: TextButton.styleFrom(
-                              foregroundColor: p.label,
-                              minimumSize: const Size(0, 30),
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 2)),
-                          onPressed: openSettings,
-                          child: Text(translate('Ownership and access'),
+                                  style: TextStyle(
+                                      color: p.title,
+                                      fontWeight: FontWeight.w600,
+                                      fontSize: 12.5)),
+                            ),
+                            if (loggedIn)
+                              Padding(
+                                padding: const EdgeInsets.only(left: 5),
+                                child: Icon(Icons.circle,
+                                    size: 6.5, color: p.successFg),
+                              ),
+                          ]),
+                          const SizedBox(height: 3),
+                          Text(_ownership,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 12))))),
-            ]),
-          ]));
+                              style: theme.textTheme.bodySmall
+                                  ?.copyWith(color: p.muted)),
+                        ],
+                      )),
+                    ]),
+                  ),
+                ),
+              ),
+            ),
+            if (open != null)
+              IconButton(
+                tooltip: translate('Ownership and access'),
+                icon: Icon(Icons.chevron_right, size: 16, color: p.muted),
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minHeight: 36, minWidth: 26),
+                onPressed: openSettings,
+              ),
+          ]),
+        ),
+      );
     });
   }
 }

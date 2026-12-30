@@ -77,7 +77,7 @@ class DraggableChatWindow extends StatelessWidget {
                   shadowColor: Colors.black45,
                   clipBehavior: Clip.antiAlias,
                   shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
+                      borderRadius: BorderRadius.circular(isDesktop ? 8 : 12),
                       side: BorderSide(color: p.strongBorder)),
                   child: child);
             });
@@ -118,9 +118,9 @@ class DraggableChatWindow extends StatelessWidget {
   Widget _buildDesktopAppBar(BuildContext context) {
     final p = ClientPalette.of(context);
     return Container(
-        height: 38,
+        height: 34,
         decoration: BoxDecoration(
-            color: p.surface,
+            color: p.trackSurface,
             border: Border(bottom: BorderSide(color: p.border))),
         padding: const EdgeInsetsDirectional.only(start: 12, end: 2),
         child: Row(children: [

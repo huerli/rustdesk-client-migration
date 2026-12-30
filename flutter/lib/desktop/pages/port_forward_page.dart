@@ -12,8 +12,8 @@ import 'package:get/get.dart';
 
 const double _kColumn1Width = 30;
 const double _kColumn4Width = 100;
-const double _kRowHeight = 54;
-const double _kTextLeftMargin = 12;
+const double _kRowHeight = 46;
+const double _kTextLeftMargin = 9;
 
 class _PortForward {
   int localPort;
@@ -118,7 +118,7 @@ class _PortForwardPageState extends State<PortForwardPage>
                   : Icons.swap_horiz_rounded),
           Expanded(
               child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
+                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
                   child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
@@ -126,11 +126,11 @@ class _PortForwardPageState extends State<PortForwardPage>
                           final active = pfs.isNotEmpty || widget.isRDP;
                           return Container(
                               padding: const EdgeInsets.symmetric(
-                                  horizontal: 14, vertical: 12),
+                                  horizontal: 10, vertical: 8),
                               decoration: BoxDecoration(
                                   color: p.subtleSurface,
                                   border: Border.all(color: p.border),
-                                  borderRadius: BorderRadius.circular(10)),
+                                  borderRadius: BorderRadius.circular(7)),
                               child: Row(children: [
                                 Icon(Icons.compare_arrows_rounded,
                                     size: 22, color: p.primaryFg),
@@ -192,7 +192,7 @@ class _PortForwardPageState extends State<PortForwardPage>
           itemBuilder: ((context, index) {
             if (index == 0) {
               return Container(
-                height: 35,
+                height: 31,
                 color: ClientPalette.of(context).subtleSurface,
                 child: Row(children: [
                   text('Local Port'),
@@ -268,7 +268,7 @@ class _PortForwardPageState extends State<PortForwardPage>
       String? hint}) {
     return Expanded(
       child: Padding(
-          padding: const EdgeInsets.all(10.0),
+          padding: const EdgeInsets.all(6),
           child: TextField(
               controller: controller,
               inputFormatters: inputFormatters,
@@ -278,7 +278,7 @@ class _PortForwardPageState extends State<PortForwardPage>
                 filled: true,
                 fillColor: ClientPalette.of(context).surface,
                 contentPadding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
               )).workaroundFreezeLinuxMint()),
     );
   }
@@ -349,7 +349,7 @@ class _PortForwardPageState extends State<PortForwardPage>
           itemBuilder: ((context, index) {
             if (index == 0) {
               return Container(
-                height: 35,
+                height: 31,
                 color: ClientPalette.of(context).subtleSurface,
                 child: Row(children: [
                   text1('Local Port'),
@@ -375,7 +375,7 @@ class _PortForwardPageState extends State<PortForwardPage>
                           child: Text(
                             translate('New RDP'),
                           ),
-                        ).marginSymmetric(vertical: 10),
+                        ).marginSymmetric(vertical: 6),
                       ).marginOnly(left: 20),
                     ),
                   ),

@@ -366,9 +366,9 @@ class _PeerTabPageState extends State<PeerTabPage>
     final showLan = model.isEnabled[PeerTabIndex.lan.index];
     final showAccount = model.isEnabled[PeerTabIndex.group.index];
     return ColoredBox(
-        color: p.surface,
+        color: p.canvas,
         child: LayoutBuilder(builder: (context, space) {
-          final hPad = space.maxWidth < 500 ? 12.0 : 22.0;
+          final hPad = space.maxWidth < 500 ? 12.0 : 16.0;
           return ListenableBuilder(
             listenable: Listenable.merge([
               gFFI.lanPeersModel,
@@ -413,7 +413,7 @@ class _PeerTabPageState extends State<PeerTabPage>
                   ? _buildDesktopOverview(
                       context,
                       filtered,
-                      lan.map((p) => p.id).toSet(),
+                      lan.map((p) => normalizePeerId(p.id)).toSet(),
                       query.isNotEmpty || group.isNotEmpty,
                       showLan)
                   : entries[switch (_desktopTab) {
@@ -483,27 +483,51 @@ class _PeerTabPageState extends State<PeerTabPage>
     Widget tab(_DesktopWorkspaceTab value, String key) {
       final active = _desktopTab == value;
       final count = counts[value];
+      final title = translate(key);
+      final withCount =
+          count != null && (value == _DesktopWorkspaceTab.lan || count > 0);
       return Semantics(
-          selected: active,
-          button: true,
+        selected: active,
+        child: Material(
+          color: active ? p.elevatedControl : Colors.transparent,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(6),
+            side: active ? BorderSide(color: p.border) : BorderSide.none,
+          ),
           child: InkWell(
-              onTap: () => _selectDesktopTab(value),
-              child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 13),
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                      border: Border(
-                          bottom: BorderSide(
-                              color: active ? p.primaryFg : Colors.transparent,
-                              width: 2))),
-                  child: Text(
-                      [translate(key), if (count != null) '$count'].join('  '),
-                      maxLines: 1,
-                      style: TextStyle(
-                          fontSize: 13,
-                          fontWeight:
-                              active ? FontWeight.w600 : FontWeight.w500,
-                          color: active ? p.primaryFg : p.label)))));
+            borderRadius: BorderRadius.circular(6),
+            onTap: () => _selectDesktopTab(value),
+            child: Container(
+              height: 30,
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              alignment: Alignment.center,
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Text(title,
+                    maxLines: 1,
+                    style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: active ? p.brand : p.label)),
+                if (withCount) ...[
+                  const SizedBox(width: 5),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                    decoration: BoxDecoration(
+                        color: active ? p.primaryBg : p.border,
+                        borderRadius: BorderRadius.circular(10)),
+                    child: Text('$count',
+                        style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            color: active ? p.primaryFg : p.label)),
+                  ),
+                ],
+              ]),
+            ),
+          ),
+        ),
+      );
     }
 
     Widget picker() => PopupMenuButton<String>(
@@ -537,23 +561,33 @@ class _PeerTabPageState extends State<PeerTabPage>
               ])),
         );
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Container(
-          height: 42,
-          decoration: BoxDecoration(
-              border: Border(bottom: BorderSide(color: p.border))),
-          child: SingleChildScrollView(
+      Padding(
+        padding: EdgeInsets.symmetric(horizontal: pad),
+        child: Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: Container(
+            padding: const EdgeInsets.all(2),
+            decoration: BoxDecoration(
+              color: p.trackSurface,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: p.border),
+            ),
+            child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
-              padding: EdgeInsets.symmetric(horizontal: pad - 11),
-              child: Row(children: [
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
                 tab(_DesktopWorkspaceTab.overview, 'Home overview'),
                 if (model.isEnabled[PeerTabIndex.group.index])
                   tab(_DesktopWorkspaceTab.group, 'Account devices'),
                 if (showLan) tab(_DesktopWorkspaceTab.lan, 'Discovered'),
                 tab(_DesktopWorkspaceTab.recent, 'Recent sessions'),
                 tab(_DesktopWorkspaceTab.fav, 'Favorites'),
-              ]))),
+              ]),
+            ),
+          ),
+        ),
+      ),
       Padding(
-          padding: EdgeInsets.symmetric(horizontal: pad, vertical: 11),
+          padding: EdgeInsets.symmetric(horizontal: pad, vertical: 8),
           child: LayoutBuilder(builder: (context, bounds) {
             final wide = bounds.maxWidth >= 630;
             final compact = bounds.maxWidth < 440;
@@ -561,10 +595,7 @@ class _PeerTabPageState extends State<PeerTabPage>
             return Row(children: [
               Expanded(
                   child: Row(children: [
-                Flexible(
-                    child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 270),
-                        child: const _DesktopPeerSearchField(expand: true))),
+                const Expanded(child: _DesktopPeerSearchField(expand: true)),
                 if (overview && groups.isNotEmpty) ...[
                   const SizedBox(width: 8),
                   if (compact)
@@ -573,20 +604,14 @@ class _PeerTabPageState extends State<PeerTabPage>
                     picker(),
                 ],
               ])),
-              if (overview && wide)
+              if (overview && wide) ...[
+                const SizedBox(width: 10),
                 Text(
                     [
                       "${translate('Total')} ${filtered.length}",
                       "${translate('Online')} $online",
                     ].join(' · '),
                     style: TextStyle(fontSize: 12, color: p.muted)),
-              if (overview && showLan) ...[
-                const SizedBox(width: 6),
-                _ScanLanButton(
-                    discovering: gFFI.lanPeersModel.discovering,
-                    label: translate('Scan LAN'),
-                    iconOnly: true,
-                    onTap: _rescanOverview),
               ],
               if (!overview && model.currentTabCachedPeers.isNotEmpty)
                 _createMultiSelection(),
@@ -674,61 +699,188 @@ class _PeerTabPageState extends State<PeerTabPage>
       Set<String> lanIds, bool filtering, bool showLan) {
     final p = ClientPalette.of(context);
     final ui = peerCardUiType.value;
-    if (devices.isEmpty) {
-      return Center(
-          child: SingleChildScrollView(
-              child: Padding(
-                  padding: const EdgeInsets.all(20),
-                  child: Column(mainAxisSize: MainAxisSize.min, children: [
-                    Icon(Icons.devices_rounded, color: p.muted, size: 38),
-                    const SizedBox(height: 14),
-                    Text(
-                        translate(filtering
-                            ? 'No matching devices'
-                            : showLan && gFFI.lanPeersModel.discovering
-                                ? 'Searching for LAN devices...'
-                                : 'No recent connections'),
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: p.label, fontSize: 13)),
-                    if (showLan && !filtering) ...[
-                      const SizedBox(height: 13),
-                      _ScanLanButton(
-                          discovering: gFFI.lanPeersModel.discovering,
-                          label: translate('Scan LAN'),
-                          iconOnly: false,
-                          onTap: _rescanOverview),
-                    ],
-                  ]))));
+    final local = <Peer>[];
+    final remote = <Peer>[];
+    for (final peer in devices) {
+      final nearby = showLan && lanIds.contains(normalizePeerId(peer.id));
+      (nearby ? local : remote).add(peer);
     }
+    final onlineLanCount = local.where((peer) => peer.online).length;
+    final discovering = gFFI.lanPeersModel.discovering;
+    final pillBg = onlineLanCount > 0
+        ? (p.dark ? const Color(0x1F10B981) : const Color(0xFFF0FDF4))
+        : (p.dark ? const Color(0xFF1E2533) : const Color(0xFFF1F5F9));
+    final pillBorder = onlineLanCount > 0
+        ? (p.dark ? const Color(0x3834D399) : const Color(0xFFBBF7D0))
+        : (p.dark ? const Color(0xFF2E384D) : const Color(0xFFE2E8F0));
+    final pillFg = onlineLanCount > 0
+        ? (p.dark ? const Color(0xFF34D399) : const Color(0xFF15803D))
+        : p.muted;
+    final pillDotColor =
+        onlineLanCount > 0 ? const Color(0xFF10B981) : const Color(0xFF94A3B8);
+
     return LayoutBuilder(builder: (context, space) {
-      const gap = 12.0;
+      const gap = 10.0;
       final cols = ui == PeerUiType.list
           ? 1
           : ((space.maxWidth + gap) / (peerCardMinWidth + gap))
               .floor()
               .clamp(1, 100)
               .toInt();
-      return GridView.builder(
-          controller: _overviewScrollController,
-          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: cols,
-              mainAxisSpacing: gap,
-              crossAxisSpacing: gap,
-              mainAxisExtent: peerCardHeight(context, ui)),
-          itemCount: devices.length,
-          itemBuilder: (context, i) {
-            final peer = devices[i];
+      final layout = SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: cols,
+        mainAxisSpacing: gap,
+        crossAxisSpacing: gap,
+        mainAxisExtent: peerCardHeight(context, ui),
+      );
+      Widget cards(List<Peer> peers, {bool nearby = false}) {
+        return SliverGrid(
+          gridDelegate: layout,
+          delegate: SliverChildBuilderDelegate((context, i) {
+            final peer = peers[i];
             final key = ValueKey(peer.id);
             if (peer is AccountPeer) {
               return AccountPeerCard(key: key, peer: peer);
             }
-            if (lanIds.contains(peer.id)) {
+            if (nearby) {
               return DiscoveredPeerCard(
                   key: key, peer: peer, menuPadding: _menuPadding());
             }
             return RecentPeerCard(
                 key: key, peer: peer, menuPadding: _menuPadding());
-          });
+          }, childCount: peers.length),
+        );
+      }
+
+      return CustomScrollView(controller: _overviewScrollController, slivers: [
+        if (showLan) ...[
+          SliverToBoxAdapter(
+              child: Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: LayoutBuilder(
+                    builder: (context, headerConstraints) {
+                      final compactScan = headerConstraints.maxWidth < 360;
+                      final hideOnlinePill = headerConstraints.maxWidth < 250;
+                      final titleText = Text(
+                        translate('LAN negotiated devices'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: p.title,
+                        ),
+                      );
+                      final onlinePill = Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 7, vertical: 1.5),
+                        decoration: BoxDecoration(
+                          color: pillBg,
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(color: pillBorder, width: 1),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 6,
+                              height: 6,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: pillDotColor,
+                              ),
+                            ),
+                            const SizedBox(width: 5),
+                            Text(
+                              '$onlineLanCount ${translate("Online")}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: pillFg,
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                      return Row(
+                        children: [
+                          Expanded(
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.wifi_tethering_rounded,
+                                  size: 15,
+                                  color: p.brand,
+                                ),
+                                const SizedBox(width: 6),
+                                Flexible(child: titleText),
+                                if (!hideOnlinePill) ...[
+                                  const SizedBox(width: 8),
+                                  onlinePill,
+                                ],
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          _ScanLanButton(
+                            discovering: gFFI.lanPeersModel.discovering,
+                            label: translate('Scan LAN'),
+                            iconOnly: compactScan,
+                            onTap: _rescanOverview,
+                          ),
+                        ],
+                      );
+                    },
+                  ))),
+          if (local.isNotEmpty)
+            cards(local, nearby: true)
+          else
+            SliverToBoxAdapter(
+                child: Container(
+              alignment: Alignment.center,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+              decoration: BoxDecoration(
+                color: p.subtleSurface,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: p.border),
+              ),
+              child: Text(
+                translate(discovering
+                    ? 'Searching for LAN devices...'
+                    : filtering
+                        ? 'No matching devices'
+                        : 'No devices found on this LAN'),
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 12.5, color: p.muted),
+              ),
+            )),
+        ],
+        if (remote.isNotEmpty) ...[
+          if (showLan)
+            SliverToBoxAdapter(
+                child: Padding(
+              padding: const EdgeInsets.only(top: 16, bottom: 8),
+              child: Text(translate('Recent and remote devices'),
+                  style: TextStyle(
+                      fontSize: 13,
+                      color: p.title,
+                      fontWeight: FontWeight.w700)),
+            )),
+          cards(remote),
+        ] else if (local.isEmpty && (!filtering || !showLan))
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.only(top: 24),
+              child: Text(
+                  translate(
+                      filtering ? 'No matching devices' : 'empty_recent_tip'),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 12.5, color: p.muted)),
+            ),
+          ),
+      ]);
     });
   }
 
@@ -1229,7 +1381,7 @@ class _DesktopPeerSearchFieldState extends State<_DesktopPeerSearchField> {
             filled: true,
             fillColor: fillColor,
             isDense: true,
-            hintText: translate('Search by name, ID or note'),
+            hintText: translate('Search devices...'),
             hintStyle: TextStyle(fontSize: 12.5, color: theme.hintColor),
             contentPadding: const EdgeInsets.symmetric(vertical: 7),
             prefixIcon: Icon(

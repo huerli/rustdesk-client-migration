@@ -273,9 +273,9 @@ class _TerminalPageState extends State<TerminalPage>
         final p = ClientPalette.of(context);
         final enabled = _terminalModel.terminalOpened && !_submitting;
         return Container(
-            height: 52,
-            color: p.surface,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            height: 42,
+            color: p.trackSurface,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
             child: Row(children: [
               Expanded(
                   child: TextField(
@@ -293,12 +293,13 @@ class _TerminalPageState extends State<TerminalPage>
                     fontSize: 13, color: p.title, fontFamily: 'monospace'),
                 decoration: InputDecoration(
                     isDense: true,
+                    prefixIconConstraints: const BoxConstraints(minWidth: 30),
                     prefixIcon: Icon(Icons.chevron_right_rounded,
                         size: 18, color: p.primaryFg),
                     hintText: translate(
                         'Enter a command or type directly in the terminal'),
-                    contentPadding: const EdgeInsets.symmetric(
-                        vertical: 10, horizontal: 10)),
+                    contentPadding:
+                        const EdgeInsets.symmetric(vertical: 7, horizontal: 8)),
                 onSubmitted: (_) => _submit(),
               ).workaroundFreezeLinuxMint()),
               const SizedBox(width: 9),

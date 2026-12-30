@@ -574,14 +574,14 @@ class _CameraActionsState extends State<_CameraActions> {
                 padding: const EdgeInsetsDirectional.only(start: 7),
                 child: OutlinedButton.icon(
                     style: OutlinedButton.styleFrom(
-                        backgroundColor: primary ? p.brand : p.surface,
+                        backgroundColor: primary ? p.brandSolid : p.surface,
                         foregroundColor: primary ? Colors.white : p.title,
-                        minimumSize: const Size(0, 33),
+                        minimumSize: const Size(0, 32),
                         visualDensity: VisualDensity.compact,
                         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                         padding: const EdgeInsets.symmetric(horizontal: 10),
                         side: BorderSide(
-                            color: primary ? p.brand : p.strongBorder),
+                            color: primary ? p.brandSolid : p.strongBorder),
                         shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(7))),
                     onPressed: action,
@@ -592,8 +592,8 @@ class _CameraActionsState extends State<_CameraActions> {
           }
 
           return Container(
-              height: 48,
-              padding: const EdgeInsets.symmetric(horizontal: 14),
+              height: 38,
+              padding: const EdgeInsets.symmetric(horizontal: 10),
               decoration: BoxDecoration(
                   color: p.surface,
                   border: Border(top: BorderSide(color: p.border))),
