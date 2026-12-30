@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:core';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_hbb/common/widgets/client_palette.dart';
 import 'package:flutter/rendering.dart' show RenderListBody;
 import 'package:get/get.dart';
 
@@ -136,16 +138,22 @@ ButtonStyle _desktopMenuPillStyle(
   bool isDestructive = false,
   bool isOpen = false,
 }) {
-  final isDark = Theme.of(context).brightness == Brightness.dark;
+  final p = ClientPalette.of(context);
   return ButtonStyle(
     alignment: AlignmentDirectional.centerStart,
-    minimumSize: MaterialStatePropertyAll(Size(0, height)),
+    minimumSize: WidgetStatePropertyAll(
+        Size(0, isAndroid && height < 44 ? 44 : height)),
+    visualDensity: VisualDensity.standard,
+    side: WidgetStateProperty.resolveWith((states) =>
+        states.contains(WidgetState.focused)
+            ? BorderSide(color: isDestructive ? p.danger : p.primaryFg, width: 2)
+            : BorderSide.none),
     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
     padding: MaterialStatePropertyAll(
       padding ?? const EdgeInsets.symmetric(horizontal: 10),
     ),
     shape: MaterialStatePropertyAll(
-      RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+      RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
     ),
     overlayColor: const MaterialStatePropertyAll(Colors.transparent),
     splashFactory: NoSplash.splashFactory,
@@ -154,15 +162,15 @@ ButtonStyle _desktopMenuPillStyle(
         return Colors.transparent;
       }
       if (isOpen) {
-        return isDark ? const Color(0x292563EB) : const Color(0xFFEFF6FF);
+        return p.primaryBg;
       }
       if (states.contains(MaterialState.hovered) ||
           states.contains(MaterialState.focused) ||
           states.contains(MaterialState.pressed)) {
         if (isDestructive) {
-          return isDark ? const Color(0x29EF4444) : const Color(0xFFFEF2F2);
+          return p.dangerBg;
         }
-        return isDark ? const Color(0xFF252E3F) : const Color(0xFFF1F5F9);
+        return p.controlHover;
       }
       return Colors.transparent;
     }),
@@ -204,10 +212,9 @@ abstract class MenuEntryBase<T> {
   List<mod_menu.PopupMenuEntry<T>> build(BuildContext context, MenuConfig conf);
 
   TextStyle enabledStyle(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     return TextStyle(
-      color: isDark ? const Color(0xFFE2E8F0) : const Color(0xFF1E293B),
-      fontSize: MenuConfig.fontSize,
+      color: ClientPalette.of(context).title,
+      fontSize: isAndroid ? 14 : MenuConfig.fontSize,
       fontWeight: FontWeight.w500,
     );
   }
@@ -842,6 +849,7 @@ class MenuEntrySubMenu<T> extends MenuEntryBase<T> {
         isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
     return [
       _PopupSubMenuItem<T>(
+        title: text,
         enabled: super.enabled!,
         rowHeight: conf.height,
         padding: padding ?? const EdgeInsets.symmetric(horizontal: 10),
@@ -885,6 +893,7 @@ class MenuEntrySubMenu<T> extends MenuEntryBase<T> {
 
 class _PopupSubMenuItem<T> extends mod_menu.PopupMenuEntry<T> {
   const _PopupSubMenuItem({
+    required this.title,
     required this.rowHeight,
     required this.padding,
     required this.child,
@@ -894,6 +903,7 @@ class _PopupSubMenuItem<T> extends mod_menu.PopupMenuEntry<T> {
     required this.dismissParentOnCanceled,
   });
 
+  final String title;
   final double rowHeight;
   @override
   double get height => rowHeight + 2;
@@ -914,19 +924,23 @@ class _PopupSubMenuItem<T> extends mod_menu.PopupMenuEntry<T> {
 class _PopupSubMenuItemState<T> extends State<_PopupSubMenuItem<T>> {
   Timer? _hoverTimer;
   final _submenuController = OverlayPortalController();
+  final _triggerFocus = FocusNode();
+  ScrollPosition? _parentScroll;
   bool get _submenuOpen => _submenuController.isShowing;
 
   @override
   void dispose() {
     _hoverTimer?.cancel();
+    _parentScroll?.removeListener(_closeSubmenu);
+    _triggerFocus.dispose();
     super.dispose();
   }
 
   void _hoverTrigger(bool hovered) {
-    if (_submenuOpen || !widget.enabled.value) return;
+    if (isAndroid || _submenuOpen || !widget.enabled.value) return;
     _hoverTimer?.cancel();
     if (hovered) {
-      _hoverTimer = Timer(const Duration(milliseconds: 200), _openSubmenu);
+      _hoverTimer = Timer(const Duration(milliseconds: 150), _openSubmenu);
     }
   }
 
@@ -939,12 +953,27 @@ class _PopupSubMenuItemState<T> extends State<_PopupSubMenuItem<T>> {
         ModalRoute.of(context)?.isCurrent != true) {
       return;
     }
+    if (isAndroid &&
+        mod_menu.pushMobileSubmenu(context, widget.title, (context) => [
+          for (final entry in widget.entries) ...entry.build(context, widget.config),
+        ])) {
+      return;
+    }
+    _parentScroll = Scrollable.maybeOf(context)?.position;
+    _parentScroll?.addListener(_closeSubmenu);
     setState(_submenuController.show);
   }
 
   void _closeSubmenu() {
     _hoverTimer?.cancel();
+    _parentScroll?.removeListener(_closeSubmenu);
+    _parentScroll = null;
     if (mounted && _submenuOpen) setState(_submenuController.hide);
+  }
+
+  void _returnToTrigger() {
+    _closeSubmenu();
+    if (mounted) _triggerFocus.requestFocus();
   }
 
   void _dismissSubmenu() {
@@ -985,7 +1014,7 @@ class _PopupSubMenuItemState<T> extends State<_PopupSubMenuItem<T>> {
             // Allow crossing parent rows on the way to the submenu.
             if (_hoverTimer?.isActive != true) {
               _hoverTimer =
-                  Timer(const Duration(milliseconds: 400), _closeSubmenu);
+                  Timer(const Duration(milliseconds: 150), _closeSubmenu);
             }
           } else {
             _hoverTimer?.cancel();
@@ -1016,15 +1045,22 @@ class _PopupSubMenuItemState<T> extends State<_PopupSubMenuItem<T>> {
         child: Actions(
           actions: {
             DismissIntent: CallbackAction<DismissIntent>(onInvoke: (_) {
-              _dismissSubmenu();
+              _returnToTrigger();
               return null;
             }),
           },
           child: FocusScope(
-            // Autofocus inside the new scope so the focused trigger cannot block it.
             child: Focus(
               autofocus: true,
               skipTraversal: true,
+              onKeyEvent: (node, event) {
+                if (event is KeyDownEvent &&
+                    event.logicalKey == LogicalKeyboardKey.arrowLeft) {
+                  _returnToTrigger();
+                  return KeyEventResult.handled;
+                }
+                return KeyEventResult.ignored;
+              },
               child: Builder(
                   builder: (context) => mod_menu.PopupMenuOverlay<T>(
                         anchor: anchor,
@@ -1048,6 +1084,7 @@ class _PopupSubMenuItemState<T> extends State<_PopupSubMenuItem<T>> {
             onEnter: (_) => _hoverTrigger(true),
             onExit: (_) => _hoverTrigger(false),
             child: TextButton(
+              focusNode: _triggerFocus,
               onPressed: widget.enabled.value ? _openSubmenu : null,
               style: _desktopMenuPillStyle(
                 context,
@@ -1065,7 +1102,12 @@ class _PopupSubMenuItemState<T> extends State<_PopupSubMenuItem<T>> {
     return OverlayPortal(
       controller: _submenuController,
       overlayChildBuilder: _buildSubmenu,
-      child: trigger,
+      child: CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.arrowRight): _openSubmenu,
+        },
+        child: trigger,
+      ),
     );
   }
 }
@@ -1233,6 +1275,6 @@ class _MenuEntryButtonItemState<T>
 class CustomPopupMenuTheme {
   static const Color commonColor = MyTheme.accent;
   // Interactive pill row height inside 5px horizontal / 1px vertical inset
-  static const double height = 30.0;
+  static const double height = 36.0;
   static const double dividerHeight = 9.0;
 }

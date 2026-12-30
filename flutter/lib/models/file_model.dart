@@ -3,6 +3,8 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common.dart';
+import 'package:flutter_hbb/common/widgets/client_dialog.dart';
+import 'package:flutter_hbb/common/widgets/client_palette.dart';
 import 'package:flutter_hbb/common/widgets/dialog.dart';
 import 'package:flutter_hbb/utils/download_paths.dart';
 import 'package:flutter_hbb/utils/event_loop.dart';
@@ -223,24 +225,18 @@ class FileModel {
       cancel() => close(false);
       submit() => close(true);
       return CustomAlertDialog(
-        title: Row(
-          children: [
-            const Icon(Icons.warning_rounded, color: Colors.red),
-            Text(title).paddingOnly(
-              left: 10,
-            ),
-          ],
-        ),
-        contentBoxConstraints:
-            BoxConstraints(minHeight: 100, minWidth: 400, maxWidth: 400),
+        headerIcon: Icons.file_copy_outlined,
+        title: Text(title),
+        dialogWidth: 440,
+        destructiveHeader: true,
         content: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(translate("This file exists, skip or overwrite this file?"),
                   style: const TextStyle(fontWeight: FontWeight.bold)),
-              const SizedBox(height: 5),
-              Text(content),
+              const SizedBox(height: 10),
+              ClientDialogTarget(name: content, icon: Icons.description_outlined),
               Offstage(
                 offstage: !isIdentical,
                 child: Column(
@@ -269,25 +265,10 @@ class FileModel {
                   : const SizedBox.shrink()
             ]),
         actions: [
-          dialogButton(
-            "Cancel",
-            icon: Icon(Icons.close_rounded),
-            onPressed: cancel,
-            isOutline: true,
-          ),
-          dialogButton(
-            "Skip",
-            icon: Icon(Icons.navigate_next_rounded),
-            onPressed: () => close(null),
-            isOutline: true,
-          ),
-          dialogButton(
-            "OK",
-            icon: Icon(Icons.done_rounded),
-            onPressed: submit,
-          ),
+          dialogButton('Cancel', onPressed: cancel, isOutline: true, autofocus: true),
+          dialogButton('Skip', onPressed: () => close(null), isOutline: true),
+          dialogButton('Overwrite', onPressed: submit, isDanger: true),
         ],
-        onSubmit: submit,
         onCancel: cancel,
       );
     }, useAnimation: false);
@@ -886,30 +867,23 @@ class FileController {
       cancel() => close(false);
       submit() => close(true);
       return CustomAlertDialog(
-        title: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const Icon(Icons.warning_rounded, color: Colors.red),
-            Expanded(
-              child: Text(title).paddingOnly(
-                left: 10,
-              ),
-            ),
-          ],
-        ),
-        contentBoxConstraints:
-            BoxConstraints(minHeight: 100, minWidth: 400, maxWidth: 400),
+        headerIcon: Icons.delete_outline_rounded,
+        title: Text(title),
+        dialogWidth: 440,
+        destructiveHeader: true,
         content: Column(
+          mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(content),
+            ClientDialogTarget(name: content, icon: Icons.description_outlined),
+            const SizedBox(height: 10),
             Text(
               translate("This is irreversible!"),
-              style: const TextStyle(
-                fontWeight: FontWeight.bold,
-                color: Colors.red,
+              style: TextStyle(
+                fontWeight: FontWeight.w600,
+                color: ClientPalette.of(context).danger,
               ),
-            ).paddingOnly(top: 20),
+            ),
             showCheckbox
                 ? CheckboxListTile(
                     contentPadding: const EdgeInsets.all(0),
@@ -928,19 +902,9 @@ class FileController {
           ],
         ),
         actions: [
-          dialogButton(
-            "Cancel",
-            icon: Icon(Icons.close_rounded),
-            onPressed: cancel,
-            isOutline: true,
-          ),
-          dialogButton(
-            "OK",
-            icon: Icon(Icons.done_rounded),
-            onPressed: submit,
-          ),
+          dialogButton('Cancel', onPressed: cancel, isOutline: true, autofocus: true),
+          dialogButton('Delete', onPressed: submit, isDanger: true),
         ],
-        onSubmit: submit,
         onCancel: cancel,
       );
     }, useAnimation: false);
@@ -974,16 +938,11 @@ class FileController {
   }
 
   Future<void> renameAction(Entry item, bool isLocal) async {
+    final manager = dialogManager;
+    if (manager == null) return;
     final textEditingController = TextEditingController(text: item.name);
     String? errorText;
-    dialogManager?.show((setState, close, context) {
-      textEditingController.addListener(() {
-        if (errorText != null) {
-          setState(() {
-            errorText = null;
-          });
-        }
-      });
+    await manager.show((setState, close, context) {
       submit() async {
         final newName = textEditingController.text;
         if (newName.isEmpty || newName == item.name) {
@@ -1016,32 +975,25 @@ class FileController {
       }
 
       return CustomAlertDialog(
-        content: Column(
-          children: [
-            DialogTextField(
-              title: '${translate('Rename')} ${item.name}',
-              controller: textEditingController,
-              errorText: errorText,
-            ),
-          ],
+        headerIcon: Icons.edit_outlined,
+        title: Text(translate('Rename')),
+        dialogWidth: 412,
+        content: DialogTextField(
+          title: item.name,
+          controller: textEditingController,
+          errorText: errorText,
+          onChanged: (_) {
+            if (errorText != null) setState(() => errorText = null);
+          },
         ),
         actions: [
-          dialogButton(
-            "Cancel",
-            icon: Icon(Icons.close_rounded),
-            onPressed: close,
-            isOutline: true,
-          ),
-          dialogButton(
-            "OK",
-            icon: Icon(Icons.done_rounded),
-            onPressed: submit,
-          ),
+          dialogButton('Cancel', onPressed: close, isOutline: true),
+          dialogButton('Rename', onPressed: submit),
         ],
         onSubmit: submit,
         onCancel: close,
       );
-    });
+    }, backDismiss: true).whenComplete(textEditingController.dispose);
   }
 }
 

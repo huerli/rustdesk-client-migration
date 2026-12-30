@@ -24,6 +24,7 @@ import '../../common.dart';
 import '../../common/formatter/id_formatter.dart';
 import '../../common/widgets/chat_page.dart';
 import '../../common/widgets/client_palette.dart';
+import '../widgets/material_mod_popup_menu.dart' as mod_menu;
 import '../../models/file_model.dart';
 import '../../models/platform_model.dart';
 import '../../models/server_model.dart';
@@ -3375,42 +3376,30 @@ class ConnectionManagerState extends State<ConnectionManager>
     final x = details.globalPosition.dx;
     final y = details.globalPosition.dy;
     final position = RelativeRect.fromLTRB(x, y, x, y);
-    showMenu<String>(
+    final p = ClientPalette.of(context);
+    final choice = await mod_menu.showMenu<String>(
       context: context,
       position: position,
-      items: devices
-          .map(
-            (d) => PopupMenuItem<String>(
-              value: d,
-              height: 24,
-              padding: EdgeInsets.zero,
-              onTap: () => AudioInput.setDevice(d, true, true),
-              child: IgnorePointer(
-                child: RadioMenuButton<String>(
-                  value: d,
-                  groupValue: currentDevice,
-                  onChanged: (v) {
-                    if (v != null) {
-                      AudioInput.setDevice(v, true, true);
-                    }
-                  },
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(
-                      maxWidth:
-                          kConnectionManagerWindowSizeClosedChat.width - 80,
-                    ),
-                    child: Text(
-                      d,
-                      overflow: TextOverflow.ellipsis,
-                      maxLines: 1,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          )
-          .toList(),
+      constraints: const BoxConstraints(minWidth: 240, maxWidth: 280),
+      items: [
+        for (final device in devices)
+          mod_menu.PopupMenuItem<String>(
+            value: device,
+            height: 36,
+            child: Row(children: [
+              Icon(device == currentDevice ? Icons.check_rounded : Icons.mic_none_rounded,
+                  size: 17, color: device == currentDevice ? p.primaryFg : p.muted),
+              const SizedBox(width: 10),
+              Expanded(child: Text(device, overflow: TextOverflow.ellipsis, maxLines: 2,
+                  style: TextStyle(fontSize: 13, color: device == currentDevice ? p.primaryFg : p.title))),
+            ]),
+          ),
+      ],
     );
+    if (mounted && context.mounted && choice != null &&
+        choice != currentDevice && !client.disconnected) {
+      AudioInput.setDevice(choice, true, true);
+    }
   }
 
   Future<bool> handleWindowCloseButton() async {

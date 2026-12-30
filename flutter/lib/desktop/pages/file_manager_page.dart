@@ -819,18 +819,9 @@ class _FileManagerViewState extends State<FileManagerView> {
 
                           cancel() => close(false);
                           return CustomAlertDialog(
-                            title: Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                SvgPicture.asset("assets/folder_new.svg",
-                                    colorFilter: svgColor(MyTheme.accent)),
-                                Text(
-                                  translate("Create Folder"),
-                                ).paddingOnly(
-                                  left: 10,
-                                ),
-                              ],
-                            ),
+                            headerIcon: Icons.create_new_folder_outlined,
+                            title: Text(translate('Create Folder')),
+                            dialogWidth: 412,
                             content: Column(
                               mainAxisSize: MainAxisSize.min,
                               children: [
@@ -1079,6 +1070,7 @@ class _FileManagerViewState extends State<FileManagerView> {
         onPressed: () => mod_menu.showMenu(
           context: context,
           position: menuPos,
+          constraints: const BoxConstraints(minWidth: 240, maxWidth: 280),
           items: items
               .map(
                 (e) => e.build(
@@ -1180,31 +1172,68 @@ class _FileManagerViewState extends State<FileManagerView> {
             _onSelectedChanged(items, filteredEntries, entry, isLocal);
           }
 
-          onSecondaryTap() {
-            final items = [
-              if (!entry.isDrive &&
-                  versionCmp(_ffi.ffiModel.pi.version, "1.3.0") >= 0)
-                mod_menu.PopupMenuItem(
-                  child: Text(translate("Rename")),
-                  height: CustomPopupMenuTheme.height,
-                  onTap: () {
-                    controller.renameAction(entry, isLocal);
-                  },
-                )
-            ];
-            if (items.isNotEmpty) {
-              rightClickEntry.value = entry;
-              final future = mod_menu.showMenu(
+          Future<void> onSecondaryTap() async {
+            if (entry.isDrive) return;
+            final palette = ClientPalette.of(context);
+            final owner = controller;
+            final peer = _ffi.ffiModel.pi;
+            final selected = selectedItems.items.contains(entry);
+            mod_menu.PopupMenuItem<String> action(
+                String value, String label, IconData icon, {bool danger = false}) {
+              final color = danger ? palette.danger : palette.title;
+              return mod_menu.PopupMenuItem<String>(
+                value: value,
+                height: CustomPopupMenuTheme.height,
+                child: Row(children: [
+                  Icon(icon, size: 17, color: danger ? color : palette.label),
+                  const SizedBox(width: 10),
+                  Expanded(child: Text(translate(label),
+                      style: TextStyle(color: color, fontSize: 13))),
+                ]),
+              );
+            }
+
+            rightClickEntry.value = entry;
+            String? result;
+            try {
+              result = await mod_menu.showMenu<String>(
                 context: context,
                 position: secondaryPosition,
-                items: items,
+                semanticLabel: entry.name,
+                constraints: const BoxConstraints(minWidth: 240, maxWidth: 280),
+                items: [
+                  action('transfer', isLocal ? 'Send' : 'Download',
+                      isLocal ? Icons.upload_rounded : Icons.download_rounded),
+                  if (versionCmp(peer.version, '1.3.0') >= 0)
+                    action('rename', 'Rename', Icons.edit_outlined),
+                  action('select', selected ? 'Unselect' : 'Multi Select',
+                      selected ? Icons.check_box_rounded : Icons.checklist_rounded),
+                  const mod_menu.PopupMenuDivider(height: 9),
+                  action('delete', 'Delete', Icons.delete_outline_rounded, danger: true),
+                ],
               );
-              future.then((value) {
+            } finally {
+              if (mounted && identical(rightClickEntry.value, entry)) {
                 rightClickEntry.value = null;
-              });
-              future.onError((error, stackTrace) {
-                rightClickEntry.value = null;
-              });
+              }
+            }
+            if (!mounted || result == null || !identical(controller, owner) ||
+                _ffi.closed || !identical(_ffi.ffiModel.pi, peer) ||
+                !owner.directory.value.entries.contains(entry)) return;
+            final one = SelectedItems(isLocal: isLocal)..add(entry);
+            switch (result) {
+              case 'transfer':
+                owner.sendFiles(one, owner.getOtherSideDirectoryData());
+              case 'rename':
+                await owner.renameAction(entry, isLocal);
+              case 'select':
+                if (selected) {
+                  selectedItems.remove(entry);
+                } else {
+                  selectedItems.add(entry);
+                }
+              case 'delete':
+                await owner.removeAction(one);
             }
           }
 

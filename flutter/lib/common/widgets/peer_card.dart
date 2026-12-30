@@ -1410,7 +1410,8 @@ class _PeerCardState extends State<_PeerCard>
     await mod_menu.showMenu(
       context: context,
       position: _menuPos,
-      constraints: const BoxConstraints(minWidth: 216, maxWidth: 280),
+      semanticLabel: widget.peer.alias.isEmpty ? formatID(id) : widget.peer.alias,
+      constraints: const BoxConstraints(minWidth: 240, maxWidth: 280),
       items: items,
     );
   }
@@ -1444,9 +1445,9 @@ abstract class BasePeerCard extends StatelessWidget {
       (await _buildMenuItems(context))
           .map((e) => e.build(
               context,
-              const MenuConfig(
+              MenuConfig(
                   commonColor: CustomPopupMenuTheme.commonColor,
-                  height: CustomPopupMenuTheme.height,
+                  height: isAndroid ? 44 : CustomPopupMenuTheme.height,
                   dividerHeight: CustomPopupMenuTheme.dividerHeight)))
           .expand((i) => i)
           .toList();
@@ -1529,12 +1530,12 @@ abstract class BasePeerCard extends StatelessWidget {
         color != null ? style?.copyWith(color: color) : style;
     return Row(
       children: [
-        Icon(icon, size: 15, color: effectiveIconColor),
+        Icon(icon, size: isAndroid ? 20 : 16, color: effectiveIconColor),
         const SizedBox(width: 9),
         Expanded(
           child: Text(
             text,
-            maxLines: 1,
+            maxLines: isAndroid ? 2 : 1,
             overflow: TextOverflow.ellipsis,
             style: effectiveTextStyle,
           ),
@@ -1815,8 +1816,9 @@ abstract class BasePeerCard extends StatelessWidget {
         ? Icons.restart_alt_rounded
         : Icons.power_settings_new_rounded;
     return MenuEntryButton<String>(
-      childBuilder: (TextStyle? style) =>
-          _buildMenuItemRow(context, icon, translate(title), style: style),
+      isDestructive: true,
+      childBuilder: (TextStyle? style) => _buildMenuItemRow(
+          context, icon, translate(title), style: style, iconColor: style?.color),
       proc: () async {
         final confirmed = await showConfirmRemotePowerAction(
           title: title,

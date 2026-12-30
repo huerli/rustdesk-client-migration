@@ -15,6 +15,7 @@ import 'package:provider/provider.dart';
 import '../../common.dart';
 import '../../common/formatter/id_formatter.dart';
 import '../../common/widgets/client_palette.dart';
+import '../widgets/android_session_actions.dart';
 import '../widgets/android_session_toolbar.dart';
 import '../../common/widgets/overlay.dart';
 import '../../common/widgets/dialog.dart';
@@ -203,7 +204,7 @@ class _ViewCameraPageState extends State<ViewCameraPage>
 
     return WillPopScope(
       onWillPop: () async {
-        clientClose(sessionId, gFFI);
+        clientClose(sessionId, gFFI, peerId: widget.id);
         return false;
       },
       child: Scaffold(
@@ -212,7 +213,7 @@ class _ViewCameraPageState extends State<ViewCameraPage>
               ? SessionAppBar(
                   title: 'View camera',
                   device: formatID(widget.id),
-                  onClose: () => clientClose(sessionId, gFFI),
+                  onClose: () => clientClose(sessionId, gFFI, peerId: widget.id),
                   actions: [
                       IconButton(
                           tooltip: translate('Refresh'),
@@ -393,7 +394,7 @@ class _ViewCameraPageState extends State<ViewCameraPage>
       if (canDisplay)
         action(Icons.tune_rounded, 'Display', () {
           setState(() => _showEdit = false);
-          showOptions(context, widget.id, gFFI.dialogManager);
+          showActions(widget.id, display: true);
         }),
       action(Icons.flip_rounded, 'Mirror',
           () => setState(() => _mirrored = !_mirrored),
@@ -403,7 +404,7 @@ class _ViewCameraPageState extends State<ViewCameraPage>
         showActions(widget.id);
       }),
       action(Icons.power_settings_new_rounded, 'End',
-          () => clientClose(sessionId, gFFI),
+          () => clientClose(sessionId, gFFI, peerId: widget.id),
           danger: true),
     ];
     return ColoredBox(
@@ -439,7 +440,7 @@ class _ViewCameraPageState extends State<ViewCameraPage>
                       color: Colors.white,
                       icon: Icon(Icons.clear),
                       onPressed: () {
-                        clientClose(sessionId, gFFI);
+                        clientClose(sessionId, gFFI, peerId: widget.id);
                       },
                     ),
                     if (bind.mainGetBuildinOption(
@@ -589,56 +590,40 @@ class _ViewCameraPageState extends State<ViewCameraPage>
     ];
   }
 
-  void showActions(String id) async {
-    final size = MediaQuery.of(context).size;
-    final x = 120.0;
-    final y = size.height;
+  void showActions(String id, {bool display = false}) async {
     final mobileActionMenus = _getMobileActionMenus();
-    final menus = toolbarControls(context, id, gFFI);
-
-    final List<PopupMenuEntry<int>> more = [
-      if (isAndroid)
-        PopupMenuItem<int>(value: -1, child: Text(translate('Chat'))),
-      ...mobileActionMenus
-          .asMap()
-          .entries
-          .map((e) =>
-              PopupMenuItem<int>(child: e.value.getChild(), value: e.key))
-          .toList(),
-      if (mobileActionMenus.isNotEmpty) PopupMenuDivider(),
-      ...menus
-          .asMap()
-          .entries
-          .map((e) => PopupMenuItem<int>(
-              child: e.value.getChild(),
-              value: e.key + mobileActionMenus.length))
-          .toList(),
-    ];
-    () async {
-      var index = await showMenu(
-        context: context,
-        position: RelativeRect.fromLTRB(x, y, x, y),
-        items: more,
-        elevation: 8,
+    if (isAndroid) {
+      final action = await showAndroidSessionActions(
+        context,
+        id: id,
+        ffi: gFFI,
+        mobileActions: mobileActionMenus,
+        onChat: () => onPressedTextChat(id),
+        startOnDisplay: display,
       );
-      if (!mounted) return;
-      if (index != null) {
-        if (index == -1) {
-          final voice =
-              await gFFI.invokeMethod('get_value', 'KEY_IS_SUPPORT_VOICE_CALL');
-          if (!mounted) return;
-          if (voice == true) {
-            showChatOptions(widget.id);
-          } else {
-            onPressedTextChat(widget.id);
-          }
-        } else if (index < mobileActionMenus.length) {
-          mobileActionMenus[index].onPressed?.call();
-        } else if (index < mobileActionMenus.length + more.length) {
-          menus[index - mobileActionMenus.length].onPressed?.call();
-        }
-      }
-    }();
+      if (mounted && !gFFI.closed) action?.call();
+      return;
+    }
+
+    final menus = toolbarControls(context, id, gFFI);
+    final all = [...mobileActionMenus, ...menus];
+    if (all.isEmpty) return;
+    final more = <PopupMenuEntry<int>>[
+      for (var i = 0; i < all.length; i++) ...[
+        if (i > 0 && i == mobileActionMenus.length) const PopupMenuDivider(),
+        PopupMenuItem<int>(value: i, child: all[i].getChild()),
+      ],
+    ];
+    final height = MediaQuery.sizeOf(context).height;
+    final index = await showMenu<int>(
+      context: context,
+      position: RelativeRect.fromLTRB(120, height, 120, height),
+      items: more,
+      elevation: 8,
+    );
+    if (mounted && index != null && index >= 0 && index < all.length) {
+      all[index].onPressed?.call();
+    }
   }
 
   onPressedTextChat(String id) {

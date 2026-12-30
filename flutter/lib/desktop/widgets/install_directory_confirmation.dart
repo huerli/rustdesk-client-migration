@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common.dart';
+import 'package:flutter_hbb/common/widgets/client_dialog.dart';
+import 'package:flutter_hbb/common/widgets/client_palette.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:path/path.dart' as path;
 
@@ -14,7 +16,7 @@ Future<bool> confirmInstallDirectory(BuildContext context,
     if (!context.mounted) return false;
     if (!needsWarning) return true;
     return await _showDirectoryDialog(
-        context, '${translate(_nonemptyDirectoryWarning)}\n$targetPath');
+        context, translate(_nonemptyDirectoryWarning), targetPath: targetPath);
   } on FileSystemException catch (error) {
     debugPrint('Failed to inspect installation directory: $error');
     if (context.mounted) {
@@ -35,15 +37,31 @@ Future<bool> _needsDirectoryWarning(String directoryPath) async {
 }
 
 Future<bool> _showDirectoryDialog(BuildContext context, String message,
-    {bool isError = false}) async {
+    {bool isError = false, String? targetPath}) async {
   final confirmed = await showDialog<bool>(
     context: context,
     builder: (dialogContext) => AlertDialog(
       scrollable: true,
-      title: Text(translate(isError ? 'Error' : 'Warning')),
-      content: SelectableText(message),
+      title: ClientDialogTitle(
+        icon: isError ? Icons.error_outline_rounded : Icons.folder_outlined,
+        danger: isError,
+        title: Text(translate(isError ? 'Error' : 'Warning')),
+      ),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 410),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          SelectableText(message),
+          if (targetPath != null) ...[
+            const SizedBox(height: 10),
+            SelectionArea(child: ClientDialogTarget(
+              name: targetPath, icon: Icons.folder_open_rounded,
+            )),
+          ],
+        ]),
+      ),
       actions: [
         dialogButton(isError ? 'OK' : 'Cancel',
+            autofocus: true,
             isOutline: !isError,
             onPressed: () => Navigator.of(dialogContext).pop(false)),
         if (!isError)
@@ -88,7 +106,7 @@ class _InstallDirectoryWarningState extends State<InstallDirectoryWarning> {
               style: TextStyle(
                   color: snapshot.hasError
                       ? Theme.of(context).colorScheme.error
-                      : Colors.orange.shade700)),
+                      : ClientPalette.of(context).warningFg)),
         );
       },
     );

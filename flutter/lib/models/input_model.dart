@@ -1409,6 +1409,25 @@ class InputModel {
     bind.sessionInputString(sessionId: sessionId, value: value);
   }
 
+  /// A complete stroke from the on-screen keyboard. Keep its modifiers local
+  /// to this stroke, including when Bluetooth keys are held at the same time.
+  void inputPanelKey(String name,
+      {required bool alt, required bool ctrl, required bool shift, required bool command}) {
+    if (!keyboardInputAllowed || !keyboardPerm || isViewOnly || isViewCamera) return;
+    _enqueueAndroidKey(() async {
+      if (!keyboardInputAllowed) return;
+      await bind.sessionInputKey(
+          sessionId: sessionId,
+          name: name,
+          down: false,
+          press: true,
+          alt: alt,
+          ctrl: ctrl,
+          shift: shift,
+          command: command);
+    });
+  }
+
   /// Send key stroke event.
   /// [down] indicates the key's state(down or up).
   /// [press] indicates a click event(down and up).

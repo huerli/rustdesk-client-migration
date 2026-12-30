@@ -23,6 +23,8 @@ import '../../common.dart';
 import '../../models/model.dart';
 import '../../models/platform_model.dart';
 import 'address_book.dart';
+import 'client_dialog.dart';
+import 'client_palette.dart';
 
 void clientClose(SessionID sessionId, FFI ffi, {String? peerId}) async {
   if (allowAskForNoteAtEndOfConnection(ffi, true)) {
@@ -36,21 +38,13 @@ void clientClose(SessionID sessionId, FFI ffi, {String? peerId}) async {
     final id = formatID(peerId.split('?').first);
     final confirmed = await ffi.dialogManager.show<bool>(
       (_, close, context) => CustomAlertDialog(
+        headerIcon: Icons.link_off_rounded,
+        destructiveHeader: true,
         title: Text(translate('Are you sure to close the connection?')),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (name.isNotEmpty)
-              Text(name, maxLines: 2, overflow: TextOverflow.ellipsis),
-            Text(id, textDirection: TextDirection.ltr),
-          ],
-        ),
+        content: ClientDialogTarget(name: name, detail: id),
         actions: [
-          dialogButton('Cancel', onPressed: close),
-          dialogButton('Disconnect',
-              onPressed: () => close(true),
-              style: TextStyle(color: Theme.of(context).colorScheme.error)),
+          dialogButton('Cancel', onPressed: close, autofocus: true, isOutline: true),
+          dialogButton('Disconnect', onPressed: () => close(true), isDanger: true),
         ],
         onCancel: close,
       ),
@@ -542,6 +536,7 @@ class DialogTextField extends StatelessWidget {
   final List<TextInputFormatter>? inputFormatters;
   final int? maxLength;
   final ValueChanged<String>? onSubmitted;
+  final ValueChanged<String>? onChanged;
 
   static const kUsernameTitle = 'Username';
   static const kUsernameIcon = Icon(Icons.account_circle_outlined);
@@ -561,6 +556,7 @@ class DialogTextField extends StatelessWidget {
       this.inputFormatters,
       this.maxLength,
       this.onSubmitted,
+      this.onChanged,
       required this.title,
       required this.controller})
       : super(key: key);
@@ -588,6 +584,7 @@ class DialogTextField extends StatelessWidget {
                 keyboardType: keyboardType,
                 inputFormatters: inputFormatters,
                 maxLength: maxLength,
+                onChanged: onChanged,
                 onSubmitted: onSubmitted,
               ),
               if (errorText != null)
@@ -1778,66 +1775,28 @@ void showWaitAcceptDialog(
   });
 }
 
-void showRestartRemoteDevice(PeerInfo pi, String id, SessionID sessionId,
-    OverlayDialogManager dialogManager) async {
-  final res = await dialogManager
-      .show<bool>((setState, close, context) => CustomAlertDialog(
-            title: Row(children: [
-              Icon(Icons.warning_rounded, color: Colors.redAccent, size: 28),
-              Flexible(
-                  child: Text(translate("Restart remote device"))
-                      .paddingOnly(left: 10)),
-            ]),
-            content: Text(
-                "${translate('Are you sure you want to restart')} \n${pi.username}@${pi.hostname}($id) ?"),
-            actions: [
-              dialogButton(
-                "Cancel",
-                icon: Icon(Icons.close_rounded),
-                onPressed: close,
-                isOutline: true,
-              ),
-              dialogButton(
-                "OK",
-                icon: Icon(Icons.done_rounded),
-                onPressed: () => close(true),
-              ),
-            ],
-            onCancel: close,
-            onSubmit: () => close(true),
-          ));
-  if (res == true) bind.sessionRestartRemoteDevice(sessionId: sessionId);
-}
-
-void showShutdownRemoteDevice(PeerInfo pi, String id, SessionID sessionId,
-    OverlayDialogManager dialogManager) async {
-  final res = await dialogManager
-      .show<bool>((setState, close, context) => CustomAlertDialog(
-            title: Row(children: [
-              Icon(Icons.warning_rounded, color: Colors.redAccent, size: 28),
-              Flexible(
-                  child: Text(translate("Shutdown remote device"))
-                      .paddingOnly(left: 10)),
-            ]),
-            content: Text(
-                "${translate('Are you sure you want to shutdown')} \n${pi.username}@${pi.hostname}($id) ?"),
-            actions: [
-              dialogButton(
-                "Cancel",
-                icon: Icon(Icons.close_rounded),
-                onPressed: close,
-                isOutline: true,
-              ),
-              dialogButton(
-                "OK",
-                icon: Icon(Icons.done_rounded),
-                onPressed: () => close(true),
-              ),
-            ],
-            onCancel: close,
-            onSubmit: () => close(true),
-          ));
-  if (res == true) bind.sessionShutdownRemoteDevice(sessionId: sessionId);
+void showSessionPowerAction(FFI ffi, String id, {required bool restart}) async {
+  final model = ffi.ffiModel;
+  final pi = model.pi;
+  final sessionId = ffi.sessionId;
+  bool allowed() => !ffi.closed && ffi.sessionId == sessionId &&
+      identical(ffi.ffiModel.pi, pi) && !model.viewOnly &&
+      model.permissions[restart ? 'restart' : 'shutdown'] != false;
+  if (!allowed()) return;
+  final res = await showConfirmRemotePowerAction(
+    title: restart ? 'Restart remote device' : 'Shutdown remote device',
+    prompt: restart ? 'Are you sure you want to restart' : 'Are you sure you want to shutdown',
+    username: pi.username,
+    hostname: pi.hostname,
+    id: id,
+    dialogManager: ffi.dialogManager,
+  );
+  if (res != true || !allowed()) return;
+  if (restart) {
+    bind.sessionRestartRemoteDevice(sessionId: sessionId);
+  } else {
+    bind.sessionShutdownRemoteDevice(sessionId: sessionId);
+  }
 }
 
 Future<bool?> showConfirmRemotePowerAction({
@@ -1848,32 +1807,37 @@ Future<bool?> showConfirmRemotePowerAction({
   required String id,
   required OverlayDialogManager dialogManager,
 }) {
-  final target = (username.isNotEmpty || hostname.isNotEmpty)
-      ? '$username@$hostname($id)'
-      : id;
-  return dialogManager
-      .show<bool>((setState, close, context) => CustomAlertDialog(
-            title: Row(children: [
-              Icon(Icons.warning_rounded, color: Colors.redAccent, size: 28),
-              Flexible(child: Text(translate(title)).paddingOnly(left: 10)),
-            ]),
-            content: Text("${translate(prompt)} \n$target ?"),
-            actions: [
-              dialogButton(
-                "Cancel",
-                icon: Icon(Icons.close_rounded),
-                onPressed: close,
-                isOutline: true,
-              ),
-              dialogButton(
-                "OK",
-                icon: Icon(Icons.done_rounded),
-                onPressed: () => close(true),
-              ),
-            ],
-            onCancel: close,
-            onSubmit: () => close(true),
-          ));
+  final target = [username, hostname].where((s) => s.isNotEmpty).join('@');
+  final restart = title == 'Restart remote device';
+  return dialogManager.show<bool>(
+    (_, close, context) => CustomAlertDialog(
+      headerIcon: restart ? Icons.restart_alt_rounded : Icons.power_settings_new_rounded,
+      destructiveHeader: true,
+      dialogWidth: 410,
+      title: Text(translate(title)),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(translate(prompt)),
+          const SizedBox(height: 10),
+          ClientDialogTarget(name: target, detail: formatID(id.split('?').first)),
+          const SizedBox(height: 10),
+          Text(translate(restart
+              ? 'Active sessions will disconnect during the restart.'
+              : 'After shutdown, the device must be turned on before you can reconnect.'),
+              style: TextStyle(color: ClientPalette.of(context).label)),
+        ],
+      ),
+      actions: [
+        dialogButton('Cancel', onPressed: close, isOutline: true, autofocus: true),
+        dialogButton(restart ? 'Restart' : 'Shut down',
+            onPressed: () => close(true), isDanger: true),
+      ],
+      onCancel: close,
+    ),
+    backDismiss: true,
+  );
 }
 
 Future<void> runHeadlessRemotePowerAction({
@@ -2184,160 +2148,169 @@ Future<void> runHeadlessRemotePowerAction({
   );
 }
 
-showSetOSPassword(
+Future<void> showSetOSPassword(
   SessionID sessionId,
   bool login,
   OverlayDialogManager dialogManager,
   String? osPassword,
-  Function()? closeCallback,
-) async {
-  final controller = TextEditingController();
-  osPassword ??=
-      await bind.sessionGetOption(sessionId: sessionId, arg: 'os-password') ??
-          '';
-  var autoLogin =
-      await bind.sessionGetOption(sessionId: sessionId, arg: 'auto-login') !=
-          '';
-  controller.text = osPassword;
-  dialogManager.show((setState, close, context) {
-    closeWithCallback([dynamic]) {
-      close();
-      if (closeCallback != null) closeCallback();
-    }
-
-    submit() {
-      var text = controller.text.trim();
-      bind.sessionPeerOption(
-          sessionId: sessionId, name: 'os-password', value: text);
-      bind.sessionPeerOption(
-          sessionId: sessionId,
-          name: 'auto-login',
-          value: autoLogin ? 'Y' : '');
-      if (text != '' && login) {
-        bind.sessionInputOsPassword(sessionId: sessionId, value: text);
+  Function()? closeCallback, {
+  bool Function()? canSend,
+}) async {
+  TextEditingController? field;
+  try {
+    osPassword ??= await bind.sessionGetOption(sessionId: sessionId, arg: 'os-password') ?? '';
+    var autoLogin = await bind.sessionGetOption(sessionId: sessionId, arg: 'auto-login') != '';
+    if (canSend?.call() == false) return;
+    final controller = field = TextEditingController(text: osPassword);
+    await dialogManager.show((setState, close, context) {
+      void submit() {
+        if (canSend?.call() == false) {
+          close();
+          return;
+        }
+        final text = controller.text.trim();
+        bind.sessionPeerOption(sessionId: sessionId, name: 'os-password', value: text);
+        bind.sessionPeerOption(
+            sessionId: sessionId, name: 'auto-login', value: autoLogin ? 'Y' : '');
+        if (text.isNotEmpty && login) {
+          bind.sessionInputOsPassword(sessionId: sessionId, value: text);
+        }
+        close();
       }
-      closeWithCallback();
-    }
 
-    return CustomAlertDialog(
-      title: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(Icons.password_rounded, color: MyTheme.accent),
-          Text(translate('OS Password')).paddingOnly(left: 10),
-        ],
-      ),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          PasswordWidget(controller: controller),
-          CheckboxListTile(
-            contentPadding: const EdgeInsets.all(0),
-            dense: true,
-            controlAffinity: ListTileControlAffinity.leading,
-            title: Text(
-              translate('Auto Login'),
+      return CustomAlertDialog(
+        headerIcon: login ? Icons.key_rounded : Icons.edit_outlined,
+        title: Text(translate('OS Password')),
+        dialogWidth: 398,
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            PasswordWidget(controller: controller),
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              controlAffinity: ListTileControlAffinity.leading,
+              title: Text(translate('Auto Login')),
+              value: autoLogin,
+              onChanged: (v) {
+                if (v != null) setState(() => autoLogin = v);
+              },
             ),
-            value: autoLogin,
-            onChanged: (v) {
-              if (v == null) return;
-              setState(() => autoLogin = v);
-            },
-          ),
+          ],
+        ),
+        actions: [
+          dialogButton('Cancel', onPressed: close, isOutline: true),
+          dialogButton(login ? 'Save and send' : 'Save', onPressed: submit),
         ],
-      ),
-      actions: [
-        dialogButton(
-          "Cancel",
-          icon: Icon(Icons.close_rounded),
-          onPressed: closeWithCallback,
-          isOutline: true,
-        ),
-        dialogButton(
-          "OK",
-          icon: Icon(Icons.done_rounded),
-          onPressed: submit,
-        ),
-      ],
-      onSubmit: submit,
-      onCancel: closeWithCallback,
-    );
-  });
+        onSubmit: submit,
+        onCancel: close,
+      );
+    }, backDismiss: true);
+  } finally {
+    closeCallback?.call();
+    field?.dispose();
+  }
 }
 
 Widget buildNoteTextField({
   required TextEditingController controller,
   required VoidCallback onEscape,
 }) {
-  final focusNode = FocusNode(
-    onKey: (FocusNode node, RawKeyEvent evt) {
-      if (evt.logicalKey.keyLabel == 'Enter') {
-        if (evt is RawKeyDownEvent) {
-          int pos = controller.selection.base.offset;
-          controller.text =
-              '${controller.text.substring(0, pos)}\n${controller.text.substring(pos)}';
-          controller.selection =
-              TextSelection.fromPosition(TextPosition(offset: pos + 1));
-        }
-        return KeyEventResult.handled;
+  const limit = 256;
+  // The dialog also listens for Enter. Handle it in the editor first so
+  // a hardware keyboard can insert newlines without submitting the dialog.
+  void newline() {
+    final old = controller.value;
+    final selection = old.selection.isValid
+        ? old.selection
+        : TextSelection.collapsed(offset: old.text.length);
+    final proposed = old.replaced(selection, '\n').copyWith(
+      selection: TextSelection.collapsed(offset: selection.start + 1),
+      composing: TextRange.empty,
+    );
+    controller.value = LengthLimitingTextInputFormatter(limit,
+        maxLengthEnforcement: MaxLengthEnforcement.enforced)
+        .formatEditUpdate(old, proposed);
+  }
+
+  return Focus(
+    canRequestFocus: false,
+    onKeyEvent: (_, event) {
+      final key = event.logicalKey;
+      final enter = key == LogicalKeyboardKey.enter || key == LogicalKeyboardKey.numpadEnter;
+      if (!enter && key != LogicalKeyboardKey.escape) return KeyEventResult.ignored;
+      final composing = controller.value.composing;
+      if (composing.isValid && !composing.isCollapsed) {
+        // Leave candidate confirmation to the IME, bypassing dialog submit.
+        return KeyEventResult.skipRemainingHandlers;
       }
-      if (evt.logicalKey.keyLabel == 'Esc') {
-        if (evt is RawKeyDownEvent) {
+      if (event is KeyDownEvent) {
+        if (enter) {
+          newline();
+        } else {
           onEscape();
         }
-        return KeyEventResult.handled;
-      } else {
-        return KeyEventResult.ignored;
       }
+      return KeyEventResult.handled;
     },
+    child: Builder(builder: (context) {
+      final p = ClientPalette.of(context);
+      return TextField(
+        autofocus: true,
+        keyboardType: TextInputType.multiline,
+        textInputAction: TextInputAction.newline,
+        decoration: InputDecoration(
+          hintText: translate('input note here'),
+          filled: true,
+          fillColor: p.subtleSurface,
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(10),
+            borderSide: BorderSide(color: p.strongBorder),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(10),
+            borderSide: BorderSide(color: p.primaryFg, width: 1.5),
+          ),
+          contentPadding: const EdgeInsets.all(12),
+        ),
+        minLines: 2,
+        maxLines: 5,
+        maxLength: limit,
+        controller: controller,
+      ).workaroundFreezeLinuxMint();
+    }),
   );
-
-  return TextField(
-    autofocus: true,
-    keyboardType: TextInputType.multiline,
-    textInputAction: TextInputAction.newline,
-    decoration: InputDecoration(
-      hintText: translate('input note here'),
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(8),
-      ),
-      contentPadding: EdgeInsets.all(12),
-    ),
-    minLines: 5,
-    maxLines: null,
-    maxLength: 256,
-    controller: controller,
-    focusNode: focusNode,
-  ).workaroundFreezeLinuxMint();
 }
 
-showAuditDialog(FFI ffi) async {
+Future<void> showAuditDialog(FFI ffi) async {
+  final sessionId = ffi.sessionId;
+  final peer = ffi.ffiModel.pi;
   final controller = TextEditingController(
-      text: bind.sessionGetLastAuditNote(sessionId: ffi.sessionId));
-  ffi.dialogManager.show((setState, close, context) {
-    submit() {
-      var text = controller.text;
-      bind.sessionSendNote(sessionId: ffi.sessionId, note: text);
+      text: bind.sessionGetLastAuditNote(sessionId: sessionId));
+  await ffi.dialogManager.show((setState, close, context) {
+    void submit() {
+      if (!ffi.closed && ffi.sessionId == sessionId && identical(ffi.ffiModel.pi, peer)) {
+        bind.sessionSendNote(sessionId: sessionId, note: controller.text);
+      }
       close();
     }
 
     return CustomAlertDialog(
       title: Text(translate('Note')),
+      headerIcon: Icons.edit_note_rounded,
+      dialogWidth: 416,
       content: SizedBox(
-          width: 250,
-          height: 120,
-          child: buildNoteTextField(
-            controller: controller,
-            onEscape: close,
-          )),
+        width: 348,
+        child: buildNoteTextField(controller: controller, onEscape: close),
+      ),
       actions: [
         dialogButton('Cancel', onPressed: close, isOutline: true),
-        dialogButton('OK', onPressed: submit)
+        dialogButton('Save', onPressed: submit),
       ],
       onSubmit: submit,
       onCancel: close,
     );
-  });
+  }, backDismiss: true).whenComplete(controller.dispose);
 }
 
 bool allowAskForNoteAtEndOfConnection(FFI? ffi, bool closedByControlling) {
@@ -2401,7 +2374,6 @@ Future<bool?> _showConnEndAuditDialogCloseCanceled({
   ffi.dialogManager.dismissAll();
 
   Future<void> updateAuditNoteByGuid(String auditGuid, String note) async {
-    debugPrint('Updating audit note for GUID: $auditGuid, note: $note');
     try {
       final apiServer = await bind.mainGetApiServer();
       if (apiServer.isEmpty) {
@@ -2423,10 +2395,10 @@ Future<bool?> _showConnEndAuditDialogCloseCanceled({
       );
 
       if (response.statusCode == 200) {
-        debugPrint('Successfully updated audit note for GUID: $auditGuid');
+        debugPrint('Successfully updated audit note');
       } else {
         debugPrint(
-            'Failed to update audit note. Status: ${response.statusCode}, Body: ${response.body}');
+            'Failed to update audit note. Status: ${response.statusCode}');
       }
     } catch (e) {
       debugPrint('Error updating audit note: $e');
@@ -2559,7 +2531,7 @@ Future<bool?> _showConnEndAuditDialogCloseCanceled({
       onSubmit: submit,
       onCancel: cancel,
     );
-  });
+  }).whenComplete(controller.dispose);
 }
 
 void showConfirmSwitchSidesDialog(
@@ -2771,70 +2743,30 @@ void deleteConfirmDialog(Function onSubmit, String title) async {
         close();
       }
 
-      if (isDesktop || isWebDesktop) {
-        return CustomAlertDialog(
-          headerIcon: Icons.delete_outline_rounded,
-          headerSubtitle: '从当前设备列表中移除记录',
-          destructiveHeader: true,
-          dialogWidth: 400,
-          title: Text(
-            title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          content: const Text(
-            '移除后将从当前列表中清除该设备记录与本地连接别名，不影响远端被控主机本身。',
-          ),
-          actions: [
-            dialogButton(
-              "Cancel",
-              onPressed: close,
-              isOutline: true,
-            ),
-            dialogButton(
-              "Delete",
-              onPressed: submit,
-              isDanger: true,
-            ),
-          ],
-          onSubmit: submit,
-          onCancel: close,
-        );
-      }
-
       return CustomAlertDialog(
-        title: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
+        headerIcon: Icons.delete_outline_rounded,
+        destructiveHeader: true,
+        dialogWidth: 400,
+        title: Text(translate('Delete')),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(
-              Icons.delete_rounded,
-              color: Colors.red,
-            ),
-            Expanded(
-              child: Text(title, overflow: TextOverflow.ellipsis).paddingOnly(
-                left: 10,
-              ),
-            ),
+            if (title != translate('Delete')) ...[
+              Text(title),
+              const SizedBox(height: 8),
+            ],
+            Text(translate('Remove the selected devices from this list? This will not uninstall the remote client.')),
           ],
         ),
-        content: SizedBox.shrink(),
         actions: [
-          dialogButton(
-            "Cancel",
-            icon: Icon(Icons.close_rounded),
-            onPressed: close,
-            isOutline: true,
-          ),
-          dialogButton(
-            "OK",
-            icon: Icon(Icons.done_rounded),
-            onPressed: submit,
-          ),
+          dialogButton('Cancel', onPressed: close, isOutline: true, autofocus: true),
+          dialogButton('Delete', onPressed: submit, isDanger: true),
         ],
-        onSubmit: submit,
         onCancel: close,
       );
     },
+    backDismiss: true,
   );
 }
 

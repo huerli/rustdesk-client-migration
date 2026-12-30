@@ -28,6 +28,7 @@ import 'package:window_manager/window_manager.dart';
 import 'package:window_size/window_size.dart' as window_size;
 
 import '../consts.dart';
+import 'common/widgets/client_dialog.dart';
 import 'common/widgets/client_palette.dart';
 import 'common/widgets/overlay.dart';
 import 'mobile/pages/file_manager_page.dart';
@@ -480,6 +481,20 @@ class MyTheme {
           borderRadius: BorderRadius.circular(7),
         ),
         textStyle: const TextStyle(color: Colors.white, fontSize: 12),
+      ),
+      dialogTheme: theme.dialogTheme.copyWith(
+        backgroundColor: p.surface,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(color: p.strongBorder),
+        ),
+        titleTextStyle: TextStyle(
+          fontSize: 16, fontWeight: FontWeight.w700, color: p.title,
+        ),
+        contentTextStyle: TextStyle(
+          fontSize: isAndroid ? 14 : 13, color: p.body, height: 1.4,
+        ),
       ),
       popupMenuTheme: theme.popupMenuTheme.copyWith(
         color: p.surface,
@@ -1507,6 +1522,8 @@ class CustomAlertDialog extends StatefulWidget {
 
 class _CustomAlertDialogState extends State<CustomAlertDialog> {
   late final FocusScopeNode _scopeNode = FocusScopeNode();
+  // Preserve the focused editor when the heading moves into the scroll view.
+  late final _mobileBodyKey = GlobalKey();
   bool _tabTapped = false;
 
   Timer? _revealFieldDelay;
@@ -1583,6 +1600,7 @@ class _CustomAlertDialogState extends State<CustomAlertDialog> {
             }
             return KeyEventResult.handled;
           } else if (!_tabTapped &&
+              !widget.destructiveHeader &&
               widget.onSubmit != null &&
               (key.logicalKey == LogicalKeyboardKey.enter ||
                   key.logicalKey == LogicalKeyboardKey.numpadEnter)) {
@@ -1590,7 +1608,11 @@ class _CustomAlertDialogState extends State<CustomAlertDialog> {
             return KeyEventResult.handled;
           } else if (key.logicalKey == LogicalKeyboardKey.tab) {
             if (key is RawKeyDownEvent) {
-              _scopeNode.nextFocus();
+              if (HardwareKeyboard.instance.isShiftPressed) {
+                _scopeNode.previousFocus();
+              } else {
+                _scopeNode.nextFocus();
+              }
               _tabTapped = true;
             }
             return KeyEventResult.handled;
@@ -1602,58 +1624,75 @@ class _CustomAlertDialogState extends State<CustomAlertDialog> {
     }
 
     if (!(isDesktop || isWebDesktop)) {
-      final compactInsets = _hasLimitedInputSpace(MediaQuery.of(context));
-      final mobileActions = <Widget>[
-        if (widget.leadingActions != null) ...widget.leadingActions!,
-        if (widget.actions != null) ...widget.actions!,
-      ];
-      return wrapFocusScope(
-        AlertDialog(
-          scrollable: true,
+      return wrapFocusScope(LayoutBuilder(builder: (context, bounds) {
+        final media = MediaQuery.of(context);
+        // In a nested overlay the Scaffold may have consumed the IME insets.
+        final height = min(bounds.maxHeight, media.size.height - media.viewInsets.vertical);
+        final compactInsets = isAndroid && height - media.padding.vertical < 200;
+        final mobileActions = <Widget>[
+          if (widget.leadingActions != null) ...widget.leadingActions!,
+          if (widget.actions != null) ...widget.actions!,
+        ];
+        // With a landscape IME there may be room for just one line. Let
+        // the title scroll as well in that case, keeping the actions reachable.
+        final fixedHeader = isAndroid &&
+            height > 260 &&
+            media.textScaler.scale(16) <= 24;
+        final body = ConstrainedBox(
+          key: _mobileBodyKey,
+          constraints: widget.contentBoxConstraints,
+          child: widget.content,
+        );
+        final title = widget.headerIcon == null || widget.title == null
+            ? widget.title
+            : ClientDialogTitle(
+                icon: widget.headerIcon!,
+                title: widget.title!,
+                subtitle: widget.headerSubtitle,
+                danger: widget.destructiveHeader,
+              );
+        return AlertDialog(
+          scrollable: !fixedHeader,
           insetPadding: compactInsets
               ? const EdgeInsets.symmetric(horizontal: 16, vertical: 2)
-              : null,
-          title: widget.title,
-          content: ConstrainedBox(
-            constraints: widget.contentBoxConstraints,
-            child: widget.content,
-          ),
+              : isAndroid
+                  ? const EdgeInsets.symmetric(horizontal: 16, vertical: 12)
+                  : null,
+          title: title,
+          content: fixedHeader ? SingleChildScrollView(child: body) : body,
           actions: mobileActions.isEmpty && widget.actions == null
               ? null
               : mobileActions,
-          titlePadding: widget.titlePadding ?? MyTheme.dialogTitlePadding(),
-          contentPadding: MyTheme.dialogContentPadding(
-              actions: mobileActions.isNotEmpty || widget.actions is List),
+          titlePadding: widget.titlePadding ??
+              (isAndroid
+                  ? const EdgeInsets.fromLTRB(18, 16, 18, 0)
+                  : MyTheme.dialogTitlePadding()),
+          contentPadding: isAndroid
+              ? EdgeInsets.fromLTRB(18, compactInsets ? 6 : 14, 18,
+                  mobileActions.isEmpty ? 18 : (compactInsets ? 2 : 12))
+              : MyTheme.dialogContentPadding(
+                  actions: mobileActions.isNotEmpty || widget.actions is List),
           actionsPadding: compactInsets
               ? const EdgeInsets.symmetric(horizontal: 12)
-              : MyTheme.dialogActionsPadding(),
+              : isAndroid
+                  ? const EdgeInsets.fromLTRB(10, 0, 14, 12)
+                  : MyTheme.dialogActionsPadding(),
           buttonPadding: MyTheme.dialogButtonPadding,
-        ),
-      );
+        );
+      }));
     }
 
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final surfaceColor = isDark ? const Color(0xFF181E29) : Colors.white;
-    final subtleSurface =
-        isDark ? const Color(0xFF131822) : const Color(0xFFF8FAFC);
-    final borderColor =
-        isDark ? const Color(0xFF263042) : const Color(0xFFE2E8F0);
-    final titleColor =
-        isDark ? const Color(0xFFF1F5F9) : const Color(0xFF0F172A);
-    final bodyColor =
-        isDark ? const Color(0xFFCBD5E1) : const Color(0xFF334155);
-    final mutedColor =
-        isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
-
-    final iconBg = widget.destructiveHeader
-        ? (isDark ? const Color(0x26EF4444) : const Color(0xFFFEF2F2))
-        : (isDark ? const Color(0x332563EB) : const Color(0xFFEFF6FF));
-    final iconBorder = widget.destructiveHeader
-        ? (isDark ? const Color(0x52F87171) : const Color(0xFFFECACA))
-        : (isDark ? const Color(0x663B82F6) : const Color(0xFFBFDBFE));
-    final iconFg = widget.destructiveHeader
-        ? (isDark ? const Color(0xFFF87171) : const Color(0xFFDC2626))
-        : (isDark ? const Color(0xFF93C5FD) : const Color(0xFF2563EB));
+    final p = ClientPalette.of(context);
+    final isDark = p.dark;
+    final surfaceColor = p.surface;
+    final subtleSurface = p.subtleSurface;
+    final borderColor = p.border;
+    final titleColor = p.title;
+    final bodyColor = p.body;
+    final mutedColor = p.muted;
+    final iconBg = widget.destructiveHeader ? p.dangerBg : p.primaryBg;
+    final iconBorder = widget.destructiveHeader ? p.dangerBorder : p.primaryBorder;
+    final iconFg = widget.destructiveHeader ? p.danger : p.primaryFg;
 
     final hasHeader = widget.title != null || widget.headerIcon != null;
     final hasBody = !_isEmptyContent(widget.content);
@@ -1678,7 +1717,7 @@ class _CustomAlertDialogState extends State<CustomAlertDialog> {
       width: widget.dialogWidth,
       decoration: BoxDecoration(
         color: surfaceColor,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(color: borderColor, width: 1),
         boxShadow: [
           BoxShadow(
@@ -1690,7 +1729,7 @@ class _CustomAlertDialogState extends State<CustomAlertDialog> {
       ),
       child: Material(
         color: Colors.transparent,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(16),
         clipBehavior: Clip.antiAlias,
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -3783,6 +3822,7 @@ bool _isRedundantDialogActionIcon(Widget? icon) {
 
 Widget dialogButton(String text,
     {required VoidCallback? onPressed,
+    bool autofocus = false,
     bool isOutline = false,
     bool isDanger = false,
     bool isDangerOutline = false,
@@ -3793,6 +3833,7 @@ Widget dialogButton(String text,
     return _DesktopDialogActionButton(
       label: translate(text),
       onPressed: onPressed,
+      autofocus: autofocus,
       isOutline: isOutline,
       isDanger: isDanger,
       isDangerOutline: isDangerOutline,
@@ -3800,8 +3841,31 @@ Widget dialogButton(String text,
       textStyle: style,
       customButtonStyle: buttonStyle,
     );
+  } else if (isAndroid) {
+    return Builder(builder: (context) {
+      final p = ClientPalette.of(context);
+      final secondary = isOutline || isDangerOutline;
+      final bg = secondary ? p.trackSurface : (isDanger ? p.dangerSolid : p.brand);
+      final fg = secondary ? (isDangerOutline ? p.danger : p.body) : Colors.white;
+      return TextButton(
+        autofocus: autofocus,
+        onPressed: onPressed,
+        style: TextButton.styleFrom(
+          minimumSize: const Size(68, 44),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          backgroundColor: bg,
+          disabledBackgroundColor: p.trackSurface,
+          foregroundColor: fg,
+          disabledForegroundColor: p.muted,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+          textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+        ).merge(buttonStyle),
+        child: Text(translate(text), style: style),
+      );
+    });
   } else {
     return TextButton(
+      autofocus: autofocus,
       onPressed: onPressed,
       child: Text(
         translate(text),
@@ -3812,6 +3876,7 @@ Widget dialogButton(String text,
 }
 
 class _DesktopDialogActionButton extends StatelessWidget {
+  final bool autofocus;
   final String label;
   final VoidCallback? onPressed;
   final bool isOutline;
@@ -3822,6 +3887,7 @@ class _DesktopDialogActionButton extends StatelessWidget {
   final ButtonStyle? customButtonStyle;
 
   const _DesktopDialogActionButton({
+    required this.autofocus,
     required this.label,
     required this.onPressed,
     this.isOutline = false,
@@ -3898,7 +3964,12 @@ class _DesktopDialogActionButton extends StatelessWidget {
       height: 32,
       child: TextButton(
         onPressed: onPressed,
+        autofocus: autofocus,
         style: ButtonStyle(
+          side: WidgetStateProperty.resolveWith((states) =>
+              states.contains(WidgetState.focused)
+                  ? BorderSide(color: isOutline ? ClientPalette.of(context).primaryFg : Colors.white70, width: 2)
+                  : null),
           elevation: const WidgetStatePropertyAll(0),
           shadowColor: const WidgetStatePropertyAll(Colors.transparent),
           minimumSize: const WidgetStatePropertyAll(Size(68, 32)),

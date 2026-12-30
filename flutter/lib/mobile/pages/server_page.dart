@@ -9,6 +9,7 @@ import 'package:get/get.dart';
 import 'package:provider/provider.dart';
 
 import '../../common.dart';
+import '../../common/widgets/client_dialog.dart';
 import '../../common/widgets/client_palette.dart';
 import '../../common/widgets/dialog.dart';
 import '../../consts.dart';
@@ -16,6 +17,7 @@ import '../../models/platform_model.dart';
 import '../../models/server_model.dart';
 import '../../utils/android_documents.dart';
 import 'home_page.dart';
+import '../widgets/mobile_menu_button.dart';
 
 class ServerPage extends StatefulWidget implements PageShape {
   @override
@@ -41,96 +43,47 @@ class _DropDownAction extends StatelessWidget {
 
   // should only have one action
   final actions = [
-    PopupMenuButton<String>(
-        tooltip: translate('Security'),
+    MobileMenuButton<String>(
+        title: translate('Security'),
         icon: const Icon(Icons.shield_outlined),
-        itemBuilder: (context) {
-          listTile(String text, bool checked) {
-            return ListTile(
-                title: Text(translate(text)),
-                trailing: Icon(
-                  Icons.check,
-                  color: checked ? null : Colors.transparent,
-                ));
-          }
-
-          final approveMode = gFFI.serverModel.approveMode;
-          final verificationMethod = gFFI.serverModel.verificationMethod;
-          final showPasswordOption = approveMode != 'click';
-          final isApproveModeFixed = isOptionFixed(kOptionApproveMode);
-          final isNumericOneTimePasswordFixed =
-              isOptionFixed(kOptionAllowNumericOneTimePassword);
-          final isAllowNumericOneTimePassword =
-              gFFI.serverModel.allowNumericOneTimePassword;
+        items: () {
+          final model = gFFI.serverModel;
+          final approval = model.approveMode;
+          final method = model.verificationMethod;
+          final changeApproval = !isOptionFixed(kOptionApproveMode);
+          final changeId = !isChangeIdDisabled();
           return [
-            if (!isChangeIdDisabled())
-              PopupMenuItem(
-                enabled: gFFI.serverModel.connectStatus > 0,
-                value: "changeID",
-                child: Text(translate("Change ID")),
-              ),
-            if (!isChangeIdDisabled()) const PopupMenuDivider(),
-            PopupMenuItem(
-              value: 'AcceptSessionsViaPassword',
-              child: listTile(
-                  'Accept sessions via password', approveMode == 'password'),
-              enabled: !isApproveModeFixed,
-            ),
-            PopupMenuItem(
-              value: 'AcceptSessionsViaClick',
-              child:
-                  listTile('Accept sessions via click', approveMode == 'click'),
-              enabled: !isApproveModeFixed,
-            ),
-            PopupMenuItem(
-              value: "AcceptSessionsViaBoth",
-              child: listTile("Accept sessions via both",
-                  approveMode != 'password' && approveMode != 'click'),
-              enabled: !isApproveModeFixed,
-            ),
-            if (showPasswordOption) const PopupMenuDivider(),
-            if (showPasswordOption &&
-                verificationMethod != kUseTemporaryPassword &&
-                !isChangePermanentPasswordDisabled())
-              PopupMenuItem(
-                value: "setPermanentPassword",
-                child: Text(translate("Set permanent password")),
-              ),
-            if (showPasswordOption &&
-                verificationMethod != kUsePermanentPassword)
-              PopupMenuItem(
-                value: "setTemporaryPasswordLength",
-                child: Text(translate("One-time password length")),
-              ),
-            if (showPasswordOption &&
-                verificationMethod != kUsePermanentPassword)
-              PopupMenuItem(
-                value: "allowNumericOneTimePassword",
-                child: listTile(translate("Numeric one-time password"),
-                    isAllowNumericOneTimePassword),
-                enabled: !isNumericOneTimePasswordFixed,
-              ),
-            if (showPasswordOption) const PopupMenuDivider(),
-            if (showPasswordOption)
-              PopupMenuItem(
-                value: kUseTemporaryPassword,
-                child: listTile('Use one-time password',
-                    verificationMethod == kUseTemporaryPassword),
-              ),
-            if (showPasswordOption)
-              PopupMenuItem(
-                value: kUsePermanentPassword,
-                child: listTile('Use permanent password',
-                    verificationMethod == kUsePermanentPassword),
-              ),
-            if (showPasswordOption)
-              PopupMenuItem(
-                value: kUseBothPasswords,
-                child: listTile(
-                    'Use both passwords',
-                    verificationMethod != kUseTemporaryPassword &&
-                        verificationMethod != kUsePermanentPassword),
-              ),
+            if (changeId)
+              MobileChoice('changeID', translate('Change ID'),
+                enabled: model.connectStatus > 0, icon: Icons.badge_outlined),
+            MobileChoice('AcceptSessionsViaPassword', translate('Accept sessions via password'),
+                selected: approval == 'password', enabled: changeApproval,
+                icon: Icons.key_outlined, newGroup: changeId),
+            MobileChoice('AcceptSessionsViaClick', translate('Accept sessions via click'),
+                selected: approval == 'click', enabled: changeApproval,
+                icon: Icons.touch_app_outlined),
+            MobileChoice('AcceptSessionsViaBoth', translate('Accept sessions via both'),
+                selected: approval != 'password' && approval != 'click',
+                enabled: changeApproval, icon: Icons.verified_user_outlined),
+            if (approval != 'click') ...[
+              MobileChoice(kUseTemporaryPassword, translate('Use one-time password'),
+                  selected: method == kUseTemporaryPassword, newGroup: true),
+              MobileChoice(kUsePermanentPassword, translate('Use permanent password'),
+                  selected: method == kUsePermanentPassword),
+              MobileChoice(kUseBothPasswords, translate('Use both passwords'),
+                  selected: method != kUseTemporaryPassword && method != kUsePermanentPassword),
+              if (method != kUseTemporaryPassword && !isChangePermanentPasswordDisabled())
+                MobileChoice('setPermanentPassword', translate('Set permanent password'),
+                    newGroup: true, icon: Icons.password_rounded),
+              if (method != kUsePermanentPassword) ...[
+                MobileChoice('setTemporaryPasswordLength', translate('One-time password length'),
+                    newGroup: method == kUseTemporaryPassword, icon: Icons.pin_outlined),
+                MobileChoice('allowNumericOneTimePassword', translate('Numeric one-time password'),
+                    selected: model.allowNumericOneTimePassword,
+                    enabled: !isOptionFixed(kOptionAllowNumericOneTimePassword),
+                    icon: Icons.dialpad_rounded),
+              ],
+            ],
           ];
         },
         onSelected: (value) async {
@@ -1036,19 +989,18 @@ class _ConnectionManagerState extends State<ConnectionManager> {
         final confirmed = await showDialog<bool>(
           context: context,
           builder: (dialogContext) => AlertDialog(
-            title: Text(translate('Are you sure to close the connection?')),
-            content: Text('${client.name}\n${client.peerId}'),
+            scrollable: true,
+            title: ClientDialogTitle(
+              icon: Icons.link_off_rounded,
+              danger: true,
+              title: Text(translate('Are you sure to close the connection?')),
+            ),
+            content: ClientDialogTarget(name: client.name, detail: client.peerId),
             actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialogContext, false),
-                child: Text(translate('Cancel')),
-              ),
-              TextButton(
-                style: TextButton.styleFrom(
-                    foregroundColor: Theme.of(context).colorScheme.error),
-                onPressed: () => Navigator.pop(dialogContext, true),
-                child: Text(translate('Disconnect')),
-              ),
+              dialogButton('Cancel', isOutline: true, autofocus: true,
+                  onPressed: () => Navigator.pop(dialogContext, false)),
+              dialogButton('Disconnect', isDanger: true,
+                  onPressed: () => Navigator.pop(dialogContext, true)),
             ],
           ),
         );

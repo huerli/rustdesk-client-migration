@@ -411,36 +411,36 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
       ));
     }
 
-    if (perms['restart'] != false &&
+    if (!ffi.ffiModel.viewOnly && perms['restart'] != false &&
         (pi.platform == kPeerPlatformLinux ||
             pi.platform == kPeerPlatformWindows ||
             pi.platform == kPeerPlatformMacOS)) {
       menu.add(MenuEntryButton<String>(
+        isDestructive: true,
         childBuilder: (TextStyle? style) => menuItemRow(
           Icons.restart_alt_rounded,
           translate('Restart remote device'),
           style,
         ),
-        proc: () => showRestartRemoteDevice(
-            pi, peerId ?? '', sessionId, ffi.dialogManager),
+        proc: () => showSessionPowerAction(ffi, peerId ?? '', restart: true),
         padding: padding,
         dismissOnClicked: true,
         dismissCallback: cancelFunc,
       ));
     }
 
-    if (perms['shutdown'] != false &&
+    if (!ffi.ffiModel.viewOnly && perms['shutdown'] != false &&
         (pi.platform == kPeerPlatformLinux ||
             pi.platform == kPeerPlatformWindows ||
             pi.platform == kPeerPlatformMacOS)) {
       menu.add(MenuEntryButton<String>(
+        isDestructive: true,
         childBuilder: (TextStyle? style) => menuItemRow(
           Icons.power_settings_new_rounded,
           translate('Shutdown remote device'),
           style,
         ),
-        proc: () => showShutdownRemoteDevice(
-            pi, peerId ?? '', sessionId, ffi.dialogManager),
+        proc: () => showSessionPowerAction(ffi, peerId ?? '', restart: false),
         padding: padding,
         dismissOnClicked: true,
         dismissCallback: cancelFunc,

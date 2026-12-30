@@ -15,6 +15,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../common.dart';
+import '../client_dialog.dart';
+import '../client_palette.dart';
 import 'shortcut_utils.dart';
 
 /// Result of the recording dialog.
@@ -304,6 +306,7 @@ class _RecordingDialogState extends State<_RecordingDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final p = ClientPalette.of(context);
     final hasKey = _key != null;
     final conflictId = _conflictActionId;
     final hasConflict = conflictId != null;
@@ -317,13 +320,13 @@ class _RecordingDialogState extends State<_RecordingDialog> {
       // is still captured.
       statusLine = Row(
         children: [
-          const Icon(Icons.close, size: 16, color: Colors.red),
+          Icon(Icons.error_outline_rounded, size: 18, color: p.danger),
           const SizedBox(width: 6),
           Flexible(
             child: Text(
               translate('shortcut-key-not-supported')
                   .replaceAll('{}', _unsupportedKey!),
-              style: const TextStyle(color: Colors.red),
+              style: TextStyle(color: p.danger),
             ),
           ),
         ],
@@ -342,7 +345,7 @@ class _RecordingDialogState extends State<_RecordingDialog> {
             child: Text(
               translate('shortcut-must-include-modifiers')
                   .replaceAll('{}', _formatPrefix()),
-              style: const TextStyle(color: Colors.red),
+              style: TextStyle(color: p.danger),
             ),
           ),
         ],
@@ -352,12 +355,12 @@ class _RecordingDialogState extends State<_RecordingDialog> {
       statusLine = Row(
         children: [
           Icon(Icons.warning_amber_outlined,
-              size: 16, color: Colors.orange.shade700),
+              size: 16, color: p.warningFg),
           const SizedBox(width: 6),
           Flexible(
             child: Text(
               '${translate('shortcut-already-bound-to')} "$otherLabel"',
-              style: TextStyle(color: Colors.orange.shade700),
+              style: TextStyle(color: p.warningFg),
             ),
           ),
         ],
@@ -365,9 +368,9 @@ class _RecordingDialogState extends State<_RecordingDialog> {
     } else {
       statusLine = Row(
         children: [
-          const Icon(Icons.check, size: 16, color: Colors.green),
+          Icon(Icons.check_circle_outline_rounded, size: 18, color: p.successFg),
           const SizedBox(width: 6),
-          Text(translate('Valid'), style: const TextStyle(color: Colors.green)),
+          Flexible(child: Text(translate('Valid'), style: TextStyle(color: p.successFg))),
         ],
       );
     }
@@ -375,8 +378,12 @@ class _RecordingDialogState extends State<_RecordingDialog> {
     final saveLabel = hasConflict ? 'Replace' : 'Save';
 
     return AlertDialog(
-      title: Text(
-        '${translate('Set shortcut')}: ${widget.actionLabel}',
+      scrollable: true,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      title: ClientDialogTitle(
+        icon: Icons.keyboard_alt_outlined,
+        title: Text(translate('Set shortcut')),
+        subtitle: widget.actionLabel,
       ),
       content: Focus(
         focusNode: _focusNode,
@@ -384,7 +391,7 @@ class _RecordingDialogState extends State<_RecordingDialog> {
         onKeyEvent: _onKeyEvent,
         onKey: _onRawKeyEvent,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(minWidth: 380),
+          constraints: const BoxConstraints(minWidth: 330, maxWidth: 440),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -396,8 +403,11 @@ class _RecordingDialogState extends State<_RecordingDialog> {
                 padding:
                     const EdgeInsets.symmetric(vertical: 18, horizontal: 12),
                 decoration: BoxDecoration(
-                  border: Border.all(color: Theme.of(context).dividerColor),
-                  borderRadius: BorderRadius.circular(4),
+                  color: hasConflict ? p.warningBg : p.subtleSurface,
+                  border: Border.all(
+                    color: hasConflict ? p.warningBorder : p.strongBorder,
+                  ),
+                  borderRadius: BorderRadius.circular(11),
                 ),
                 child: Text(
                   _formatCombo(),
@@ -405,9 +415,7 @@ class _RecordingDialogState extends State<_RecordingDialog> {
                   style: TextStyle(
                     fontSize: 18,
                     fontWeight: FontWeight.w600,
-                    color: hasKey
-                        ? Theme.of(context).textTheme.titleLarge?.color
-                        : Theme.of(context).hintColor,
+                    color: hasKey ? p.title : p.muted,
                   ),
                 ),
               ),
@@ -420,7 +428,8 @@ class _RecordingDialogState extends State<_RecordingDialog> {
       actions: [
         dialogButton('Cancel',
             onPressed: () => Navigator.of(context).pop(), isOutline: true),
-        dialogButton(saveLabel, onPressed: canSave ? _onSave : null),
+        dialogButton(saveLabel,
+            onPressed: canSave ? _onSave : null, isDanger: hasConflict),
       ],
     );
   }

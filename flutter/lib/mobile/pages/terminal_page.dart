@@ -419,7 +419,7 @@ class _TerminalPageState extends State<TerminalPage>
     super.build(context);
     return WillPopScope(
       onWillPop: () async {
-        clientClose(sessionId, _ffi);
+        clientClose(sessionId, _ffi, peerId: widget.id);
         return false; // Prevent default back behavior
       },
       child: buildBody(),
@@ -435,13 +435,13 @@ class _TerminalPageState extends State<TerminalPage>
           ? SessionAppBar(
               title: 'Terminal',
               device: formatID(widget.id),
-              onClose: () => clientClose(sessionId, _ffi),
+              onClose: () => clientClose(sessionId, _ffi, peerId: widget.id),
               actions: [
                   IconButton(
                       tooltip: translate('Disconnect'),
                       icon: const Icon(Icons.power_settings_new_rounded,
                           color: Color(0xfff87171)),
-                      onPressed: () => clientClose(sessionId, _ffi)),
+                      onPressed: () => clientClose(sessionId, _ffi, peerId: widget.id)),
                 ])
           : null,
       resizeToAvoidBottomInset:
@@ -532,7 +532,7 @@ class _TerminalPageState extends State<TerminalPage>
                     ..onEnd = (details) {
                       // Check if swipe started from left edge and moved right
                       if (_swipeStartX < edgeThreshold && (_swipeCurrentX - _swipeStartX) > swipeThreshold) {
-                        clientClose(sessionId, _ffi);
+                        clientClose(sessionId, _ffi, peerId: widget.id);
                       }
                       _swipeStartX = 0;
                       _swipeCurrentX = 0;
@@ -579,7 +579,7 @@ class _TerminalPageState extends State<TerminalPage>
               child: InkWell(
                 customBorder: const CircleBorder(),
                 onTap: () {
-                  clientClose(sessionId, _ffi);
+                  clientClose(sessionId, _ffi, peerId: widget.id);
                 },
                 child: Tooltip(
                   message: translate('Close'),

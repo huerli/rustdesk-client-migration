@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common/shared_state.dart';
 import 'package:flutter_hbb/common/widgets/toolbar.dart';
 import 'package:flutter_hbb/consts.dart';
+import 'package:flutter_hbb/mobile/widgets/android_remote_keyboard.dart';
+import 'package:flutter_hbb/mobile/widgets/android_session_actions.dart';
 import 'package:flutter_hbb/mobile/widgets/android_session_toolbar.dart';
 import 'package:flutter_hbb/mobile/widgets/floating_mouse.dart';
 import 'package:flutter_hbb/mobile/widgets/floating_mouse_widgets.dart';
@@ -108,6 +110,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   SessionOrientation _sessionOrientation = SessionOrientation.landscape;
   bool _showBar = !isWebDesktop;
   bool _showGestureHelp = false;
+  bool _showQwerty = false;
+  bool _restoreActions = false;
   String _value = '';
   Orientation? _currentOrientation;
   final _uniqueKey = UniqueKey();
@@ -156,6 +160,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     });
     WakelockManager.enable(_uniqueKey);
     _physicalFocusNode.requestFocus();
+    if (isAndroid) gFFI.ffiModel.addListener(_onInputRightsChanged);
     HardwareKeyboard.instance.addHandler(_handleLocalKeyEvent);
     gFFI.inputModel.listenToMouse(true);
     gFFI.qualityMonitorModel.checkShowQualityMonitor(sessionId);
@@ -211,6 +216,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     if (isAndroid) unawaited(_requestOrientation(SessionOrientation.system));
     _iosKeyboardWorkaroundTimer?.cancel();
     unawaited(keyboardSubscription.cancel());
+    if (isAndroid) gFFI.ffiModel.removeListener(_onInputRightsChanged);
     _textController.dispose();
     HardwareKeyboard.instance.removeHandler(_handleLocalKeyEvent);
     WidgetsBinding.instance.removeObserver(this);
@@ -246,6 +252,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       trySyncClipboard();
+    } else if (_showQwerty) {
+      _closeQwerty();
     }
   }
 
@@ -282,6 +290,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     inputModel.keyboardInputAllowed = false;
 
     // Ensure soft keyboard is not active before user confirms.
+    if (_showQwerty) _closeQwerty();
     _showEdit = false;
     gFFI.invokeMethod("enable_soft_keyboard", false);
     _mobileFocusNode.unfocus();
@@ -348,6 +357,12 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       }
     }
     if (!visible) {
+      if (isAndroid && _showEdit && !gFFI.chatModel.softKeyboardRequested.value) {
+        _timer?.cancel();
+        _showEdit = false;
+        _mobileFocusNode.unfocus();
+        _physicalFocusNode.requestFocus();
+      }
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual, overlays: []);
       // [pi.version.isNotEmpty] -> check ready or not, avoid login without soft-keyboard
       if (gFFI.chatModel.chatWindowOverlayEntry == null &&
@@ -374,9 +389,11 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       _iosKeyboardWorkaroundTimer = null;
       _timer?.cancel();
       _timer = Timer(kMobileDelaySoftKeyboardFocus, () {
+        if (!mounted || _showQwerty) return;
         SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual,
             overlays: SystemUiOverlay.values);
-        if (isAndroid && gFFI.chatModel.softKeyboardRequested.value) return;
+        if (isAndroid && (!_showEdit || !_canType ||
+            gFFI.chatModel.softKeyboardRequested.value)) return;
         _mobileFocusNode.requestFocus();
       });
     }
@@ -481,7 +498,9 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
 
   // handle mobile virtual keyboard
   void handleSoftKeyboardInput(String newValue) {
-    if (!inputModel.keyboardInputAllowed) {
+    if (!inputModel.keyboardInputAllowed ||
+        (isAndroid && (!_showEdit || !_canType || _showQwerty ||
+            gFFI.chatModel.softKeyboardRequested.value))) {
       return;
     }
     if (isIOS) {
@@ -503,7 +522,75 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     inputModel.inputKey(char);
   }
 
+  bool get _canType {
+    final model = gFFI.ffiModel;
+    return mounted && !gFFI.closed && model.keyboard && !model.viewOnly &&
+        model.pi.isSet.isTrue && !model.waitForFirstImage.value;
+  }
+
+  void _onInputRightsChanged() {
+    if (!mounted || (!_showEdit && !_showQwerty) || _canType) return;
+    _timer?.cancel();
+    if (_showEdit) {
+      _mobileFocusNode.unfocus();
+      gFFI.invokeMethod('enable_soft_keyboard', false);
+    }
+    setState(() {
+      _showEdit = false;
+      _showQwerty = false;
+      _restoreActions = false;
+    });
+  }
+
+  void _hideSystemKeyboard() {
+    _timer?.cancel();
+    setState(() => _showEdit = false);
+    _mobileFocusNode.unfocus();
+    _physicalFocusNode.requestFocus();
+    gFFI.invokeMethod('enable_soft_keyboard', false);
+    SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
+  }
+
+  void _openQwerty() {
+    if (!_canType || !inputModel.keyboardInputAllowed ||
+        gFFI.chatModel.softKeyboardRequested.value) return;
+    _hideSystemKeyboard();
+    gFFI.cursorModel.keyHelpToolsVisibilityChanged(null, false);
+    final manager = gFFI.dialogManager;
+    _restoreActions = gFFI.ffiModel.canNavigateAndroid &&
+        manager.mobileActionsOverlayVisible.value;
+    if (_restoreActions) manager.hideMobileActionsOverlay(store: false);
+    // The input method can leave a modifier selected on the helper row.
+    // Preserve the ones that are still physically pressed.
+    final hardware = HardwareKeyboard.instance;
+    inputModel.ctrl = hardware.isControlPressed;
+    inputModel.alt = hardware.isAltPressed;
+    inputModel.shift = hardware.isShiftPressed;
+    inputModel.command = hardware.isMetaPressed;
+    setState(() => _showQwerty = true);
+  }
+
+  void _closeQwerty({bool openSystem = false}) {
+    if (!mounted || !_showQwerty) return;
+    setState(() => _showQwerty = false);
+    if (_restoreActions && _canType && gFFI.ffiModel.canNavigateAndroid) {
+      gFFI.dialogManager.showMobileActionsOverlay(ffi: gFFI);
+    }
+    _restoreActions = false;
+    if (openSystem && _canType) openKeyboard();
+  }
+
+  void _sendPanelKey(RemoteKeyStroke stroke) {
+    if (!_showQwerty || !_canType || !inputModel.keyboardInputAllowed ||
+        gFFI.chatModel.softKeyboardRequested.value ||
+        ModalRoute.of(context)?.isCurrent != true ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
+    inputModel.inputPanelKey(stroke.name, alt: stroke.alt, ctrl: stroke.ctrl,
+        shift: stroke.shift, command: stroke.command);
+  }
+
   void openKeyboard() {
+    if (isAndroid && !_canType) return;
     final allowWaylandKeyboard =
         mainGetPeerBoolOptionSync(widget.id, kPeerOptionAllowWaylandKeyboard);
     if (shouldShowWaylandKeyboardPrompt(
@@ -526,7 +613,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   }
 
   void _openKeyboardUnlocked() {
-    if (!mounted) return;
+    if (!mounted || (isAndroid && (!_canType || _showQwerty ||
+        gFFI.chatModel.softKeyboardRequested.value))) return;
     inputModel.keyboardInputAllowed = true;
     gFFI.invokeMethod("enable_soft_keyboard", true);
     // destroy first, so that our _value trick can work
@@ -537,9 +625,13 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     _timer = Timer(kMobileDelaySoftKeyboard, () {
       // show now, and sleep a while to requestFocus to
       // make sure edit ready, so that keyboard won't show/hide/show/hide happen
+      if (!mounted || (isAndroid && (!_canType || _showQwerty ||
+          !inputModel.keyboardInputAllowed || gFFI.chatModel.softKeyboardRequested.value))) return;
       setState(() => _showEdit = true);
       _timer?.cancel();
       _timer = Timer(kMobileDelaySoftKeyboardFocus, () {
+        if (!mounted || !_showEdit || _showQwerty || (isAndroid && (!_canType ||
+            !inputModel.keyboardInputAllowed || gFFI.chatModel.softKeyboardRequested.value))) return;
         SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual,
             overlays: SystemUiOverlay.values);
         _mobileFocusNode.requestFocus();
@@ -555,14 +647,24 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    // A physical or floating IME can be active with zero bottom inset.
     final keyboardIsVisible =
-        keyboardVisibilityController.isVisible && _showEdit;
-    final showActionButton = !_showBar || keyboardIsVisible || _showGestureHelp;
+        _showEdit && (isAndroid || keyboardVisibilityController.isVisible);
+    final showActionButton = !_showQwerty && !(isAndroid && keyboardIsVisible) &&
+        (!_showBar || keyboardIsVisible || _showGestureHelp);
 
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
+        if (_showQwerty) {
+          _closeQwerty();
+          return;
+        }
+        if (isAndroid && _showEdit) {
+          _hideSystemKeyboard();
+          return;
+        }
         if (isAndroid && _showGestureHelp) {
           setState(() => _showGestureHelp = false);
           return;
@@ -610,10 +712,19 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                         gFFI.ffiModel.waitForFirstImage.isTrue
                     ? emptyOverlay(MyTheme.canvasColor)
                     : () {
-                        gFFI.ffiModel.tryShowAndroidActionsOverlay();
+                        if (!_showQwerty) gFFI.ffiModel.tryShowAndroidActionsOverlay();
                         return Offstage();
                       }(),
-                _bottomWidget(),
+                if (_showQwerty && _canType)
+                  AndroidRemoteKeyboard(
+                    onKey: _sendPanelKey,
+                    onSystemKeyboard: () => _closeQwerty(openSystem: true),
+                    onClose: _closeQwerty,
+                    translate: translate,
+                    mac: gFFI.ffiModel.pi.platform == kPeerPlatformMacOS,
+                  )
+                else if (!isAndroid || !_showEdit)
+                  _bottomWidget(),
                 gFFI.ffiModel.pi.isSet.isFalse
                     ? emptyOverlay(MyTheme.canvasColor)
                     : Offstage(),
@@ -621,9 +732,11 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
             )),
         body: Stack(fit: StackFit.expand, children: [
           Obx(
-            () => getRawPointerAndKeyBody(Overlay(
-              initialEntries: [
-                OverlayEntry(builder: (context) {
+            // Keep the canvas mounted and rebuild its input field even when
+            // the IME doesn't resize the window. Overlay.initialEntries alone
+            // is only evaluated on the first build.
+            () => getRawPointerAndKeyBody(Overlay.wrap(
+                child: Builder(builder: (context) {
                   return Container(
                     color: kColorCanvas,
                     child: isWebDesktop
@@ -674,11 +787,10 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                             }),
                           ),
                   );
-                })
-              ],
+                }),
             )),
           ),
-          if (isAndroid && _showBar && !_showGestureHelp && !keyboardIsVisible)
+          if (isAndroid && _showBar && !_showGestureHelp && !keyboardIsVisible && !_showQwerty)
             Obx(() {
               final model = gFFI.ffiModel;
               if (model.waitForFirstImage.isTrue || !model.pi.isSet.value) {
@@ -770,7 +882,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
         onDisplay: showDisplay
             ? () {
                 setState(() => _showEdit = false);
-                showOptions(context, widget.id, gFFI.dialogManager);
+                showActions(widget.id, display: true);
               }
             : null,
         onFit: !showDisplay
@@ -919,11 +1031,15 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
         Obx(() {
           final chatKeyboardRequested =
               gFFI.chatModel.softKeyboardRequested.value;
+          if (_showQwerty) return const SizedBox.shrink();
+          final active = isAndroid && _showEdit && !chatKeyboardRequested;
           return KeyHelpTools(
-              keyboardIsVisible: keyboardVisibilityController.isVisible &&
-                  (isAndroid
-                      ? _showEdit && !chatKeyboardRequested
-                      : _showEdit || chatKeyboardRequested),
+              onQwerty: active ? _openQwerty : null,
+              onHide: active ? _hideSystemKeyboard : null,
+              keyboardIsVisible: isAndroid
+                  ? active
+                  : keyboardVisibilityController.isVisible &&
+                      (_showEdit || chatKeyboardRequested),
               showGestureHelp: _showGestureHelp);
         }),
         if (showCursorPaint) CursorPaint(widget.id),
@@ -1124,56 +1240,38 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     }
   }
 
-  void showActions(String id) async {
+  void showActions(String id, {bool display = false}) async {
     final mobileActionMenus = _getMobileActionMenus();
-    final menus = toolbarControls(context, id, gFFI);
+    if (isAndroid) {
+      final action = await _showToolbarPopup(() => showAndroidSessionActions(
+        context,
+        id: id,
+        ffi: gFFI,
+        mobileActions: mobileActionMenus,
+        onChat: () => onPressedTextChat(id),
+        startOnDisplay: display,
+        onTouchModeChange: _canChangeInputMode ? _chooseInputMode : null,
+        extraDisplay: () => [
+          getResolutionMenu(gFFI, id),
+          getVirtualDisplayMenu(gFFI, id),
+        ].whereType<TTextMenu>().toList(),
+      ));
+      if (mounted && !gFFI.closed) action?.call();
+      return;
+    }
 
-    final List<PopupMenuEntry<int>> more = [
-      if (isAndroid) ...[
-        if (bind.mainGetBuildinOption(key: kOptionHideToolbarDisplaySettings) !=
-            'Y')
-          PopupMenuItem<int>(value: -2, child: Text(translate('Display'))),
-        if (_canChangeInputMode)
-          PopupMenuItem<int>(
-              value: -3, child: Text(translate('Gestures and virtual mouse'))),
-        PopupMenuItem<int>(value: -1, child: Text(translate('Chat'))),
-        const PopupMenuDivider(),
+    final menus = toolbarControls(context, id, gFFI);
+    final all = [...mobileActionMenus, ...menus];
+    if (all.isEmpty) return;
+    final more = <PopupMenuEntry<int>>[
+      for (var i = 0; i < all.length; i++) ...[
+        if (i > 0 && i == mobileActionMenus.length) const PopupMenuDivider(),
+        PopupMenuItem<int>(value: i, child: all[i].getChild()),
       ],
-      ...mobileActionMenus
-          .asMap()
-          .entries
-          .map((e) =>
-              PopupMenuItem<int>(child: e.value.getChild(), value: e.key))
-          .toList(),
-      if (mobileActionMenus.isNotEmpty) PopupMenuDivider(),
-      ...menus
-          .asMap()
-          .entries
-          .map((e) => PopupMenuItem<int>(
-              child: e.value.getChild(),
-              value: e.key + mobileActionMenus.length))
-          .toList(),
     ];
-    if (more.isEmpty) return;
     final index = await _showToolbarMenu(more);
-    if (!mounted || index == null) return;
-    if (index == -3) {
-      if (_canChangeInputMode) setState(() => _showGestureHelp = true);
-    } else if (index == -2) {
-      showOptions(context, widget.id, gFFI.dialogManager);
-    } else if (index == -1) {
-      final voice =
-          await gFFI.invokeMethod('get_value', 'KEY_IS_SUPPORT_VOICE_CALL');
-      if (!mounted) return;
-      if (voice == true) {
-        showChatOptions(widget.id);
-      } else {
-        onPressedTextChat(widget.id);
-      }
-    } else if (index < mobileActionMenus.length) {
-      mobileActionMenus[index].onPressed?.call();
-    } else if (index < mobileActionMenus.length + menus.length) {
-      menus[index - mobileActionMenus.length].onPressed?.call();
+    if (mounted && index != null && index >= 0 && index < all.length) {
+      all[index].onPressed?.call();
     }
   }
 
@@ -1293,19 +1391,24 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
 class KeyHelpTools extends StatefulWidget {
   final bool keyboardIsVisible;
   final bool showGestureHelp;
+  final VoidCallback? onQwerty;
+  final VoidCallback? onHide;
 
   /// need to show by external request, etc [keyboardIsVisible] or [changeTouchMode]
   bool get requestShow => keyboardIsVisible || showGestureHelp;
 
   KeyHelpTools(
-      {required this.keyboardIsVisible, required this.showGestureHelp});
+      {required this.keyboardIsVisible,
+      required this.showGestureHelp,
+      this.onQwerty,
+      this.onHide});
 
   @override
   State<KeyHelpTools> createState() => _KeyHelpToolsState();
 }
 
 class _KeyHelpToolsState extends State<KeyHelpTools> {
-  var _more = true;
+  bool _more = !isAndroid;
   var _fn = false;
   var _pin = false;
   final _keyboardVisibilityController = KeyboardVisibilityController();
@@ -1324,7 +1427,7 @@ class _KeyHelpToolsState extends State<KeyHelpTools> {
       {bool? active, IconData? icon}) {
     return TextButton(
         style: TextButton.styleFrom(
-          minimumSize: Size(0, 0),
+          minimumSize: isAndroid ? const Size(44, 44) : Size.zero,
           padding: EdgeInsets.symmetric(vertical: 10, horizontal: 9.75),
           //adds padding inside the button
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -1338,7 +1441,59 @@ class _KeyHelpToolsState extends State<KeyHelpTools> {
             ? Icon(icon, size: 14, color: Colors.white)
             : Text(translate(text),
                 style: TextStyle(color: Colors.white, fontSize: 11)),
-        onPressed: onPressed);
+        onPressed: () {
+          if (isAndroid && (!inputModel.keyboardInputAllowed || !inputModel.keyboardPerm || inputModel.isViewOnly)) return;
+          onPressed();
+        });
+  }
+
+  Widget _androidRow(List<Widget> modifiers, List<Widget> commands,
+      List<Widget> functionKeys, List<Widget> navigation) {
+    Widget strip(Iterable<Widget> buttons) => SingleChildScrollView(
+      primary: false,
+      scrollDirection: Axis.horizontal,
+      child: Row(children: [
+        for (final item in buttons)
+          if (item is! SizedBox)
+            ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+              child: item,
+            ),
+      ]),
+    );
+    return Material(
+      key: _key,
+      color: ClientPalette.sessionBar,
+      child: SingleChildScrollView(
+        primary: false,
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Row(children: [
+            if (widget.onQwerty != null)
+              TextButton.icon(
+                style: TextButton.styleFrom(
+                  foregroundColor: const Color(0xFF9FC5FF),
+                  minimumSize: const Size(72, 44),
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                onPressed: widget.onQwerty,
+                icon: const Icon(Icons.keyboard_alt_outlined, size: 18),
+                label: Text(translate('26 keys'),
+                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+              ),
+            Expanded(child: strip([...modifiers, ...commands])),
+            if (widget.onHide != null)
+              IconButton(
+                tooltip: translate('Hide keyboard'),
+                constraints: const BoxConstraints.tightFor(width: 44, height: 44),
+                icon: const Icon(Icons.keyboard_arrow_down_rounded, color: Colors.white),
+                onPressed: widget.onHide,
+              ),
+          ]),
+          if (_fn || _more) strip(_fn ? functionKeys : navigation),
+        ]),
+      ),
+    );
   }
 
   _updateRect() {
@@ -1504,6 +1659,7 @@ class _KeyHelpToolsState extends State<KeyHelpTools> {
     // Let the keyboard animation settle before measuring the visible toolbar.
     _boundsTimer?.cancel();
     _boundsTimer = Timer(const Duration(milliseconds: 500), _updateRect);
+    if (isAndroid) return _androidRow(modifiers, keys, fn, more);
     return Container(
         key: _key,
         color: Color(0xAA000000),

@@ -21,6 +21,7 @@ import 'package:window_manager/window_manager.dart';
 import 'package:visibility_detector/visibility_detector.dart';
 
 import '../../utils/multi_window_manager.dart';
+import 'material_mod_popup_menu.dart' as mod_menu;
 
 const double _kTabBarHeight = kDesktopRemoteTabBarHeight;
 const double _kIconSize = 18;
@@ -942,17 +943,14 @@ Future<bool> closeConfirmDialog() async {
     }
 
     return CustomAlertDialog(
-      title: Row(children: [
-        const Icon(Icons.warning_amber_sharp,
-            color: Colors.redAccent, size: 28),
-        const SizedBox(width: 10),
-        Text(translate("Warning")),
-      ]),
+      headerIcon: Icons.link_off_rounded,
+      title: Text(translate('Disconnect all devices?')),
+      destructiveHeader: true,
+      dialogWidth: 418,
       content: Column(
           mainAxisAlignment: MainAxisAlignment.start,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(translate("Disconnect all devices?")),
             CheckboxListTile(
               contentPadding: const EdgeInsets.all(0),
               dense: true,
@@ -969,10 +967,9 @@ Future<bool> closeConfirmDialog() async {
           ]),
       // confirm checkbox
       actions: [
-        dialogButton("Cancel", onPressed: close, isOutline: true),
-        dialogButton("OK", onPressed: submit),
+        dialogButton("Cancel", onPressed: close, isOutline: true, autofocus: true),
+        dialogButton("Disconnect", onPressed: submit, isDanger: true),
       ],
-      onSubmit: submit,
       onCancel: close,
     );
   });
@@ -1428,74 +1425,53 @@ class _TabDropDownButtonState extends State<_TabDropDownButton> {
         position = RelativeRect.fromLTRB(x, y, x, y);
       },
       icon: Icons.arrow_drop_down,
-      onTap: () {
-        showMenu(
+      onTap: () async {
+        if (sortedKeys.isEmpty) return;
+        final state = widget.controller.state.value;
+        final p = ClientPalette.of(context);
+        final chosen = await mod_menu.showMenu<String>(
           context: context,
           position: position,
-          items: sortedKeys.map((e) {
-            var label = e;
-            final tabInfo = widget.controller.state.value.tabs
-                .firstWhereOrNull((element) => element.key == e);
-            if (tabInfo != null) {
-              label = tabInfo.label;
-            }
-            if (widget.labelGetter != null) {
-              label = widget.labelGetter!(e).value;
-            }
-            var index = widget.controller.state.value.tabs
-                .indexWhere((t) => t.key == e);
-            label = '${index + 1}. $label';
-            final menuHover = false.obs;
-            final btnHover = false.obs;
-            return PopupMenuItem<String>(
-              value: e,
-              height: 32,
-              onTap: () {
-                widget.controller.jumpToByKey(e);
-                if (Navigator.of(context).canPop()) {
-                  Navigator.of(context).pop();
-                }
-              },
-              child: MouseRegion(
-                onHover: (event) => setState(() => menuHover.value = true),
-                onExit: (event) => setState(() => menuHover.value = false),
-                child: Row(
-                  children: [
+          constraints: const BoxConstraints(minWidth: 240, maxWidth: 320),
+          items: [
+            for (final key in sortedKeys)
+              if (state.tabs.indexWhere((tab) => tab.key == key) case final index when index >= 0)
+                mod_menu.PopupMenuItem<String>(
+                  value: key,
+                  height: 36,
+                  padding: const EdgeInsetsDirectional.only(start: 10, end: 4).resolve(Directionality.of(context)),
+                  child: Row(children: [
+                    Icon(index == state.selected ? Icons.check_rounded : Icons.tab_outlined,
+                        color: index == state.selected ? p.primaryFg : p.muted, size: 16),
+                    const SizedBox(width: 8),
                     Expanded(
-                      child: InkWell(child: Text(label)),
+                      child: Text(
+                        '${index + 1}. ${widget.labelGetter?.call(key).value ?? state.tabs[index].label}',
+                        maxLines: 1, overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: index == state.selected ? p.primaryFg : p.title, fontSize: 13),
+                      ),
                     ),
-                    if (tabInfo?.onTabCloseButton != null)
-                      Obx(
-                        () {
-                          if (menuHover.value) {
-                            return InkWell(
-                                onTap: () {
-                                  tabInfo?.onTabCloseButton?.call();
-                                  if (Navigator.of(context).canPop()) {
-                                    Navigator.of(context).pop();
-                                  }
-                                },
-                                child: MouseRegion(
-                                    cursor: SystemMouseCursors.click,
-                                    onHover: (event) =>
-                                        setState(() => btnHover.value = true),
-                                    onExit: (event) =>
-                                        setState(() => btnHover.value = false),
-                                    child: Icon(Icons.close,
-                                        color: btnHover.value
-                                            ? Colors.red
-                                            : null)));
-                          } else {
-                            return Offstage();
-                          }
+                    if (state.tabs[index].onTabCloseButton != null)
+                      IconButton(
+                        tooltip: translate('Close'),
+                        color: p.muted,
+                        hoverColor: p.dangerBg,
+                        constraints: const BoxConstraints.tightFor(width: 36, height: 36),
+                        icon: const Icon(Icons.close_rounded, size: 16),
+                        onPressed: () {
+                          Navigator.of(context).pop();
+                          widget.controller.state.value.tabs.firstWhereOrNull(
+                              (tab) => tab.key == key)?.onTabCloseButton?.call();
                         },
                       ),
-                  ],
+                  ]),
                 ),
-              ),
-            );
-          }).toList(),
+          ],
         );
+        if (mounted && chosen != null &&
+            widget.controller.state.value.tabs.any((tab) => tab.key == chosen)) {
+          widget.controller.jumpToByKey(chosen);
+        }
       },
     );
   }

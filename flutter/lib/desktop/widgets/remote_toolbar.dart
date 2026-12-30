@@ -359,10 +359,10 @@ class _ToolbarTheme {
   static const double buttonAxisMargin = 1.5;
   static const double iconRadius = 7.0;
 
-  static const double menuBorderRadius = 10.0;
+  static const double menuBorderRadius = 14.0;
   static const EdgeInsets menuPadding =
       EdgeInsets.symmetric(horizontal: 5, vertical: 6);
-  static const double menuButtonBorderRadius = 6.0;
+  static const double menuButtonBorderRadius = 9.0;
 
   static bool isDark(BuildContext context) =>
       Theme.of(context).brightness == Brightness.dark;
@@ -411,17 +411,21 @@ class _ToolbarTheme {
   }
 
   static MenuStyle defaultMenuStyle(BuildContext context) {
-    final dark = isDark(context);
+    final p = ClientPalette.of(context);
+    final dark = p.dark;
+    final size = MediaQuery.sizeOf(context);
+    final width = (size.width - 16).clamp(0.0, 280.0).toDouble();
     return MenuStyle(
-      backgroundColor: MaterialStatePropertyAll(
-          dark ? const Color(0xFF181E29) : Colors.white),
+      minimumSize: WidgetStatePropertyAll(Size(width.clamp(0, 240).toDouble(), 0)),
+      maximumSize: WidgetStatePropertyAll(Size(width, size.height * .7)),
+      backgroundColor: WidgetStatePropertyAll(p.surface),
       surfaceTintColor: const MaterialStatePropertyAll(Colors.transparent),
       elevation: MaterialStatePropertyAll(dark ? 10.0 : 8.0),
       shadowColor: MaterialStatePropertyAll(
           dark ? const Color(0x73000000) : const Color(0x220F172A)),
       side: MaterialStatePropertyAll(BorderSide(
         width: 1,
-        color: dark ? const Color(0xFF2A3446) : const Color(0xFFE2E8F0),
+        color: p.strongBorder,
       )),
       shape: MaterialStatePropertyAll(RoundedRectangleBorder(
           borderRadius:
@@ -1217,11 +1221,17 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
   }
 
   ThemeData themeData(BuildContext context) {
-    final isDark = _ToolbarTheme.isDark(context);
+    final p = ClientPalette.of(context);
     return Theme.of(context).copyWith(
       menuButtonTheme: MenuButtonThemeData(
         style: ButtonStyle(
-          minimumSize: const MaterialStatePropertyAll(Size(164, 31)),
+          minimumSize: const WidgetStatePropertyAll(Size(164, 36)),
+          visualDensity: VisualDensity.standard,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          side: WidgetStateProperty.resolveWith((states) =>
+              states.contains(WidgetState.focused)
+                  ? BorderSide(width: 2, color: p.primaryFg)
+                  : BorderSide.none),
           padding: const MaterialStatePropertyAll(
               EdgeInsets.symmetric(horizontal: 10, vertical: 0)),
           shape: MaterialStatePropertyAll(RoundedRectangleBorder(
@@ -1234,14 +1244,14 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
             if (states.contains(MaterialState.disabled)) {
               return const Color(0xFF94A3B8);
             }
-            return isDark ? const Color(0xFFE2E8F0) : const Color(0xFF1E293B);
+            return p.title;
           }),
           backgroundColor: MaterialStateProperty.resolveWith((states) {
             if (!states.contains(MaterialState.disabled) &&
                 (states.contains(MaterialState.hovered) ||
                     states.contains(MaterialState.focused) ||
                     states.contains(MaterialState.pressed))) {
-              return isDark ? const Color(0xFF252E3F) : const Color(0xFFF1F5F9);
+              return p.controlHover;
             }
             return Colors.transparent;
           }),
@@ -3570,8 +3580,29 @@ class _IconSubmenuButton extends StatefulWidget {
 }
 
 class _IconSubmenuButtonState extends State<_IconSubmenuButton> {
+  final _menu = MenuController();
   bool hover = false;
   bool _isOpen = false;
+
+  // Moving across the remote canvas can return focus to its keyboard
+  // handler while a submenu is still visible. Keep Escape local to the menu.
+  KeyEventResult _dismissMenu(KeyEvent event) {
+    if (event is! KeyDownEvent ||
+        event.logicalKey != LogicalKeyboardKey.escape ||
+        !mounted ||
+        !_isOpen ||
+        ModalRoute.of(context)?.isCurrent == false) {
+      return KeyEventResult.ignored;
+    }
+    _menu.close();
+    return KeyEventResult.handled;
+  }
+
+  @override
+  void dispose() {
+    FocusManager.instance.removeEarlyKeyEventHandler(_dismissMenu);
+    super.dispose();
+  }
 
   @override // discard @protected
   void setState(VoidCallback fn) {
@@ -3603,21 +3634,17 @@ class _IconSubmenuButtonState extends State<_IconSubmenuButton> {
     final button = SizedBox(
         height: _ToolbarTheme.buttonSize,
         child: SubmenuButton(
+            controller: _menu,
             menuStyle: _ToolbarTheme.defaultMenuStyle(context),
             style: _ToolbarTheme.defaultMenuButtonStyle,
             onOpen: () {
-              if (mounted) {
-                setState(() {
-                  _isOpen = true;
-                });
-              }
+              if (!mounted || _isOpen) return;
+              FocusManager.instance.addEarlyKeyEventHandler(_dismissMenu);
+              setState(() => _isOpen = true);
             },
             onClose: () {
-              if (mounted) {
-                setState(() {
-                  _isOpen = false;
-                });
-              }
+              FocusManager.instance.removeEarlyKeyEventHandler(_dismissMenu);
+              if (mounted) setState(() => _isOpen = false);
             },
             onHover: (value) {
               if (mounted) {
@@ -3664,11 +3691,6 @@ class _SubmenuButton extends StatelessWidget {
       leadingIcon: leadingIconData != null
           ? Icon(leadingIconData, size: 15, color: muted)
           : const SizedBox(width: 15),
-      trailingIcon: Icon(
-        Icons.chevron_right_rounded,
-        size: 16,
-        color: muted,
-      ),
       child: child,
       menuChildren:
           menuChildren.map((e) => _buildPointerTrackWidget(e, ffi)).toList(),
@@ -3734,7 +3756,7 @@ class CkbMenuButton extends StatelessWidget {
             height: 15,
             decoration: BoxDecoration(
               color:
-                  enabled ? const Color(0xFF2563EB) : const Color(0xFF94A3B8),
+                  enabled ? ClientPalette.of(context).brand : const Color(0xFF94A3B8),
               borderRadius: BorderRadius.circular(4),
             ),
             alignment: Alignment.center,
@@ -3804,7 +3826,7 @@ class RdoMenuButton<T> extends StatelessWidget {
             decoration: BoxDecoration(
               shape: BoxShape.circle,
               color:
-                  enabled ? const Color(0xFF2563EB) : const Color(0xFF94A3B8),
+                  enabled ? ClientPalette.of(context).brand : const Color(0xFF94A3B8),
             ),
             alignment: Alignment.center,
             child: Container(

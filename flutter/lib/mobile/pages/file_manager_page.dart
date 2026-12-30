@@ -13,6 +13,7 @@ import '../../common/widgets/client_palette.dart';
 import '../../common/widgets/dialog.dart';
 import '../../consts.dart';
 import '../../utils/android_documents.dart';
+import '../widgets/mobile_menu_button.dart';
 
 class FileManagerPage extends StatefulWidget {
   FileManagerPage(
@@ -305,6 +306,7 @@ class _FileManagerPageState extends State<FileManagerPage> {
       }
 
       return CustomAlertDialog(
+        headerIcon: Icons.create_new_folder_outlined,
         title: Text(translate('Create Folder')),
         content: TextFormField(
           autofocus: true,
@@ -319,10 +321,12 @@ class _FileManagerPageState extends State<FileManagerPage> {
         actions: [
           dialogButton('Cancel',
               onPressed: () => close(false), isOutline: true),
-          dialogButton('OK', onPressed: create),
+          dialogButton('Create Folder', onPressed: create),
         ],
+        onSubmit: create,
+        onCancel: close,
       );
-    });
+    }, backDismiss: true);
   }
 
   bool _canCancel(JobProgress job) =>
@@ -455,7 +459,7 @@ class _FileManagerPageState extends State<FileManagerPage> {
           leading: Row(children: [
             IconButton(
                 icon: Icon(Icons.close),
-                onPressed: () => clientClose(gFFI.sessionId, gFFI)),
+                onPressed: () => clientClose(gFFI.sessionId, gFFI, peerId: widget.id)),
           ]),
           centerTitle: !isAndroid,
           titleSpacing: isAndroid ? 0 : null,
@@ -512,125 +516,34 @@ class _FileManagerPageState extends State<FileManagerPage> {
                       count: model.jobController.jobTable.length,
                       isLabelVisible: model.jobController.jobTable.isNotEmpty,
                       child: const Icon(Icons.history_rounded)))),
-            PopupMenuButton<String>(
+            MobileMenuButton<String>(
                 tooltip: translate('More'),
-                icon: Icon(Icons.more_vert),
-                itemBuilder: (context) {
+                title: translate('File actions'),
+                icon: const Icon(Icons.more_horiz_rounded),
+                items: () {
+                  final canImport = showLocal && currentDir.path.isNotEmpty;
                   return [
                     if (isAndroid && showLocal) ...[
-                      PopupMenuItem(
-                        value: 'workspace',
-                        child: Row(
-                          children: [
-                            Icon(Icons.storage_outlined,
-                                color: Theme.of(context).iconTheme.color),
-                            SizedBox(width: 5),
-                            Text(translate('RustDesk storage')),
-                          ],
-                        ),
-                      ),
-                      PopupMenuItem(
-                        value: 'choose_folder',
-                        child: Row(
-                          children: [
-                            Icon(Icons.folder_open_outlined,
-                                color: Theme.of(context).iconTheme.color),
-                            SizedBox(width: 5),
-                            Text('${translate('Other folders')}…'),
-                          ],
-                        ),
-                      ),
-                      const PopupMenuDivider(),
+                      MobileChoice('workspace', translate('RustDesk storage'), icon: Icons.storage_outlined),
+                      MobileChoice('choose_folder', '${translate('Other folders')}…', icon: Icons.folder_open_outlined),
                     ],
-                    PopupMenuItem(
-                      child: Row(
-                        children: [
-                          Icon(Icons.refresh,
-                              color: Theme.of(context).iconTheme.color),
-                          SizedBox(width: 5),
-                          Text(translate("Refresh File"))
-                        ],
-                      ),
-                      value: "refresh",
-                    ),
-                    if (isAndroid && !AndroidDocuments.isPath(currentDir.path))
-                      PopupMenuItem(
-                        enabled: showLocal && currentDir.path.isNotEmpty,
-                        value: "import",
-                        child: Row(
-                          children: [
-                            Icon(Icons.add_to_drive,
-                                color: Theme.of(context).iconTheme.color),
-                            SizedBox(width: 5),
-                            Text(translate("Add"))
-                          ],
-                        ),
-                      ),
-                    if (isAndroid && !AndroidDocuments.isPath(currentDir.path))
-                      PopupMenuItem(
-                        enabled: showLocal && currentDir.path.isNotEmpty,
-                        value: "import_folder",
-                        child: Row(
-                          children: [
-                            Icon(Icons.create_new_folder_outlined,
-                                color: Theme.of(context).iconTheme.color),
-                            SizedBox(width: 5),
-                            Text(translate("Import Folder"))
-                          ],
-                        ),
-                      ),
+                    MobileChoice('refresh', translate('Refresh File'),
+                        newGroup: isAndroid && showLocal, icon: Icons.refresh_rounded),
+                    MobileChoice('folder', translate('Create Folder'),
+                        enabled: _canCreateFolder, icon: Icons.create_new_folder_outlined),
+                    MobileChoice('select', translate('Multi Select'),
+                        enabled: currentDir.path != '/', icon: Icons.checklist_rounded),
+                    MobileChoice('hidden', translate('Show Hidden Files'), icon: Icons.visibility_outlined,
+                        selected: currentOptions.showHidden, enabled: currentDir.path != '/'),
+                    if (isAndroid && !AndroidDocuments.isPath(currentDir.path)) ...[
+                      MobileChoice('import', translate('Add'),
+                        newGroup: true, enabled: canImport, icon: Icons.add_rounded),
+                      MobileChoice('import_folder', translate('Import Folder'),
+                        enabled: canImport, icon: Icons.drive_folder_upload_outlined),
+                    ],
                     if (isAndroid)
-                      PopupMenuItem(
-                        enabled: showLocal && currentDir.path.isNotEmpty,
-                        value: "export_logs",
-                        child: Row(
-                          children: [
-                            Icon(Icons.article_outlined,
-                                color: Theme.of(context).iconTheme.color),
-                            SizedBox(width: 5),
-                            Text(translate("Export Logs"))
-                          ],
-                        ),
-                      ),
-                    PopupMenuItem(
-                      enabled: currentDir.path != "/",
-                      child: Row(
-                        children: [
-                          Icon(Icons.check,
-                              color: Theme.of(context).iconTheme.color),
-                          SizedBox(width: 5),
-                          Text(translate("Multi Select"))
-                        ],
-                      ),
-                      value: "select",
-                    ),
-                    PopupMenuItem(
-                      enabled: _canCreateFolder,
-                      child: Row(
-                        children: [
-                          Icon(Icons.folder_outlined,
-                              color: Theme.of(context).iconTheme.color),
-                          SizedBox(width: 5),
-                          Text(translate("Create Folder"))
-                        ],
-                      ),
-                      value: "folder",
-                    ),
-                    PopupMenuItem(
-                      enabled: currentDir.path != "/",
-                      child: Row(
-                        children: [
-                          Icon(
-                              currentOptions.showHidden
-                                  ? Icons.check_box_outlined
-                                  : Icons.check_box_outline_blank,
-                              color: Theme.of(context).iconTheme.color),
-                          SizedBox(width: 5),
-                          Text(translate("Show Hidden Files"))
-                        ],
-                      ),
-                      value: "hidden",
-                    )
+                      MobileChoice('export_logs', translate('Export Logs'),
+                        enabled: canImport, icon: Icons.description_outlined),
                   ];
                 },
                 onSelected: (v) {
@@ -660,12 +573,14 @@ class _FileManagerPageState extends State<FileManagerPage> {
                 controller: model.localController,
                 selectMode: selectMode,
                 onToggleSelection: _toggleSelection,
+                onTransfer: _chooseDestination,
               )
             : FileManagerView(
                 key: const ValueKey(false),
                 controller: model.remoteController,
                 selectMode: selectMode,
                 onToggleSelection: _toggleSelection,
+                onTransfer: _chooseDestination,
               ),
         bottomSheet: bottomSheet(),
       ));
@@ -828,6 +743,13 @@ class _FileManagerPageState extends State<FileManagerPage> {
     model.remoteController.selectedItems.clear();
   }
 
+  void _chooseDestination(Entry entry) {
+    if (selectMode.value != SelectMode.none || entry.isDrive) return;
+    _toggleSelection(entry);
+    // Keep the usual destination and Paste step before sending anything.
+    setState(() => showLocal = !showLocal);
+  }
+
   void _toggleSelection([Entry? initial]) {
     final entering = selectMode.value == SelectMode.none;
     _clearSelection();
@@ -851,11 +773,13 @@ class FileManagerView extends StatefulWidget {
   final FileController controller;
   final Rx<SelectMode> selectMode;
   final void Function([Entry? initial]) onToggleSelection;
+  final ValueChanged<Entry> onTransfer;
 
   FileManagerView(
       {super.key,
       required this.controller,
       required this.selectMode,
+      required this.onTransfer,
       required this.onToggleSelection});
 
   @override
@@ -907,7 +831,8 @@ class _FileManagerViewState extends State<FileManagerView> {
             if (index >= entries.length) {
               return listTail();
             }
-            final selected = checked.contains(entries[index]);
+            final entry = entries[index];
+            final selected = checked.contains(entry);
             final sizeStr = entries[index].isFile
                 ? readableFileSize(entries[index].size.toDouble())
                 : "";
@@ -960,44 +885,36 @@ class _FileManagerViewState extends State<FileManagerView> {
                                 _selectedItems.remove(entries[index]);
                               }
                             })
-                        : PopupMenuButton<String>(
-                            tooltip: "",
-                            icon: Icon(Icons.more_vert),
-                            itemBuilder: (context) {
-                              return [
-                                PopupMenuItem(
-                                  child: Text(translate("Delete")),
-                                  value: "delete",
-                                ),
-                                PopupMenuItem(
-                                  child: Text(translate("Multi Select")),
-                                  value: "multi_select",
-                                ),
-                                PopupMenuItem(
-                                  child: Text(translate("Properties")),
-                                  value: "properties",
-                                  enabled: false,
-                                ),
-                                if (!entries[index].isDrive &&
-                                    versionCmp(gFFI.ffiModel.pi.version,
-                                            "1.3.0") >=
-                                        0)
-                                  PopupMenuItem(
-                                    child: Text(translate("Rename")),
-                                    value: "rename",
-                                  )
-                              ];
-                            },
+                        : MobileMenuButton<String>(
+                            key: ObjectKey(entry),
+                            title: entry.name,
+                            tooltip: translate('File actions'),
+                            icon: const Icon(Icons.more_horiz_rounded),
+                            items: () => [
+                              if (isAndroid && !entry.isDrive && widget.selectMode.value == SelectMode.none)
+                                MobileChoice('transfer', translate(isLocal ? 'Send' : 'Download'),
+                                    icon: isLocal ? Icons.upload_rounded : Icons.download_rounded),
+                              if (!entry.isDrive && versionCmp(gFFI.ffiModel.pi.version, '1.3.0') >= 0)
+                                MobileChoice('rename', translate('Rename'), icon: Icons.edit_outlined),
+                              MobileChoice('multi_select', translate('Multi Select'), icon: Icons.checklist_rounded),
+                              if (!isAndroid)
+                                MobileChoice('properties', translate('Properties'), icon: Icons.info_outline, enabled: false),
+                              MobileChoice('delete', translate('Delete'), icon: Icons.delete_outline,
+                                enabled: !entry.isDrive, danger: true, newGroup: true),
+                            ],
                             onSelected: (v) {
-                              if (v == "delete") {
+                              if (!controller.directory.value.entries.contains(entry)) return;
+                              if (v == "transfer") {
+                                widget.onTransfer(entry);
+                              } else if (v == "delete") {
                                 final items = SelectedItems(isLocal: isLocal);
-                                items.add(entries[index]);
+                                items.add(entry);
                                 controller.removeAction(items);
                               } else if (v == "multi_select") {
-                                widget.onToggleSelection();
+                                widget.onToggleSelection(isAndroid ? entry : null);
                               } else if (v == "rename") {
                                 controller.renameAction(
-                                    entries[index], isLocal);
+                                    entry, isLocal);
                               }
                             }),
                 onTap: () {
@@ -1079,17 +996,17 @@ class _FileManagerViewState extends State<FileManagerView> {
                 icon: Icon(Icons.arrow_upward),
                 onPressed: controller.goToParentDirectory,
               ),
-              PopupMenuButton<SortBy>(
-                  tooltip: "",
-                  icon: Icon(Icons.sort),
-                  itemBuilder: (context) {
-                    return SortBy.values
-                        .map((e) => PopupMenuItem(
-                              child: Text(translate(e.toString())),
-                              value: e,
-                            ))
-                        .toList();
-                  },
+              MobileMenuButton<SortBy>(
+                  title: translate('Sort by'),
+                  icon: const Icon(Icons.sort),
+                  items: () => [
+                    for (final sort in SortBy.values)
+                      MobileChoice(sort, translate(sort.toString()),
+                        selected: sort == controller.sortBy.value,
+                        icon: sort == controller.sortBy.value
+                          ? controller.sortAscending ? Icons.arrow_upward : Icons.arrow_downward
+                          : Icons.sort_rounded),
+                  ],
                   onSelected: (sortBy) {
                     // If selecting the same sort option, flip the order
                     // If selecting a different sort option, use ascending order

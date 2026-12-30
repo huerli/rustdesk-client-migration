@@ -6,6 +6,7 @@ import 'package:get/get.dart';
 import 'package:provider/provider.dart';
 
 import '../../mobile/pages/home_page.dart';
+import '../../mobile/widgets/mobile_menu_button.dart';
 import 'client_palette.dart';
 
 enum ChatPageType {
@@ -29,11 +30,11 @@ class ChatPage extends StatelessWidget implements PageShape {
 
   @override
   final appBarActions = [
-    PopupMenuButton<MessageKey>(
-        tooltip: "",
+    MobileMenuButton<MessageKey>(
+        title: translate("Switch conversation"),
         icon: unreadTopRightBuilder(gFFI.chatModel.mobileUnreadSum,
             icon: Icon(Icons.group)),
-        itemBuilder: (context) {
+        items: () {
           // only mobile need [appBarActions], just bind gFFI.chatModel
           final chatModel = gFFI.chatModel;
           return chatModel.messages.entries.map((entry) {
@@ -43,7 +44,7 @@ class ChatPage extends StatelessWidget implements PageShape {
                 .firstWhereOrNull((e) => e.id == key.connId);
             final connected =
                 gFFI.serverModel.clients.any((e) => e.id == key.connId);
-            return PopupMenuItem<MessageKey>(
+            return MobileChoice<MessageKey>(key, user.firstName ?? user.id,
               child: Row(
                 children: [
                   Icon(
@@ -68,12 +69,13 @@ class ChatPage extends StatelessWidget implements PageShape {
                         .marginOnly(left: 4)
                 ],
               ),
-              value: key,
             );
           }).toList();
         },
         onSelected: (key) {
-          HomePage.homeKey.currentState?.openConversation(key);
+          if (gFFI.chatModel.messages.containsKey(key)) {
+            HomePage.homeKey.currentState?.openConversation(key);
+          }
         })
   ];
 

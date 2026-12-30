@@ -5,7 +5,10 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common.dart';
+import 'package:flutter_hbb/common/widgets/client_palette.dart';
+import 'package:flutter_hbb/mobile/widgets/android_session_menu.dart';
 import 'package:flutter_hbb/desktop/widgets/menu_button.dart';
 
 // Examples can assume:
@@ -27,8 +30,7 @@ const double _kMenuMaxWidth = double.infinity;
 // const double _kMenuVerticalPadding = 8.0;
 const double _kMenuVerticalPadding = 5.0;
 const double _kMenuWidthStep = 0.0;
-//const double _kMenuScreenPadding = 8.0;
-const double _kMenuScreenPadding = 0.0;
+const double _kMenuScreenPadding = 8.0;
 const double _kDefaultIconSize = 24.0;
 
 /// Used to configure how the [PopupMenuButton] positions its popup menu.
@@ -403,9 +405,9 @@ class PopupMenuItemState<T, W extends PopupMenuItem<T>> extends State<W> {
             canRequestFocus: widget.enabled,
             mouseCursor: _EffectiveMouseCursor(
                 widget.mouseCursor, popupMenuTheme.mouseCursor),
-            borderRadius: BorderRadius.circular(6),
+            borderRadius: BorderRadius.circular(9),
             hoverColor: hoverBg,
-            focusColor: hoverBg,
+            focusColor: ClientPalette.of(context).primaryBg,
             highlightColor: pressedBg,
             splashColor: Colors.transparent,
             splashFactory: NoSplash.splashFactory,
@@ -573,6 +575,82 @@ class _CheckedPopupMenuItemState<T>
   }
 }
 
+// A single menu route keeps the original selection callbacks and navigator.
+// Android pages scroll independently and Back only removes the current level.
+class _MobileMenu extends StatefulWidget {
+  const _MobileMenu(this.title, this.items);
+
+  final String title;
+  final List<Widget> items;
+
+  @override
+  State<_MobileMenu> createState() => _MobileMenuState();
+}
+
+class _MobileMenuState extends State<_MobileMenu> {
+  final _pages = <({String title, List<Widget> items})>[];
+
+  void push(String title, List<Widget> items) {
+    if (items.isNotEmpty) setState(() => _pages.add((title: title, items: items)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final page = _pages.lastOrNull;
+    final items = page?.items ?? widget.items;
+    final p = ClientPalette.of(context);
+    final groups = <Widget>[];
+    var rows = <Widget>[];
+    void finishGroup() {
+      if (rows.isEmpty) return;
+      groups.add(Padding(
+        padding: const EdgeInsets.only(bottom: 6),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: p.subtleSurface,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Column(mainAxisSize: MainAxisSize.min, children: rows),
+        ),
+      ));
+      rows = [];
+    }
+
+    for (final item in items) {
+      if (item is PopupMenuDivider) {
+        finishGroup();
+      } else {
+        rows.add(item);
+      }
+    }
+    finishGroup();
+    return AndroidSessionMenu(
+      session: false,
+      title: page?.title ?? widget.title,
+      onBack: page == null ? null : () => setState(() => _pages.removeLast()),
+      children: groups,
+    );
+  }
+}
+
+bool pushMobileSubmenu(BuildContext context, String title,
+    List<Widget> Function(BuildContext) buildItems) {
+  final menu = context.findAncestorStateOfType<_MobileMenuState>();
+  if (menu == null) return false;
+  // The trigger unmounts when its page is replaced. Build callbacks against
+  // the menu route, which stays mounted while navigating between pages.
+  menu.push(title, buildItems(menu.context));
+  return true;
+}
+
+Widget _menuRows(List<Widget> items) => Shortcuts(
+      shortcuts: const <ShortcutActivator, Intent>{
+        SingleActivator(LogicalKeyboardKey.arrowDown): NextFocusIntent(),
+        SingleActivator(LogicalKeyboardKey.arrowUp): PreviousFocusIntent(),
+      },
+      child: ListBody(children: items),
+    );
+
 class _PopupMenu<T> extends StatelessWidget {
   const _PopupMenu({
     Key? key,
@@ -644,7 +722,7 @@ class _PopupMenu<T> extends StatelessWidget {
             padding: const EdgeInsets.symmetric(
               vertical: _kMenuVerticalPadding,
             ),
-            child: ListBody(children: children),
+            child: _menuRows(children),
           ),
         ),
       ),
@@ -719,9 +797,12 @@ class _PopupMenuRouteLayout extends SingleChildLayoutDelegate {
   BoxConstraints getConstraintsForChild(BoxConstraints constraints) {
     // The menu can be at most the size of the overlay minus 8.0 pixels in each
     // direction.
-    return BoxConstraints.loose(constraints.biggest).deflate(
+    final available = BoxConstraints.loose(constraints.biggest).deflate(
       const EdgeInsets.all(_kMenuScreenPadding) + padding,
     );
+    return isDesktop
+        ? available.copyWith(maxHeight: available.maxHeight * .7)
+        : available;
   }
 
   @override
@@ -801,7 +882,7 @@ class _PopupMenuRouteLayout extends SingleChildLayoutDelegate {
       x = screen.right - childSize.width - _kMenuScreenPadding - padding.right;
     }
     if (y < screen.top + _kMenuScreenPadding + padding.top) {
-      y = _kMenuScreenPadding + padding.top;
+      y = screen.top + _kMenuScreenPadding + padding.top;
     } else if (y + childSize.height >
         screen.bottom - _kMenuScreenPadding - padding.bottom) {
       y = screen.bottom -
@@ -873,13 +954,13 @@ class PopupMenuOverlay<T> extends StatelessWidget {
             elevation: theme.elevation ?? 8.0,
             child: ConstrainedBox(
               constraints: const BoxConstraints(
-                  minWidth: _kMenuMinWidth, maxWidth: _kMenuMaxWidth),
+                  minWidth: 240, maxWidth: 280),
               child: IntrinsicWidth(
                 stepWidth: _kMenuWidthStep,
                 child: SingleChildScrollView(
                   padding: const EdgeInsets.symmetric(
                       vertical: _kMenuVerticalPadding),
-                  child: ListBody(children: items),
+                  child: _menuRows(items),
                 ),
               ),
             ),
@@ -1162,6 +1243,23 @@ Future<T?> showMenu<T>({
 }) {
   assert(items.isNotEmpty);
   assert(debugCheckHasMaterialLocalizations(context));
+
+  if (isAndroid && submenuAnchor == null && menuWrapper == null) {
+    return showDialog<T>(
+      context: context,
+      useRootNavigator: useRootNavigator,
+      builder: (sheetContext) => _MobileMenu(
+        semanticLabel ?? translate('More options'),
+        [
+          for (final item in items)
+            if (initialValue != null && item.represents(initialValue))
+              ColoredBox(color: ClientPalette.of(sheetContext).primaryBg, child: item)
+            else
+              item,
+        ],
+      ),
+    );
+  }
 
   switch (Theme.of(context).platform) {
     case TargetPlatform.iOS:

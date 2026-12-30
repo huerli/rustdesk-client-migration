@@ -30,6 +30,8 @@ import '../../../common.dart';
 import '../../../consts.dart';
 import '../../../models/platform_model.dart';
 import '../../../models/shortcut_model.dart';
+import '../client_dialog.dart';
+import '../client_palette.dart';
 import 'display.dart';
 import 'recording_dialog.dart';
 import 'shortcut_actions.dart';
@@ -195,12 +197,19 @@ class KeyboardShortcutsPageBodyState extends State<KeyboardShortcutsPageBody> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(translate('Reset to defaults')),
+        scrollable: true,
+        title: ClientDialogTitle(
+          icon: Icons.restart_alt_rounded,
+          danger: true,
+          title: Text(translate('Reset to defaults')),
+        ),
         content: Text(translate('shortcut-reset-confirm-tip')),
         actions: [
           dialogButton('Cancel',
-              onPressed: () => Navigator.of(ctx).pop(false), isOutline: true),
-          dialogButton('OK', onPressed: () => Navigator.of(ctx).pop(true)),
+              onPressed: () => Navigator.of(ctx).pop(false),
+              isOutline: true, autofocus: true),
+          dialogButton('Reset to defaults', isDanger: true,
+              onPressed: () => Navigator.of(ctx).pop(true)),
         ],
       ),
     );
@@ -297,10 +306,18 @@ class KeyboardShortcutsPageBodyState extends State<KeyboardShortcutsPageBody> {
   /// the same indent (a subgroup is a sibling of the direct items, just
   /// with its own nested entries below).
   Widget _buildGroup(BuildContext context, KeyboardShortcutActionGroup group) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const SizedBox(height: 12),
+    final p = ClientPalette.of(context);
+    return Container(
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 12),
+      decoration: BoxDecoration(
+        color: p.subtleSurface,
+        border: Border.all(color: p.border),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
         _buildHeading(context, group.titleKey, isSub: false),
         const SizedBox(height: 4),
         for (final child in group.children)
@@ -312,7 +329,8 @@ class KeyboardShortcutsPageBodyState extends State<KeyboardShortcutsPageBody> {
             KeyboardShortcutActionSubgroup() =>
               _buildSubgroup(context, child),
           },
-      ],
+        ],
+      ),
     );
   }
 
@@ -345,13 +363,14 @@ class KeyboardShortcutsPageBodyState extends State<KeyboardShortcutsPageBody> {
       padding: EdgeInsets.only(left: 8 + indent, right: 8),
       child: Row(
         children: [
-          Text(
-            translate(titleKey),
-            style: TextStyle(
-              fontWeight: isSub ? FontWeight.w500 : FontWeight.w600,
-              color: isSub
-                  ? Theme.of(context).hintColor
-                  : Theme.of(context).colorScheme.primary,
+          Flexible(
+            flex: 4,
+            child: Text(
+              translate(titleKey),
+              style: TextStyle(
+                fontWeight: isSub ? FontWeight.w500 : FontWeight.w600,
+                color: isSub ? ClientPalette.of(context).label : ClientPalette.of(context).primaryFg,
+              ),
             ),
           ),
           const SizedBox(width: 8),
