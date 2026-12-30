@@ -18,6 +18,8 @@ import '../../common/widgets/login.dart';
 import '../../consts.dart';
 import '../../models/model.dart';
 import '../../models/platform_model.dart';
+import '../models/android_update.dart';
+import '../widgets/android_update.dart';
 import '../widgets/deploy_dialog.dart';
 import '../../models/shortcut_model.dart';
 import '../widgets/dialog.dart';
@@ -1128,6 +1130,21 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
                   child: Text(_buildDate),
                 ),
                 leading: Icon(Icons.query_builder)),
+            if (isAndroid && !bind.isCustomClient()) ...[
+              SettingsTile(
+                title: Text(translate('Check for updates')),
+                leading: const Icon(Icons.system_update_alt_rounded),
+                value: const AndroidUpdateStatus(),
+                onPressed: (context) => showAndroidUpdate(context, manual: true),
+              ),
+              if (androidVersion >= 26)
+                SettingsTile(
+                  title: Text(translate('App installation permission')),
+                  leading: const Icon(Icons.verified_user_outlined),
+                  value: const AndroidUpdateStatus(permission: true),
+                  onPressed: (_) => androidUpdate.permission(),
+                ),
+            ],
             if (isAndroid)
               SettingsTile(
                   onPressed: (context) => onCopyFingerprint(_fingerprint),

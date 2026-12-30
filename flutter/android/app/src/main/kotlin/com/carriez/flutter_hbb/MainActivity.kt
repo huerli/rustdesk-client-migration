@@ -61,6 +61,7 @@ class MainActivity : FlutterActivity() {
     private val channelTag = "mChannel"
     private val logTag = "mMainActivity"
     private var activityChannel: MethodChannel? = null
+    private var appUpdate: AppUpdate? = null
     private var orientationBeforeSession: Int? = null
     private var mainService: MainService? = null
     private sealed class PendingPicker {
@@ -96,6 +97,7 @@ class MainActivity : FlutterActivity() {
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelTag)
         activityChannel = channel
         flutterMethodChannel = channel
+        appUpdate = AppUpdate(this)
         initFlutterChannel(channel)
         thread {
             try {
@@ -107,6 +109,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        appUpdate?.dispose()
+        appUpdate = null
         setSessionOrientation("system")
         activityChannel?.setMethodCallHandler(null)
         if (flutterMethodChannel === activityChannel) flutterMethodChannel = null
@@ -172,6 +176,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (appUpdate?.onActivityResult(requestCode) == true) return
         if (documentPicker.onResult(requestCode, resultCode, data)) return
         if (requestCode == REQ_IMPORT_FILES) {
             val pending = pendingPicker as? PendingPicker.ImportFiles ?: return
@@ -354,6 +359,7 @@ class MainActivity : FlutterActivity() {
 
     private fun initFlutterChannel(flutterMethodChannel: MethodChannel) {
         flutterMethodChannel.setMethodCallHandler { call, result ->
+            if (appUpdate?.handle(call, result) == true) return@setMethodCallHandler
             if (documentPicker.handle(call, result)) return@setMethodCallHandler
             // make sure result will be invoked, otherwise flutter will await forever
             when (call.method) {

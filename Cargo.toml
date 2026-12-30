@@ -221,6 +221,7 @@ xkbcommon-dl = { version = "0.4", features = ["x11"] }
 openssl = { version = "0.10", features = ["vendored"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
+toolbox-updater = { path = "../shared/toolbox-updater", features = ["android-abi-apk"] }
 android_logger = "0.13"
 jni = "0.21"
 android-wakelock = { git = "https://github.com/rustdesk-org/android-wakelock" }

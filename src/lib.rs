@@ -65,6 +65,23 @@ mod whiteboard;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod updater;
 
+#[cfg(target_os = "android")]
+mod android_update;
+#[cfg(any(
+    target_os = "android",
+    all(
+        feature = "flutter",
+        target_arch = "x86_64",
+        any(windows, target_os = "linux")
+    ),
+    all(
+        feature = "flutter",
+        target_os = "macos",
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    )
+))]
+mod update_source;
+
 mod ui_cm_interface;
 mod ui_interface;
 mod ui_session_interface;

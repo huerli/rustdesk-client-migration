@@ -10,6 +10,7 @@ import '../../common/widgets/peers_view.dart';
 import '../../models/chat_model.dart';
 import '../../models/platform_model.dart';
 import '../../models/state_model.dart';
+import '../models/android_update.dart';
 import 'connection_page.dart';
 
 abstract class PageShape extends Widget {
@@ -88,6 +89,16 @@ class HomePageState extends State<HomePage> {
 
   Widget _navIcon(PageShape page, ClientPalette p, {bool active = false}) {
     Widget icon = page.icon;
+    if (page is SettingsPage && !bind.isCustomClient()) {
+      icon = AnimatedBuilder(
+        animation: androidUpdate,
+        builder: (context, _) => Badge(
+          isLabelVisible: androidUpdate.showBadge,
+          backgroundColor: p.dangerSolid,
+          child: page.icon,
+        ),
+      );
+    }
     if (page is ServerPage) {
       icon = AnimatedBuilder(
         animation: gFFI.serverModel,

@@ -1,4 +1,5 @@
 use crate::common::SOFTWARE_UPDATE_URL;
+use crate::update_source::CONFIG;
 use serde_json::{json, Value};
 use std::path::Path;
 use toolbox_updater as updater;
@@ -14,17 +15,6 @@ pub(crate) use downloads::clean_abandoned;
 use downloads::DownloadRoot;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use tempfile::TempDir as DownloadRoot;
-
-const CONFIG: updater::UpdaterConfig = updater::UpdaterConfig {
-    slug: "rustdesk-client-migration",
-    asset_prefix: "rustdesk-client-migration",
-    release_api: "https://64.81.112.231:9443/rustdesk-client-migration/latest.json",
-    release_root: "https://64.81.112.231:9443/rustdesk-client-migration/releases",
-    repo_releases_url: "https://github.com/huerli/rustdesk-client-migration/releases",
-    windows_ext: "msi",
-    linux_ext: "deb",
-    macos_ext: "dmg",
-};
 
 type Result<T> = std::result::Result<T, String>;
 
