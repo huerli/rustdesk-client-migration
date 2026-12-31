@@ -48,6 +48,8 @@ mod auth_2fa;
 mod trusted_devices;
 #[cfg(not(target_os = "ios"))]
 mod clipboard;
+#[cfg(all(target_os = "linux", feature = "flutter"))]
+mod clipboard_gtk_wayland;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod core_main;
 mod custom_server;

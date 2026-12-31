@@ -2,6 +2,7 @@
 
 #include "bump_mouse.h"
 #include "cm_status_bar.h"
+#include "wayland_gtk_clipboard.h"
 
 #include <flutter_linux/flutter_linux.h>
 #ifdef GDK_WINDOWING_X11
@@ -195,6 +196,7 @@ static void on_subwindow_created(FlPluginRegistry* registry) {
   FlView* view = FL_VIEW(registry);
   GtkWidget* toplevel = gtk_widget_get_toplevel(GTK_WIDGET(view));
   if (toplevel != NULL && GTK_IS_WINDOW(toplevel)) {
+    wayland_gtk_clipboard_track_window(GTK_WINDOW(toplevel));
     FlMethodChannel* channel = side_buttons_create_channel(fl_view_get_engine(view));
     if (channel == NULL) return;
     side_buttons_init_for_window(GTK_WINDOW(toplevel), channel);
@@ -290,6 +292,8 @@ static void my_application_activate(GApplication* application) {
   // gtk_widget_show(GTK_WIDGET(window));
   gtk_widget_set_opacity(GTK_WIDGET(window), 0);
 
+  wayland_gtk_clipboard_init(window, gIsConnectionManager);
+
   g_autoptr(FlDartProject) project = fl_dart_project_new();
   fl_dart_project_set_dart_entrypoint_arguments(project, self->dart_entrypoint_arguments);
 
@@ -360,6 +364,7 @@ static gboolean my_application_local_command_line(GApplication* application, gch
 // Implements GObject::dispose.
 static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
+  wayland_gtk_clipboard_shutdown();
   if (self->main_window != nullptr) {
     g_object_remove_weak_pointer(G_OBJECT(self->main_window),
                                  reinterpret_cast<gpointer*>(&self->main_window));

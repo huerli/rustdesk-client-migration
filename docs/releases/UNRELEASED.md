@@ -8,7 +8,7 @@
 
 ## 问题修复
 
-- （待补充）
+- 修复 Ubuntu GNOME Wayland（尤其是搭配 NVIDIA 显卡与多刷新率显示器）环境下远程桌面画面频繁卡死的问题：取消主界面与远控窗口强制回退到 XWayland 的行为，恢复原生 Wayland 渲染；并新增基于原生 `GtkClipboard`（`wl_data_device`）的 Linux Wayland 剪贴板桥接，在不支持 `ext_data_control_v1` / `zwlr_data_control_manager_v1` 的合成器（如 Mutter 46）下无需切换 XWayland 即可正常同步文本、富文本、图片与文件剪贴板。
 
 ## 升级与使用说明
 

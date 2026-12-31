@@ -140,6 +140,36 @@ pub extern "C" fn rustdesk_core_main() -> bool {
     false
 }
 
+#[cfg(all(target_os = "linux", feature = "flutter"))]
+#[no_mangle]
+pub extern "C" fn rustdesk_gtk_clipboard_register(
+    set_fn: crate::clipboard_gtk_wayland::GtkClipboardSetFn,
+    clear_fn: crate::clipboard_gtk_wayland::GtkClipboardClearFn,
+) {
+    crate::clipboard_gtk_wayland::register(set_fn, clear_fn);
+}
+
+#[cfg(all(target_os = "linux", feature = "flutter"))]
+#[no_mangle]
+pub extern "C" fn rustdesk_gtk_clipboard_unregister() {
+    crate::clipboard_gtk_wayland::unregister();
+}
+
+#[cfg(all(target_os = "linux", feature = "flutter"))]
+#[no_mangle]
+pub extern "C" fn rustdesk_gtk_clipboard_on_local_data(
+    items: *const crate::clipboard_gtk_wayland::GtkClipboardItem,
+    count: usize,
+) -> bool {
+    crate::clipboard_gtk_wayland::on_local_data(items, count)
+}
+
+#[cfg(all(target_os = "linux", feature = "flutter"))]
+#[no_mangle]
+pub extern "C" fn rustdesk_gtk_clipboard_on_remote_applied() {
+    crate::clipboard_gtk_wayland::on_remote_applied();
+}
+
 #[cfg(target_os = "macos")]
 #[no_mangle]
 pub extern "C" fn handle_applicationShouldOpenUntitledFile() {

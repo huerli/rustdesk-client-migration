@@ -408,14 +408,27 @@ pub fn update_clipboard(multi_clipboards: Vec<Clipboard>, side: ClipboardSide) {
 }
 
 #[cfg(not(target_os = "android"))]
+enum ClipboardContextInner {
+    Arboard(arboard::Clipboard),
+    #[cfg(all(target_os = "linux", feature = "flutter"))]
+    GtkWayland,
+}
+
+#[cfg(not(target_os = "android"))]
 pub struct ClipboardContext {
-    inner: arboard::Clipboard,
+    inner: ClipboardContextInner,
 }
 
 #[cfg(not(target_os = "android"))]
 #[allow(unreachable_code)]
 impl ClipboardContext {
     pub fn new() -> ResultType<ClipboardContext> {
+        #[cfg(all(target_os = "linux", feature = "flutter"))]
+        if crate::clipboard_gtk_wayland::is_active() {
+            return Ok(ClipboardContext {
+                inner: ClipboardContextInner::GtkWayland,
+            });
+        }
         let board;
         #[cfg(not(target_os = "linux"))]
         {
@@ -445,10 +458,19 @@ impl ClipboardContext {
             }
         }
 
-        Ok(ClipboardContext { inner: board })
+        Ok(ClipboardContext {
+            inner: ClipboardContextInner::Arboard(board),
+        })
     }
 
     fn get_formats(&mut self, formats: &[ClipboardFormat]) -> ResultType<Vec<ClipboardData>> {
+        let board = match &mut self.inner {
+            ClipboardContextInner::Arboard(board) => board,
+            #[cfg(all(target_os = "linux", feature = "flutter"))]
+            ClipboardContextInner::GtkWayland => {
+                return crate::clipboard_gtk_wayland::get_formats(formats);
+            }
+        };
         // If there're multiple threads or processes trying to access the clipboard at the same time,
         // the previous clipboard owner will fail to access the clipboard.
         // `GetLastError()` will return `ERROR_CLIPBOARD_NOT_OPEN` (OSError(1418): Thread does not have a clipboard open) at this time.
@@ -459,7 +481,7 @@ impl ClipboardContext {
         // https://github.com/rustdesk/rustdesk/issues/9263
         // https://github.com/rustdesk/rustdesk/issues/9222#issuecomment-2329233175
         for i in 0..CLIPBOARD_GET_MAX_RETRY {
-            match self.inner.get_formats(formats) {
+            match board.get_formats(formats) {
                 Ok(data) => {
                     return Ok(data
                         .into_iter()
@@ -547,24 +569,37 @@ impl ClipboardContext {
 
     fn set(&mut self, data: &[ClipboardData]) -> ResultType<()> {
         let _lock = ARBOARD_MTX.lock().unwrap();
-        self.inner.set_formats(data)?;
+        match &mut self.inner {
+            ClipboardContextInner::Arboard(board) => board.set_formats(data)?,
+            #[cfg(all(target_os = "linux", feature = "flutter"))]
+            ClipboardContextInner::GtkWayland => {
+                crate::clipboard_gtk_wayland::set_formats(data)?;
+            }
+        }
         Ok(())
     }
 
     #[cfg(target_os = "linux")]
     fn set_with_owner_marker_for_linux(&mut self, data: &[ClipboardData]) -> ResultType<()> {
         let _lock = ARBOARD_MTX.lock().unwrap();
-        self.inner
-            .set()
-            .clipboard(LinuxClipboardKind::Clipboard)
-            .formats(data)?;
-        if let Err(e) = self
-            .inner
-            .set()
-            .clipboard(LinuxClipboardKind::Primary)
-            .formats(data)
-        {
-            log::warn!("Failed to set PRIMARY clipboard with owner marker: {}", e);
+        match &mut self.inner {
+            ClipboardContextInner::Arboard(board) => {
+                board
+                    .set()
+                    .clipboard(LinuxClipboardKind::Clipboard)
+                    .formats(data)?;
+                if let Err(e) = board
+                    .set()
+                    .clipboard(LinuxClipboardKind::Primary)
+                    .formats(data)
+                {
+                    log::warn!("Failed to set PRIMARY clipboard with owner marker: {}", e);
+                }
+            }
+            #[cfg(all(target_os = "linux", feature = "flutter"))]
+            ClipboardContextInner::GtkWayland => {
+                crate::clipboard_gtk_wayland::set_formats(data)?;
+            }
         }
         Ok(())
     }
@@ -604,6 +639,11 @@ impl ClipboardContext {
     #[cfg(feature = "unix-file-copy-paste")]
     fn try_empty_clipboard_files(&mut self, side: ClipboardSide) {
         let _lock = ARBOARD_MTX.lock().unwrap();
+        #[cfg(all(target_os = "linux", feature = "flutter"))]
+        if matches!(self.inner, ClipboardContextInner::GtkWayland) {
+            crate::clipboard_gtk_wayland::try_empty_clipboard_files(side);
+            return;
+        }
         if let Ok(data) = self.get_formats(&[ClipboardFormat::FileUrl]) {
             let urls = Self::get_file_urls_set_by_rustdesk(data, side);
             if !urls.is_empty() {
@@ -624,15 +664,17 @@ impl ClipboardContext {
                     ""
                 }
                 .to_string();
-                self.inner
-                    .set_formats(&[
-                        ClipboardData::Text(clear_holder_text),
-                        ClipboardData::Special((
-                            RUSTDESK_CLIPBOARD_OWNER_FORMAT.to_owned(),
-                            side.get_owner_data(),
-                        )),
-                    ])
-                    .ok();
+                if let ClipboardContextInner::Arboard(board) = &mut self.inner {
+                    board
+                        .set_formats(&[
+                            ClipboardData::Text(clear_holder_text),
+                            ClipboardData::Special((
+                                RUSTDESK_CLIPBOARD_OWNER_FORMAT.to_owned(),
+                                side.get_owner_data(),
+                            )),
+                        ])
+                        .ok();
+                }
             }
         }
     }
@@ -1022,6 +1064,10 @@ pub mod clipboard_listener {
 
     #[cfg(target_os = "linux")]
     pub fn is_ready() -> bool {
+        #[cfg(feature = "flutter")]
+        if crate::clipboard_gtk_wayland::is_active() {
+            return true;
+        }
         let listener = CLIPBOARD_LISTENER.lock().unwrap();
         let ready = listener
             .ready
@@ -1038,6 +1084,10 @@ pub mod clipboard_listener {
 
     #[cfg(target_os = "linux")]
     pub async fn wait_for_ready() -> ResultType<()> {
+        #[cfg(feature = "flutter")]
+        if crate::clipboard_gtk_wayland::is_active() {
+            return Ok(());
+        }
         let Some(mut ready) = CLIPBOARD_LISTENER.lock().unwrap().ready.clone() else {
             bail!("Clipboard listener has not started");
         };
@@ -1046,6 +1096,16 @@ pub mod clipboard_listener {
             ready.changed().await?;
         }
         Ok(())
+    }
+
+    #[cfg(all(target_os = "linux", feature = "flutter"))]
+    pub fn notify_external_change() {
+        CLIPBOARD_GENERATION.fetch_add(1, Ordering::SeqCst);
+        let subscribers = CLIPBOARD_LISTENER.lock().unwrap().subscribers.clone();
+        let sub_lock = subscribers.lock().unwrap();
+        for tx in sub_lock.values() {
+            tx.send(ClipboardEvent::Changed).ok();
+        }
     }
 
     struct Handler {
@@ -1122,6 +1182,18 @@ pub mod clipboard_listener {
             .lock()
             .unwrap()
             .insert(name.clone(), tx);
+
+        #[cfg(all(target_os = "linux", feature = "flutter"))]
+        if crate::clipboard_gtk_wayland::is_active() {
+            #[cfg(feature = "unix-file-copy-paste")]
+            if crate::clipboard_gtk_wayland::has_local_files() {
+                if let Some(sub_tx) = listener_lock.subscribers.lock().unwrap().get(&name) {
+                    sub_tx.send(ClipboardEvent::InitialSelection).ok();
+                }
+            }
+            log::info!("Clipboard listener subscribed (GTK Wayland): {}", name);
+            return Ok(());
+        }
 
         cleanup_stale_listener(&mut listener_lock);
         if listener_lock.handle.is_none() {

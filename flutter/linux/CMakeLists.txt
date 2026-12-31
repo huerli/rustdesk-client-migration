@@ -113,6 +113,7 @@ add_executable(${BINARY_NAME}
   "main.cc"
   "my_application.cc"
   "cm_status_bar.cc"
+  "wayland_gtk_clipboard.cc"
   "wayland_shortcuts_inhibit.cc"
   "bump_mouse.cc"
   "bump_mouse_x11.cc"
