@@ -3813,6 +3813,8 @@ class _NetworkTunP2pCardState extends State<_NetworkTunP2pCard> {
 
     final webrtcEnabled =
         !incomingOnly && mainGetLocalBoolOptionSync(kOptionEnableWebrtc);
+    final firewallFriendlyEnabled =
+        !isWeb && mainGetBoolOptionSync(kOptionAllowFirewallFriendlyPunch);
     final relayAvailable =
         isWeb || bind.mainGetCommonSync(key: 'relay-available') != 'false';
     final relayDelayFixed = isOptionFixed(kOptionRelayFallbackDelay);
@@ -3840,8 +3842,25 @@ class _NetworkTunP2pCardState extends State<_NetworkTunP2pCard> {
           labelKey: 'Enable symmetric NAT hole punching',
           optionKey: kOptionEnableIpv4SymPunch,
           isServer: false,
-          tipKey: 'ipv4-sym-punch-tip',
+          enabled: !firewallFriendlyEnabled,
+          fakeValue: firewallFriendlyEnabled ? false : null,
+          tipKey: firewallFriendlyEnabled
+              ? 'ipv4-sym-punch-suppressed-tip'
+              : 'ipv4-sym-punch-tip',
         ),
+      ],
+      if (!isWeb)
+        _OptionSwitchCell(
+          labelKey: 'Firewall-friendly P2P mode',
+          optionKey: kOptionAllowFirewallFriendlyPunch,
+          isServer: true,
+          enabled: !locked,
+          tipKey: 'firewall-friendly-p2p-tip',
+          onUpdated: (_) {
+            if (mounted) setState(() {});
+          },
+        ),
+      if (!isWeb && !incomingOnly) ...[
         _OptionSwitchCell(
           labelKey: 'Enable TCP hole punching',
           optionKey: kOptionEnableTcpPunch,

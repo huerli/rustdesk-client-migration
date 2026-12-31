@@ -300,5 +300,7 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("frame_timing_short", "Cap/Enc/Q/Dec/Submit"),
         ("frame_timing_note", "One-second averages. Capture includes waiting and conversion. Send queue is averaged across displays. Submit excludes screen refresh. A dash means no sample."),
         ("ipv4-sym-punch-tip", "Use multi-socket birthday hole punching for irregular symmetric NATs (such as mobile hotspots). Disable on strict firewalls or routers sensitive to UDP bursts."),
+        ("firewall-friendly-p2p-tip", "Limit P2P UDP probing to at most 4 sockets, 8 destination ports, and <= 11 packets/s with low-TTL pre-opening, disable multi-socket birthday spraying, and coordinate peers via rdp_ff to avoid triggering anti-scan/anti-flood firewalls (applies to both outgoing and incoming connections)."),
+        ("ipv4-sym-punch-suppressed-tip", "Suppressed while Firewall-friendly P2P mode is enabled. Your saved preference will resume automatically when Firewall-friendly P2P mode is turned off."),
     ].iter().cloned().collect();
 }

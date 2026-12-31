@@ -188,6 +188,7 @@ const String kOptionEnableTcpPunch = "enable-tcp-punch";
 const String kOptionEnableTunBypass = "enable-tun-bypass";
 const String kOptionEnableUdpPunch = "enable-udp-punch";
 const String kOptionEnableIpv4SymPunch = "enable-ipv4-sym-punch";
+const String kOptionAllowFirewallFriendlyPunch = "allow-firewall-friendly-punch";
 const String kOptionEnableIpv6Punch = "enable-ipv6-punch";
 const String kOptionAllowSyncClipboardBetweenSessions =
     "allow-sync-clipboard-between-sessions";

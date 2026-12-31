@@ -1189,5 +1189,8 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Switch screen", "切屏"),
         ("Primary", "主屏"),
         ("Reset to default", "恢复默认"),
+        ("Firewall-friendly P2P mode", "防火墙友好 P2P 模式"),
+        ("firewall-friendly-p2p-tip", "适用于具备防端口扫描、防 UDP Flood 拦截的企业防火墙或严格网关：限制最多 4 个套接字、8 个目的端口、发包速率不超过 11 PPS 并启用低 TTL 预建洞，禁用多套接字生日喷射与盲扫，同时通知对端协同降速（主控端与被控端双向生效）。"),
+        ("ipv4-sym-punch-suppressed-tip", "当前已开启「防火墙友好 P2P 模式」，对称型 NAT 增强打洞已被自动抑制。关闭防火墙友好模式后将自动恢复原有设置。"),
     ].iter().cloned().collect();
 }

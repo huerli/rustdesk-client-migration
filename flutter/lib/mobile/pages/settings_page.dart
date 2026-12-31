@@ -106,6 +106,7 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
   var _enableTrustedDevices = false;
   var _enableTcpPunch = false;
   var _enableUdpPunch = false;
+  var _allowFirewallFriendlyPunch = false;
   var _allowInsecureTlsFallback = false;
   var _disableUdp = false;
   var _enableIpv6Punch = false;
@@ -157,6 +158,8 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
     _enableTrustedDevices = mainGetBoolOptionSync(kOptionEnableTrustedDevices);
     _enableTcpPunch = mainGetLocalBoolOptionSync(kOptionEnableTcpPunch);
     _enableUdpPunch = mainGetLocalBoolOptionSync(kOptionEnableUdpPunch);
+    _allowFirewallFriendlyPunch =
+        mainGetBoolOptionSync(kOptionAllowFirewallFriendlyPunch);
     _enableIpv6Punch = mainGetLocalBoolOptionSync(kOptionEnableIpv6Punch);
     _enableWebrtc = mainGetLocalBoolOptionSync(kOptionEnableWebrtc);
     _allowAskForNoteAtEndOfConnection =
@@ -901,6 +904,31 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
                               mainGetLocalBoolOptionSync(kOptionEnableUdpPunch);
                           _updateIfMounted(() {
                             _enableUdpPunch = newValue;
+                          });
+                        },
+                ),
+              if (!isWeb)
+                SettingsTile.switchTile(
+                  title: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(translate('Firewall-friendly P2P mode')),
+                      Text(
+                        translate('firewall-friendly-p2p-tip'),
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
+                  initialValue: _allowFirewallFriendlyPunch,
+                  onToggle: isOptionFixed(kOptionAllowFirewallFriendlyPunch)
+                      ? null
+                      : (v) async {
+                          await mainSetBoolOption(
+                              kOptionAllowFirewallFriendlyPunch, v);
+                          final newValue = mainGetBoolOptionSync(
+                              kOptionAllowFirewallFriendlyPunch);
+                          _updateIfMounted(() {
+                            _allowFirewallFriendlyPunch = newValue;
                           });
                         },
                 ),

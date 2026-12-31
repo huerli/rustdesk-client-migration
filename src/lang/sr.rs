@@ -1144,5 +1144,8 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Auto-dim collapsed toolbar handle", ""),
         ("Remote touch controls", ""),
         ("Reset to default", ""),
+        ("Firewall-friendly P2P mode", ""),
+        ("firewall-friendly-p2p-tip", ""),
+        ("ipv4-sym-punch-suppressed-tip", ""),
     ].iter().cloned().collect();
 }
