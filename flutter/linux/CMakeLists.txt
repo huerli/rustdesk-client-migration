@@ -130,11 +130,14 @@ target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::GTK)
 target_link_libraries(${BINARY_NAME} PRIVATE ${CMAKE_DL_LIBS})
 # target_link_libraries(${BINARY_NAME} PRIVATE librustdesk)
 
-# Wayland support for keyboard shortcuts inhibit
+# Wayland client support (clipboard data-control detection & keyboard shortcuts inhibit)
+if(WAYLAND_CLIENT_FOUND)
+  target_compile_definitions(${BINARY_NAME} PRIVATE HAS_WAYLAND_CLIENT)
+  target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::WAYLAND_CLIENT)
+endif()
 if(HAS_KEYBOARD_SHORTCUTS_INHIBIT)
   target_compile_definitions(${BINARY_NAME} PRIVATE HAS_KEYBOARD_SHORTCUTS_INHIBIT)
   target_include_directories(${BINARY_NAME} PRIVATE ${WAYLAND_GENERATED_DIR})
-  target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::WAYLAND_CLIENT)
 endif()
 
 # Run the Flutter tool portions of the build. This must not be removed.

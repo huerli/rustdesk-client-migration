@@ -3,6 +3,9 @@
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+#ifdef HAS_WAYLAND_CLIENT
+#include <wayland-client.h>
+#endif
 #include "my_application.h"
 
 #define RUSTDESK_LIB_PATH "librustdesk.so"
@@ -65,16 +68,76 @@ bool flutter_rustdesk_core_main() {
    return core_main();
 }
 
+#ifdef HAS_WAYLAND_CLIENT
+static void wayland_registry_global(void* data,
+                                    struct wl_registry* registry,
+                                    uint32_t name,
+                                    const char* interface,
+                                    uint32_t version) {
+  (void)registry;
+  (void)name;
+  (void)version;
+  bool* has_data_control = static_cast<bool*>(data);
+  if (strcmp(interface, "ext_data_control_manager_v1") == 0 ||
+      strcmp(interface, "zwlr_data_control_manager_v1") == 0) {
+    *has_data_control = true;
+  }
+}
+
+static void wayland_registry_global_remove(void* data,
+                                           struct wl_registry* registry,
+                                           uint32_t name) {
+  (void)data;
+  (void)registry;
+  (void)name;
+}
+
+static bool wayland_has_data_control() {
+  struct wl_display* display = wl_display_connect(nullptr);
+  if (display == nullptr) {
+    return false;
+  }
+  bool has_data_control = false;
+  struct wl_registry* registry = wl_display_get_registry(display);
+  if (registry != nullptr) {
+    static const struct wl_registry_listener listener = {
+        wayland_registry_global,
+        wayland_registry_global_remove,
+    };
+    wl_registry_add_listener(registry, &listener, &has_data_control);
+    wl_display_roundtrip(display);
+    wl_registry_destroy(registry);
+  }
+  wl_display_disconnect(display);
+  return has_data_control;
+}
+#endif
+
 int main(int argc, char** argv) {
   gIsConnectionManager = argc > 1 && strcmp(argv[1], "--cm") == 0;
-  if (gIsConnectionManager && g_getenv("WAYLAND_DISPLAY") && g_getenv("DISPLAY")) {
-    // Wayland toplevels cannot set their global position. Prefer XWayland for
-    // the floating connection manager before GTK opens a display. Keep other
-    // backends available and let GDK honor an explicit GDK_BACKEND.
-    gdk_set_allowed_backends("x11,*");
-  }
   if (!flutter_rustdesk_core_main()) {
       return 0;
+  }
+  const char* gdk_backend = g_getenv("GDK_BACKEND");
+  const bool has_explicit_gdk_backend =
+      gdk_backend != nullptr && *gdk_backend != '\0';
+  if (!has_explicit_gdk_backend && g_getenv("WAYLAND_DISPLAY") &&
+      g_getenv("DISPLAY")) {
+    // Wayland toplevels cannot set their global position (for --cm).
+    // On Wayland compositors without ext_data_control_v1 or zwlr_data_control_v1
+    // (such as Ubuntu GNOME Mutter), RustDesk's clipboard backend falls back to
+    // X11 (XWayland), and Mutter only bridges Wayland <-> XWayland clipboards
+    // while an XWayland window holds focus. Prefer XWayland unless the user
+    // explicitly sets GDK_BACKEND.
+    bool prefer_xwayland = gIsConnectionManager;
+#ifdef HAS_WAYLAND_CLIENT
+    if (!prefer_xwayland && !wayland_has_data_control()) {
+      prefer_xwayland = true;
+    }
+#endif
+    if (prefer_xwayland) {
+      gdk_set_allowed_backends("x11,*");
+    }
   }
   g_autoptr(MyApplication) app = my_application_new();
   return g_application_run(G_APPLICATION(app), argc, argv);
