@@ -345,6 +345,11 @@ impl<T: InvokeUiSession> Remote<T> {
                                     last_recv_time = Instant::now();
                                     self.handler.lc.write().unwrap().set_direct_failure(0);
                                     self.handler.update_direct(Some(true));
+                                    client::record_peer_route_hint(
+                                        &self.handler.get_id(),
+                                        false,
+                                        true,
+                                    );
                                     self.handler.set_connection_type(
                                         peer.is_secured(),
                                         true,

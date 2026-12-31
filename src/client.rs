@@ -185,6 +185,77 @@ lazy_static::lazy_static! {
 }
 
 const PUBLIC_SERVER: &str = "public";
+const PEER_ROUTE_HINT_TTL: Duration = Duration::from_secs(300);
+const PEER_ROUTE_CACHE_MAX: usize = 64;
+const SECONDARY_RELAY_HINT_DIRECT_CAP_MS: u64 = 1500;
+
+#[derive(Clone, Copy, Debug)]
+struct PeerRouteHint {
+    is_local: bool,
+    direct: bool,
+    updated_at: Instant,
+}
+
+lazy_static::lazy_static! {
+    static ref PEER_ROUTE_CACHE: Mutex<HashMap<String, PeerRouteHint>> =
+        Mutex::new(HashMap::new());
+}
+
+fn get_peer_route_hint(peer: &str) -> Option<PeerRouteHint> {
+    if peer.is_empty() {
+        return None;
+    }
+    let mut cache = PEER_ROUTE_CACHE.lock().unwrap();
+    let hint = cache.get(peer).copied()?;
+    if hint.updated_at.elapsed() > PEER_ROUTE_HINT_TTL {
+        cache.remove(peer);
+        return None;
+    }
+    Some(hint)
+}
+
+pub(crate) fn record_peer_route_hint(peer: &str, is_local: bool, direct: bool) {
+    if peer.is_empty() {
+        return;
+    }
+    let now = Instant::now();
+    let mut cache = PEER_ROUTE_CACHE.lock().unwrap();
+    cache.retain(|_, v| now.saturating_duration_since(v.updated_at) <= PEER_ROUTE_HINT_TTL);
+    if !cache.contains_key(peer) && cache.len() >= PEER_ROUTE_CACHE_MAX {
+        if let Some(oldest) = cache
+            .iter()
+            .min_by_key(|(_, v)| v.updated_at)
+            .map(|(k, _)| k.clone())
+        {
+            cache.remove(&oldest);
+        }
+    }
+    cache.insert(
+        peer.to_owned(),
+        PeerRouteHint {
+            is_local,
+            direct,
+            updated_at: now,
+        },
+    );
+}
+
+fn invalidate_peer_route_hint(peer: &str) {
+    if !peer.is_empty() {
+        PEER_ROUTE_CACHE.lock().unwrap().remove(peer);
+    }
+}
+
+fn is_terminal_punch_error(err: &hbb_common::anyhow::Error) -> bool {
+    let msg = err.to_string();
+    matches!(
+        msg.as_str(),
+        "ID does not exist"
+            | "Remote desktop is offline"
+            | "Key mismatch"
+            | "Key overuse"
+    )
+}
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub fn get_key_state(key: enigo::Key) -> bool {
@@ -654,6 +725,56 @@ impl Client {
             }
         };
 
+        let route_hint = if interface.is_force_relay() {
+            None
+        } else {
+            get_peer_route_hint(peer)
+        };
+        let relay_allowed =
+            !other_server.is_empty() || !crate::common::is_relay_disabled_by_empty_config();
+        let fast_lan_hint = route_hint.is_some_and(|h| h.is_local && h.direct);
+        let fast_relay_hint = !fast_lan_hint
+            && conn_type == ConnType::TERMINAL
+            && relay_allowed
+            && route_hint.is_some_and(|h| !h.is_local && !h.direct);
+
+        if fast_lan_hint || fast_relay_hint {
+            let mode = if fast_lan_hint {
+                "cached LAN direct"
+            } else {
+                "cached terminal relay"
+            };
+            log::info!("Trying fast {mode} path for peer {peer} ({conn_type:?})");
+            interface.connection_log(&format!("Fast path: {mode}"));
+            match Self::_start_inner(
+                peer.to_owned(),
+                key.to_owned(),
+                token.to_owned(),
+                conn_type,
+                interface.clone(),
+                (None, None),
+                None,
+                None,
+                None,
+                rendezvous_server.clone(),
+                servers.clone(),
+                contained,
+                fast_lan_hint,
+                fast_relay_hint,
+            )
+            .await
+            {
+                Ok(res) => return Ok(res),
+                Err(err) if is_terminal_punch_error(&err) => return Err(err),
+                Err(err) => {
+                    log::info!(
+                        "Fast {mode} path for peer {peer} failed ({err}); falling back to full negotiation"
+                    );
+                    invalidate_peer_route_hint(peer);
+                }
+            }
+        }
+
         // Same relay gate as the v6 socket below: under any forced relay the v6 punch cannot
         // be used, so probing v6 reachability is wasted work on every such connection.
         if crate::get_ipv6_punch_enabled() && !interface.is_force_relay() {
@@ -718,6 +839,8 @@ impl Client {
             rendezvous_server.clone(),
             servers.clone(),
             contained,
+            false,
+            false,
         );
         // The fallback request exists only to carry a TCP punch, so it is pointless once TCP
         // punch is off — it would reach `connect()` with nothing to try and just open a second
@@ -746,6 +869,8 @@ impl Client {
             rendezvous_server,
             servers,
             contained,
+            false,
+            false,
         )
         .boxed();
         if has_webrtc_offerer {
@@ -1039,6 +1164,8 @@ impl Client {
         mut rendezvous_server: String,
         servers: Vec<String>,
         contained: bool,
+        fast_lan_hint: bool,
+        fast_relay_hint: bool,
     ) -> ResultType<(
         (
             Stream,
@@ -1080,11 +1207,16 @@ impl Client {
         let mut relay_server = "".to_owned();
         let mut peer_addr = Config::get_any_listen_addr(true);
         let mut peer_nat_type = NatType::UNKNOWN_NAT;
-        let my_nat_type = crate::get_nat_type(100).await;
+        let effective_force_relay = interface.is_force_relay() || fast_relay_hint;
+        let my_nat_type = if fast_lan_hint || effective_force_relay {
+            NatType::UNKNOWN_NAT as i32
+        } else {
+            crate::get_nat_type(100).await
+        };
         let mut is_local = false;
         let mut feedback = 0;
         use hbb_common::protobuf::Enum;
-        let nat_type = if interface.is_force_relay() {
+        let nat_type = if effective_force_relay {
             NatType::SYMMETRIC
         } else {
             NatType::from_i32(my_nat_type).unwrap_or(NatType::UNKNOWN_NAT)
@@ -1201,7 +1333,9 @@ impl Client {
                 webrtc_sdp_offer = offer;
             }
         }
-        let allow_tcp_punch = tcp_punch_allowed() && request_allows_tcp_punch(&webrtc_sdp_offer);
+        let allow_tcp_punch = !effective_force_relay
+            && tcp_punch_allowed()
+            && request_allows_tcp_punch(&webrtc_sdp_offer);
         // Every direct transport this round carries, not one of them: a round can carry several
         // at once (a NAT port and an offer and a v6 address), and since the TCP punch became a
         // switch it can carry none — a single name had to misreport both. `relay` is not a punch,
@@ -1233,7 +1367,7 @@ impl Client {
             conn_type: conn_type.into(),
             version: crate::VERSION.to_owned(),
             udp_port: udp_nat_port as _,
-            force_relay: interface.is_force_relay(),
+            force_relay: effective_force_relay,
             socket_addr_v6: ipv6.1.unwrap_or_default(),
             switch_code,
             // The offer's envelope itself declares its ICE policy (`ice_policy: "all"` under
@@ -1299,6 +1433,9 @@ impl Client {
                         } else {
                             peer_nat_type = ph.nat_type();
                             is_local = ph.is_local();
+                            if fast_lan_hint && !is_local {
+                                bail!("Peer is no longer on local LAN");
+                            }
                             signed_id_pk = ph.pk.into();
                             let relay_disabled = interface
                                 .get_lch()
@@ -1596,6 +1733,9 @@ impl Client {
                                 let _ = guard.into_inner();
                             }
                         }
+                        if !effective_force_relay {
+                            record_peer_route_hint(&peer, false, direct);
+                        }
                         return Ok((
                             (conn, direct, pk, kcp, typ),
                             (feedback, rendezvous_server),
@@ -1709,36 +1849,36 @@ impl Client {
                 format!("nat_type: {:?}", peer_nat_type)
             }
         );
-        Ok((
-            Self::connect(
-                my_addr,
-                peer_addr,
-                &peer,
-                signed_id_pk,
-                &relay_server,
-                &rendezvous_server,
-                time_used,
-                peer_nat_type,
-                my_nat_type,
-                is_local,
-                &key,
-                &token,
-                conn_type,
-                interface,
-                udp.0,
-                ipv6.0,
-                lan_udp_port,
-                candidate_sockets,
-                peer_punch_ports,
-                webrtc_for_connect,
-                webrtc_bridge_stop,
-                allow_tcp_punch,
-                &punch_type,
-            )
-            .await?,
-            (feedback, rendezvous_server),
-            true,
-        ))
+        let connected = Self::connect(
+            my_addr,
+            peer_addr,
+            &peer,
+            signed_id_pk,
+            &relay_server,
+            &rendezvous_server,
+            time_used,
+            peer_nat_type,
+            my_nat_type,
+            is_local,
+            &key,
+            &token,
+            conn_type,
+            interface,
+            udp.0,
+            ipv6.0,
+            lan_udp_port,
+            candidate_sockets,
+            peer_punch_ports,
+            webrtc_for_connect,
+            webrtc_bridge_stop,
+            allow_tcp_punch,
+            &punch_type,
+        )
+        .await?;
+        if !effective_force_relay {
+            record_peer_route_hint(&peer, is_local, connected.1);
+        }
+        Ok((connected, (feedback, rendezvous_server), true))
     }
 
     /// Connect to the peer.
@@ -1811,7 +1951,17 @@ impl Client {
         }
         // A ready relay is not far behind, so the direct legs get one bounded window rather than
         // the full NAT budget; see DIRECT_RACE_TIMEOUT_MS.
-        let direct_timeout = Self::direct_race_timeout(connect_timeout);
+        let secondary_relayed_hint = matches!(
+            conn_type,
+            ConnType::FILE_TRANSFER | ConnType::TERMINAL | ConnType::PORT_FORWARD
+        ) && !is_local
+            && !relay_server.is_empty()
+            && get_peer_route_hint(peer_id).is_some_and(|h| !h.is_local && !h.direct);
+        let direct_timeout = if secondary_relayed_hint {
+            Self::direct_race_timeout(connect_timeout).min(SECONDARY_RELAY_HINT_DIRECT_CAP_MS)
+        } else {
+            Self::direct_race_timeout(connect_timeout)
+        };
         log::info!(
             "peer address: {}, timeout: {} (direct race {})",
             peer,
@@ -1824,7 +1974,10 @@ impl Client {
         let relay_first_bg = has_candidates
             && !interface.is_force_relay()
             && !relay_server.is_empty()
-            && conn_type == ConnType::DEFAULT_CONN
+            && matches!(
+                conn_type,
+                ConnType::DEFAULT_CONN | ConnType::FILE_TRANSFER | ConnType::TERMINAL
+            )
             && udp_candidates
                 .as_ref()
                 .is_some_and(Candidates::should_relay_first);
@@ -1844,8 +1997,10 @@ impl Client {
                     signed_id_pk.clone(),
                     key.to_owned(),
                 );
-                // Allow a crisp 1.2s fast-direct window before falling through to relay-first
-                // while letting the background birthday punch finish and hot-switch seamlessly.
+                // Allow a crisp 1.2s fast-direct window before falling through to relay-first.
+                // DEFAULT_CONN keeps the background punch alive for seamless hot-upgrade;
+                // secondary sessions (file transfer / terminal) cancel it on drop to avoid
+                // holding extra UDP sockets while immediately switching to relay.
                 match hbb_common::tokio::time::timeout(Duration::from_millis(1200), bg.wait()).await
                 {
                     Ok(Some(upgrade)) => {
@@ -1869,10 +2024,17 @@ impl Client {
                         log::debug!("Background IPv4 direct upgrade exited within fast window");
                     }
                     Err(_) => {
-                        log::info!(
-                            "Fast direct window elapsed (1.2s) for irregular NAT; switching to relay-first while background IPv4 punch continues"
-                        );
-                        interface.get_lch().write().unwrap().bg_direct_upgrade = Some(bg);
+                        if conn_type == ConnType::DEFAULT_CONN {
+                            log::info!(
+                                "Fast direct window elapsed (1.2s) for irregular NAT; switching to relay-first while background IPv4 punch continues"
+                            );
+                            interface.get_lch().write().unwrap().bg_direct_upgrade = Some(bg);
+                        } else {
+                            log::info!(
+                                "Fast direct window elapsed (1.2s) for {conn_type:?}; cancelling direct punch and switching to relay"
+                            );
+                            drop(bg);
+                        }
                     }
                 }
                 if let Some(stop) = webrtc_bridge_stop {
@@ -1918,7 +2080,7 @@ impl Client {
             is_local && lan_udp_port > 0 && lan_udp_enabled() && !interface.is_force_relay();
         let allow_tcp = allow_tcp_punch
             || (is_local
-                && !lan_udp_enabled()
+                && (!lan_udp_enabled() || lan_udp_port == 0)
                 && webrtc_guard.is_none()
                 && udp_socket_v6.is_none());
         if allow_lan_udp {
@@ -2004,11 +2166,20 @@ impl Client {
                 .boxed(),
             );
         }
+        let effective_relay_delay = if secondary_relayed_hint {
+            Self::relay_fallback_delay_ms().min(SECONDARY_RELAY_HINT_DIRECT_CAP_MS)
+        } else {
+            Self::relay_fallback_delay_ms()
+        };
         let (webrtc_timeout, relay_hold_window) = Self::aligned_webrtc_race_timeout(
             direct_timeout,
-            Self::relay_fallback_delay_ms(),
+            effective_relay_delay,
             !relay_server.is_empty(),
-            Self::direct_race_cap_ms(),
+            if secondary_relayed_hint {
+                SECONDARY_RELAY_HINT_DIRECT_CAP_MS
+            } else {
+                Self::direct_race_cap_ms()
+            },
         );
         // Race a clone of the offerer; the guard retains its own clone so a losing/cancelled race
         // still closes the pc (select_ok drops the future's clone without closing).
