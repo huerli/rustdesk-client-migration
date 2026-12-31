@@ -36,7 +36,8 @@ String _headline(AndroidUpdateController u) => switch (u.stage) {
         translate('Could not open system settings'),
     };
 
-String _details(AndroidUpdateController u) => switch (u.stage) {
+String _details(AndroidUpdateController u) {
+  final base = switch (u.stage) {
       UpdateStage.checking ||
       UpdateStage.current ||
       UpdateStage.unavailable =>
@@ -74,6 +75,11 @@ String _details(AndroidUpdateController u) => switch (u.stage) {
           'Allow installs from this app in Android settings, then retry.'),
       _ => '',
     };
+  if (_error(u.stage) && u.detail.isNotEmpty) {
+    return base.isEmpty ? u.detail : '$base\n${u.detail}';
+  }
+  return base;
+}
 
 bool _error(UpdateStage stage) => const {
       UpdateStage.checkError,

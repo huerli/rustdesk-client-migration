@@ -57,7 +57,11 @@ internal class AppUpdate(activity: MainActivity) {
         !it.isFinishing && !it.isDestroyed && it.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
     } == true
 
-    private fun state(status: String) = JSONObject().put("status", status)
+    private fun state(status: String, detail: String? = null): JSONObject {
+        val obj = JSONObject().put("status", status)
+        if (!detail.isNullOrBlank()) obj.put("detail", detail.take(160))
+        return obj
+    }
 
     fun handle(call: MethodCall, result: MethodChannel.Result): Boolean {
         if (!call.method.startsWith("app_update_")) return false
@@ -153,10 +157,14 @@ internal class AppUpdate(activity: MainActivity) {
                             val apk = UpdatePackage(app, root)
                             val file = try {
                                 apk.inspect(info)
+                            } catch (e: PackageCheckException) {
+                                Log.w(TAG, "Rejected APK: ${e.reason}", e)
+                                prune(null)
+                                throw InvalidPackage(e.reason)
                             } catch (e: Exception) {
                                 Log.w(TAG, "Rejected APK", e)
                                 prune(null)
-                                throw InvalidPackage()
+                                throw InvalidPackage(e.javaClass.simpleName)
                             }
                             if (!cancelled && action == "install") staged = apk.stage(file) { cancelled }
                             info.remove("installer_path")
@@ -164,11 +172,11 @@ internal class AppUpdate(activity: MainActivity) {
                     }
                     info
                 }
-            } catch (_: InvalidPackage) {
-                state("invalid")
+            } catch (e: InvalidPackage) {
+                state("invalid", e.reason)
             } catch (e: Exception) {
                 Log.w(TAG, "Update operation failed", e)
-                state(if (action == "install") "install_error" else "error")
+                state(if (action == "install") "install_error" else "error", e.javaClass.simpleName)
             }
             if (cancelled) {
                 if (action == "download") runCatching { prune(null) }.onFailure {
@@ -186,7 +194,7 @@ internal class AppUpdate(activity: MainActivity) {
         }
     }
 
-    private class InvalidPackage : Exception()
+    private class InvalidPackage(val reason: String) : Exception(reason)
 
     private fun commit() {
         if (!inForeground()) return abort("cancelled")
@@ -210,7 +218,9 @@ internal class AppUpdate(activity: MainActivity) {
     @Suppress("DEPRECATION")
     private fun installationResult(intent: Intent) {
         if (sessionId < 0 || intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1) != sessionId) return
-        when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
+        val installStatus = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+        val statusMsg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)?.trim()
+        when (installStatus) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 val confirmation = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
                     ?: return abort("install_error")
@@ -226,8 +236,16 @@ internal class AppUpdate(activity: MainActivity) {
             PackageInstaller.STATUS_SUCCESS -> finish("installed")
             PackageInstaller.STATUS_FAILURE_ABORTED -> finish("cancelled")
             PackageInstaller.STATUS_FAILURE_INVALID,
-            PackageInstaller.STATUS_FAILURE_CONFLICT -> finish("invalid")
-            else -> finish("install_error")
+            PackageInstaller.STATUS_FAILURE_CONFLICT -> {
+                val detail = listOfNotNull("installer:$installStatus", statusMsg?.takeIf { it.isNotEmpty() }).joinToString(" ")
+                Log.w(TAG, "PackageInstaller rejected APK: $detail")
+                finish(state("invalid", detail))
+            }
+            else -> {
+                val detail = listOfNotNull("installer:$installStatus", statusMsg?.takeIf { it.isNotEmpty() }).joinToString(" ")
+                Log.w(TAG, "PackageInstaller failed: $detail")
+                finish(state("install_error", detail))
+            }
         }
     }
 

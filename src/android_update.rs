@@ -67,8 +67,11 @@ pub extern "system" fn Java_ffi_FFI_updateApp(
         };
         if status != "cancelled" {
             log::warn!("Android app update: {err}");
+            let detail: String = err.chars().take(160).collect();
+            json!({ "status": status, "detail": detail })
+        } else {
+            json!({ "status": status })
         }
-        json!({ "status": status })
     });
     match env.new_string(result.to_string()) {
         Ok(reply) => reply.into_raw(),

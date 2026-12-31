@@ -48,6 +48,7 @@ class AndroidUpdateController extends ChangeNotifier {
   String latest = '';
   String arch = '';
   String notes = '';
+  String detail = '';
   int received = 0;
   int total = 0;
 
@@ -125,6 +126,7 @@ class AndroidUpdateController extends ChangeNotifier {
         _requesting) return;
     _observed = !automatic;
     _dismissed = false;
+    detail = '';
     _show(UpdateStage.checking);
     final data = await _call('check');
     if (_cancelling || data['status'] == 'cancelled') {
@@ -137,6 +139,7 @@ class AndroidUpdateController extends ChangeNotifier {
     final size = data['size'];
     total = size is int && size > 0 ? size : 0;
     notes = (data['notes'] as String? ?? '').trim();
+    detail = (data['detail'] as String? ?? '').trim();
     switch (data['status']) {
       case 'available':
         _show(UpdateStage.available);
@@ -174,6 +177,7 @@ class AndroidUpdateController extends ChangeNotifier {
           UpdateStage.invalid,
         }.contains(stage)) return;
     received = 0;
+    detail = '';
     _dismissed = false;
     _show(UpdateStage.downloading);
     platformFFI.registerEventHandler(_progress, _progress, (event) async {
@@ -199,6 +203,7 @@ class AndroidUpdateController extends ChangeNotifier {
       _show(UpdateStage.available);
       return;
     }
+    detail = (data['detail'] as String? ?? '').trim();
     switch (data['status']) {
       case 'ready':
         total = (data['size'] as num?)?.toInt() ?? total;
@@ -227,8 +232,10 @@ class AndroidUpdateController extends ChangeNotifier {
           UpdateStage.denied,
           UpdateStage.permissionError,
         }.contains(stage)) return;
+    detail = '';
     _show(UpdateStage.installing);
     final data = await _call('install', latest);
+    detail = (data['detail'] as String? ?? '').trim();
     if (data['status'] == 'permission') allowed = false;
     _show(const {
           'installed': UpdateStage.installed,
