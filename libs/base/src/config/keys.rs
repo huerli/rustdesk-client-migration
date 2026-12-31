@@ -155,6 +155,7 @@ pub const OPTION_ENABLE_TCP_PUNCH: &str = "enable-tcp-punch";
 pub const OPTION_ENABLE_TUN_BYPASS: &str = "enable-tun-bypass";
 pub const OPTION_ENABLE_UDP_PUNCH: &str = "enable-udp-punch";
 pub const OPTION_ENABLE_IPV4_SYM_PUNCH: &str = "enable-ipv4-sym-punch";
+pub const OPTION_ALLOW_FIREWALL_FRIENDLY_PUNCH: &str = "allow-firewall-friendly-punch";
 pub const OPTION_ENABLE_IPV6_PUNCH: &str = "enable-ipv6-punch";
 pub const OPTION_ENABLE_PORT_FORWARD_MUX: &str = "enable-port-forward-mux";
 pub const OPTION_ENABLE_WEBRTC: &str = "enable-webrtc";
@@ -369,6 +370,7 @@ pub const KEYS_SETTINGS: &[&str] = &[
     OPTION_ALLOW_KCP_CC,
     OPTION_ALLOW_WEBRTC_CC,
     OPTION_ALLOW_DRM_CAPTURE,
+    OPTION_ALLOW_FIREWALL_FRIENDLY_PUNCH,
 ];
 
 // BUILDIN_SETTINGS

@@ -37,7 +37,7 @@ use crate::{
     check_port,
     common::{
         bind_multiport_udp_sockets, endpoint_punch_ports, endpoint_with_lan_udp_port, ipv4_punch,
-        multiport_punch_config, punch_candidate_sockets, punch_candidates_enabled,
+        multiport_punch_config, punch_candidate_sockets_for_offer, punch_candidates_enabled,
         punch_udp_multiport, MultiportPunchConfig,
     },
     server::{check_zombie, new as new_server, ConnectionMeta, ServerPtr},
@@ -1430,13 +1430,17 @@ impl RendezvousMediator {
             if !controller_punch_ports.is_empty() {
                 if let Ok((probe, server_addr)) = new_direct_udp_for(&self.host).await {
                     if let Some(local) = probe.local_addr().ok().filter(|addr| addr.is_ipv4()) {
-                        if let Ok(sockets) =
-                            bind_multiport_udp_sockets(punch_candidate_sockets(), local).await
+                        if let Ok(sockets) = bind_multiport_udp_sockets(
+                            punch_candidate_sockets_for_offer(Some(&ph.webrtc_sdp_offer)),
+                            local,
+                        )
+                        .await
                         {
                             let (sockets, ports) = ipv4_punch::Candidates::gather(
                                 sockets,
                                 server_addr,
                                 Some(&ph.webrtc_sdp_offer),
+                                Some(peer_addr.ip()),
                             )
                             .await;
                             if !ports.is_empty() {

@@ -1422,6 +1422,18 @@ pub fn get_ipv4_sym_punch_enabled() -> bool {
     )
 }
 
+pub fn get_firewall_friendly_punch_enabled() -> bool {
+    if let Some(v) = env_value::<u8>("RUSTDESK_FIREWALL_FRIENDLY_PUNCH") {
+        return v != 0;
+    }
+    if Config::get_option(keys::OPTION_ALLOW_FIREWALL_FRIENDLY_PUNCH) == "Y"
+        || get_local_option(keys::OPTION_ALLOW_FIREWALL_FRIENDLY_PUNCH) == "Y"
+    {
+        return true;
+    }
+    !get_ipv4_sym_punch_enabled()
+}
+
 pub fn get_ipv6_punch_enabled() -> bool {
     config::option2bool(
         keys::OPTION_ENABLE_IPV6_PUNCH,
@@ -3063,6 +3075,7 @@ struct MultiportPunchCounters {
     probes_sent: AtomicU32,
     probes_seen: AtomicU32,
     recv_errors: AtomicU32,
+    hard_rejects: AtomicU32,
     any_reply: AtomicBool,
 }
 
@@ -3078,6 +3091,109 @@ fn env_value<T: std::str::FromStr>(key: &str) -> Option<T> {
     std::env::var(key).ok()?.parse().ok()
 }
 
+pub(crate) fn is_public_ipv4(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            let o = v4.octets();
+            let is_cgnat = o[0] == 100 && (o[1] & 0xc0) == 64;
+            let is_fake_ip = o[0] == 198 && (o[1] & 0xfe) == 18;
+            !v4.is_private()
+                && !v4.is_loopback()
+                && !v4.is_link_local()
+                && !v4.is_broadcast()
+                && !v4.is_documentation()
+                && !v4.is_multicast()
+                && !v4.is_unspecified()
+                && !is_cgnat
+                && !is_fake_ip
+        }
+        std::net::IpAddr::V6(_) => false,
+    }
+}
+
+pub(crate) fn punch_preopen_ttl() -> Option<u32> {
+    match env_value::<u32>("RUSTDESK_PUNCH_PREOPEN_TTL") {
+        Some(0) => None,
+        // Never use TTL=1 so local routers do not flag traceroute anomalies.
+        Some(v) => Some(v.clamp(2, 8)),
+        None => Some(3),
+    }
+}
+
+pub(crate) fn is_hard_firewall_error(err: &std::io::Error) -> bool {
+    if err.kind() == std::io::ErrorKind::PermissionDenied {
+        return true;
+    }
+    #[cfg(unix)]
+    if let Some(code) = err.raw_os_error() {
+        use hbb_common::libc;
+        return matches!(
+            code,
+            libc::EACCES | libc::EPERM | libc::EHOSTUNREACH | libc::ENETUNREACH
+        );
+    }
+    #[cfg(windows)]
+    if let Some(code) = err.raw_os_error() {
+        // WSAEACCES (10013), WSAENETUNREACH (10051), WSAEHOSTUNREACH (10065)
+        return matches!(code, 10013 | 10051 | 10065);
+    }
+    false
+}
+
+struct TtlRestoreGuard<'a> {
+    socket: &'a UdpSocket,
+    orig_ttl: u32,
+}
+
+impl Drop for TtlRestoreGuard<'_> {
+    fn drop(&mut self) {
+        if let Err(err) = self.socket.set_ttl(self.orig_ttl) {
+            log::warn!("Failed to restore UDP socket TTL to {}: {err}", self.orig_ttl);
+            let _ = self.socket.set_ttl(64);
+        }
+    }
+}
+
+/// Open local NAT/stateful-firewall mappings with a short-TTL datagram that expires in transit
+/// before reaching a cross-WAN peer's perimeter IPS. RAII guarantees TTL restoration even if
+/// the send future is cancelled mid-await.
+pub(crate) async fn send_low_ttl_preopen(
+    socket: &UdpSocket,
+    addr: SocketAddr,
+    data: &[u8],
+) -> bool {
+    if !is_public_ipv4(addr.ip()) {
+        return false;
+    }
+    let Some(preopen_ttl) = punch_preopen_ttl() else {
+        return false;
+    };
+    let orig_ttl = socket.ttl().unwrap_or(64).clamp(32, 255);
+    if socket.set_ttl(preopen_ttl).is_err() {
+        return false;
+    }
+    let _guard = TtlRestoreGuard { socket, orig_ttl };
+    socket.send_to(data, addr).await.is_ok()
+}
+
+async fn send_connected_low_ttl_preopen(socket: &UdpSocket, data: &[u8]) -> bool {
+    let Ok(peer) = socket.peer_addr() else {
+        return false;
+    };
+    if !is_public_ipv4(peer.ip()) {
+        return false;
+    }
+    let Some(preopen_ttl) = punch_preopen_ttl() else {
+        return false;
+    };
+    let orig_ttl = socket.ttl().unwrap_or(64).clamp(32, 255);
+    if socket.set_ttl(preopen_ttl).is_err() {
+        return false;
+    }
+    let _guard = TtlRestoreGuard { socket, orig_ttl };
+    socket.send(data).await.is_ok()
+}
+
 /// Port spraying is opt-out so existing installations pick it up after an upgrade. The
 /// environment switches are deliberately not UI options: they are escape hatches for constrained
 /// networks and for measuring packet pressure while this transport is still experimental.
@@ -3086,6 +3202,9 @@ pub fn multiport_punch_config(peer: SocketAddr) -> Option<MultiportPunchConfig> 
         .map(|value| value != 0)
         .unwrap_or(true);
     if !enabled || !peer.is_ipv4() || peer.port() == 0 || peer.ip().is_loopback() {
+        return None;
+    }
+    if get_firewall_friendly_punch_enabled() || ipv4_punch::is_peer_firewall_cooldown(peer.ip()) {
         return None;
     }
     let socket_count = env_value::<usize>("RUSTDESK_MULTIPORT_PUNCH_SOCKETS")
@@ -3221,6 +3340,7 @@ pub fn expand_punch_targets(
 /// answer, which already cross the rendezvous server end to end and are ignored field-by-field by
 /// older peers, so the legacy punch gains a candidate list without a protocol change.
 const PUNCH_PORTS_KEY: &str = "punch_ports";
+const FIREWALL_FRIENDLY_KEY: &str = "rdp_ff";
 const LAN_UDP_PORT_KEY: &str = "lan_udp_port";
 const LAN_UDP_PREFIX: &str = "lan-udp://";
 
@@ -3232,21 +3352,32 @@ pub fn punch_candidates_enabled() -> bool {
 }
 
 pub fn punch_candidate_sockets() -> usize {
-    env_value::<usize>("RUSTDESK_PUNCH_CANDIDATE_SOCKETS")
-        .unwrap_or(16)
-        .clamp(2, 32)
+    punch_candidate_sockets_for_offer(None)
+}
+
+pub fn punch_candidate_sockets_for_offer(offer: Option<&str>) -> usize {
+    if let Some(explicit) = env_value::<usize>("RUSTDESK_PUNCH_CANDIDATE_SOCKETS") {
+        return explicit.clamp(2, 32);
+    }
+    if get_firewall_friendly_punch_enabled()
+        || offer.is_some_and(is_firewall_friendly_endpoint)
+    {
+        return 4;
+    }
+    16
 }
 
 /// Add this side's punch ports to a `webrtc://` endpoint envelope. Returns `None` when the
 /// endpoint is not the envelope format this code writes, so callers keep the original.
 pub fn endpoint_with_punch_ports(endpoint: &str, ports: &[u16]) -> Option<String> {
-    endpoint_with_punch_data(endpoint, ports, None)
+    endpoint_with_punch_data(endpoint, ports, None, false)
 }
 
 fn endpoint_with_punch_data(
     endpoint: &str,
     ports: &[u16],
     extension: Option<(&str, String)>,
+    firewall_friendly: bool,
 ) -> Option<String> {
     let encoded = endpoint.strip_prefix("webrtc://")?;
     #[allow(deprecated)]
@@ -3255,6 +3386,11 @@ fn endpoint_with_punch_data(
     let object = value.as_object_mut()?;
     if let Some((key, profile)) = extension {
         object.insert(key.to_owned(), profile.into());
+    }
+    if firewall_friendly {
+        object.insert(FIREWALL_FRIENDLY_KEY.to_owned(), serde_json::Value::from(1u8));
+    } else {
+        object.remove(FIREWALL_FRIENDLY_KEY);
     }
     if ports.is_empty() {
         object.remove(PUNCH_PORTS_KEY);
@@ -3271,6 +3407,23 @@ fn endpoint_with_punch_data(
     #[allow(deprecated)]
     let encoded = base64::encode(serde_json::to_vec(&value).ok()?);
     Some(format!("webrtc://{encoded}"))
+}
+
+pub(crate) fn is_firewall_friendly_endpoint(endpoint: &str) -> bool {
+    let Some(encoded) = endpoint.strip_prefix("webrtc://") else {
+        return false;
+    };
+    #[allow(deprecated)]
+    let Ok(decoded) = base64::decode(encoded) else {
+        return false;
+    };
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&decoded) else {
+        return false;
+    };
+    value
+        .get(FIREWALL_FRIENDLY_KEY)
+        .and_then(|v| v.as_bool().or_else(|| v.as_u64().map(|n| n != 0)))
+        .unwrap_or(false)
 }
 
 /// The peer's punch ports from its endpoint envelope; empty when absent or malformed.
@@ -3370,9 +3523,22 @@ pub async fn gather_udp_punch_ports(
     };
     let mut pending = FuturesUnordered::new();
     let mut deadline = Instant::now() + Duration::from_millis(ms_timeout);
+    // Stagger outbound NAT probes gently so local firewalls do not see an instantaneous burst of
+    // new UDP sessions while still fitting comfortably inside the parallel STUN/UPnP gather budget.
+    let stagger_ms: u64 = if sockets.len() <= 1 || server.ip().is_loopback() {
+        0
+    } else if get_firewall_friendly_punch_enabled() || sockets.len() <= 4 {
+        25
+    } else {
+        8
+    };
     for (index, socket) in sockets.iter().enumerate() {
         let data = &data;
+        let delay_ms = stagger_ms.saturating_mul(index as u64);
         pending.push(async move {
+            if delay_ms > 0 {
+                tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+            }
             socket.send_to(data, server).await.ok()?;
             let mut buf = [0u8; 1500];
             loop {
@@ -3479,6 +3645,7 @@ fn punch_port_candidates(base: u16, radius: u16) -> Vec<u16> {
     ports
 }
 
+#[allow(dead_code)]
 async fn punch_udp_multiport_socket(
     socket: Arc<UdpSocket>,
     peer_ip: std::net::IpAddr,
@@ -3488,6 +3655,24 @@ async fn punch_udp_multiport_socket(
     limits: MultiportPunchLimits,
     tid: u64,
     counters: Arc<MultiportPunchCounters>,
+) -> ResultType<MultiportPunchWinner> {
+    punch_udp_multiport_socket_with_mode(
+        socket, peer_ip, targets, listen, max_time, limits, tid, counters, false, false,
+    )
+    .await
+}
+
+async fn punch_udp_multiport_socket_with_mode(
+    socket: Arc<UdpSocket>,
+    peer_ip: std::net::IpAddr,
+    targets: Arc<Vec<SocketAddr>>,
+    listen: bool,
+    max_time: Duration,
+    limits: MultiportPunchLimits,
+    tid: u64,
+    counters: Arc<MultiportPunchCounters>,
+    firewall_friendly: bool,
+    preopen_first: bool,
 ) -> ResultType<MultiportPunchWinner> {
     if targets.is_empty() {
         bail!("multiport punch has no target ports");
@@ -3499,9 +3684,23 @@ async fn punch_udp_multiport_socket(
     let deadline = start + max_time;
     let early_abort_deadline = start + limits.early_abort_after.min(max_time);
     let mut early_abort_pending = early_abort_deadline < deadline;
+    let hard_reject_limit = if firewall_friendly { 2 } else { 3 };
+    let preopened = if preopen_first {
+        send_low_ttl_preopen(&socket, targets[0], &probe).await
+    } else {
+        false
+    };
     // Stagger source sockets across 80ms so the peer and local NAT see paced traffic instead of a burst.
-    let mut next_probe = start + Duration::from_millis((local_port as u64 % 80) + 1);
-    let mut target_index = local_port as usize % targets.len();
+    let mut next_probe = if preopened {
+        start + Duration::from_millis(if listen { 55 } else { 30 })
+    } else {
+        start + Duration::from_millis((local_port as u64 % 80) + 1)
+    };
+    let mut target_index = if preopen_first {
+        0
+    } else {
+        local_port as usize % targets.len()
+    };
     let mut round = 0u32;
     let mut return_probes = 0;
     let mut acked = false;
@@ -3531,9 +3730,13 @@ async fn punch_udp_multiport_socket(
             _ = tokio::time::sleep_until(next_probe), if !budget_exhausted => {
                 // Keep full coverage on the first pass. If no socket heard back, leave
                 // headroom for ICE on a congested uplink instead of repeating the burst.
-                let quiet = round as usize * 2 >= targets.len()
+                let quiet = round as usize * (if firewall_friendly { 1 } else { 2 }) >= targets.len()
                     && !counters.any_reply.load(Ordering::Relaxed);
-                let batch = if quiet { 1 } else { 2.min(targets.len()) };
+                let batch = if firewall_friendly || quiet {
+                    1
+                } else {
+                    2.min(targets.len())
+                };
                 for _ in 0..batch {
                     if !try_reserve_probe(&counters.probes_sent, limits.max_total_probes) {
                         budget_exhausted = true;
@@ -3541,22 +3744,45 @@ async fn punch_udp_multiport_socket(
                     }
                     let target = targets[target_index % targets.len()];
                     target_index = target_index.wrapping_add(1);
-                    let _ = socket.send_to(&probe, target).await;
+                    if let Err(err) = socket.send_to(&probe, target).await {
+                        if is_hard_firewall_error(&err) {
+                            let rejects = counters.hard_rejects.fetch_add(1, Ordering::Relaxed) + 1;
+                            if !counters.any_reply.load(Ordering::Relaxed)
+                                && rejects >= hard_reject_limit
+                            {
+                                bail!("multiport UDP punch aborted due to firewall rejection: {err}");
+                            }
+                        }
+                    }
                 }
                 round = round.saturating_add(1);
-                let interval = match round {
-                    _ if quiet => 350,
-                    0..=3 => 60,
-                    4..=9 => 120,
-                    10..=17 => 220,
-                    _ => 350,
+                let interval = if firewall_friendly {
+                    if quiet { 250 } else { 110 }
+                } else {
+                    match round {
+                        _ if quiet => 350,
+                        0..=3 => 60,
+                        4..=9 => 120,
+                        10..=17 => 220,
+                        _ => 350,
+                    }
                 };
                 next_probe = Instant::now() + Duration::from_millis(interval);
             }
             res = socket.recv_from(&mut data) => {
                 match res {
-                    Err(_) => {
-                        counters.recv_errors.fetch_add(1, Ordering::Relaxed);
+                    Err(err) => {
+                        let errs = counters.recv_errors.fetch_add(1, Ordering::Relaxed) + 1;
+                        let rejects = if is_hard_firewall_error(&err) {
+                            counters.hard_rejects.fetch_add(1, Ordering::Relaxed) + 1
+                        } else {
+                            counters.hard_rejects.load(Ordering::Relaxed)
+                        };
+                        if !counters.any_reply.load(Ordering::Relaxed)
+                            && (rejects >= hard_reject_limit || errs >= 24)
+                        {
+                            bail!("multiport UDP punch aborted due to firewall rejection: {err}");
+                        }
                         hbb_common::sleep(0.01).await;
                     }
                     Ok((n, source)) => {
@@ -3633,11 +3859,11 @@ pub async fn punch_udp_multiport(
     };
     let counters = Arc::new(MultiportPunchCounters::default());
     let mut futures = Vec::with_capacity(sockets.len());
-    for socket in sockets.into_iter() {
+    for (idx, socket) in sockets.into_iter().enumerate() {
         let tid =
             ((hbb_common::time_based_rand() as u64) << 32) | hbb_common::time_based_rand() as u64;
         futures.push(
-            punch_udp_multiport_socket(
+            punch_udp_multiport_socket_with_mode(
                 socket,
                 peer_base.ip(),
                 targets.clone(),
@@ -3646,17 +3872,43 @@ pub async fn punch_udp_multiport(
                 limits,
                 tid,
                 counters.clone(),
+                false,
+                idx == 0,
             )
             .boxed(),
         );
     }
-    let ((socket, peer, init), _) = select_ok(futures).await.map_err(|err| anyhow!("{err}"))?;
-    let stats = MultiportPunchStats {
-        probes_sent: counters.probes_sent.load(Ordering::Relaxed),
-        probes_seen: counters.probes_seen.load(Ordering::Relaxed),
-        recv_errors: counters.recv_errors.load(Ordering::Relaxed),
-    };
-    Ok((socket, peer, init, stats))
+    match select_ok(futures).await {
+        Ok(((socket, peer, init), _)) => {
+            if is_public_ipv4(peer_base.ip()) {
+                ipv4_punch::record_peer_firewall_result(peer_base.ip(), true, false, false);
+            }
+            let stats = MultiportPunchStats {
+                probes_sent: counters.probes_sent.load(Ordering::Relaxed),
+                probes_seen: counters.probes_seen.load(Ordering::Relaxed),
+                recv_errors: counters.recv_errors.load(Ordering::Relaxed),
+            };
+            Ok((socket, peer, init, stats))
+        }
+        Err(err) => {
+            if is_public_ipv4(peer_base.ip()) {
+                let any_reply = counters.any_reply.load(Ordering::Relaxed);
+                let hard_reject = !any_reply
+                    && (counters.hard_rejects.load(Ordering::Relaxed) >= 3
+                        || counters.recv_errors.load(Ordering::Relaxed) >= 24);
+                let silent_multiport = !any_reply
+                    && counters.probes_sent.load(Ordering::Relaxed) >= 12
+                    && targets.len() >= 4;
+                ipv4_punch::record_peer_firewall_result(
+                    peer_base.ip(),
+                    false,
+                    hard_reject,
+                    silent_multiport,
+                );
+            }
+            Err(anyhow!("{err}"))
+        }
+    }
 }
 
 /// Multi-candidate punch: the same per-socket probe/ack race as the multiport sweep, but every
@@ -3664,8 +3916,8 @@ pub async fn punch_udp_multiport(
 /// Ports come from the peer's endpoint envelope, so this is both smaller (a probe per pair) and
 /// deterministic where the sweep is a guess.
 pub async fn punch_udp_candidates(
-    sockets: Vec<Arc<UdpSocket>>,
-    targets: Vec<SocketAddr>,
+    mut sockets: Vec<Arc<UdpSocket>>,
+    mut targets: Vec<SocketAddr>,
     listen: bool,
     max_time: Duration,
 ) -> ResultType<(
@@ -3686,18 +3938,38 @@ pub async fn punch_udp_candidates(
         bail!("candidate punch targets must share one peer address");
     }
     let peer_ip = first.ip();
+    let firewall_friendly = is_public_ipv4(peer_ip)
+        && (get_firewall_friendly_punch_enabled() || ipv4_punch::is_peer_firewall_cooldown(peer_ip));
+    if firewall_friendly {
+        sockets.truncate(4);
+        targets.truncate(8);
+    }
+    let target_count = targets.len();
     let targets = Arc::new(targets);
     let limits = MultiportPunchLimits {
-        max_total_probes: multiport_punch_max_probes(1200),
-        early_abort_after: punch_early_abort_duration(if listen { 4500 } else { 2500 }, max_time),
+        max_total_probes: if firewall_friendly {
+            multiport_punch_max_probes(36).min(48)
+        } else {
+            multiport_punch_max_probes(1200)
+        },
+        early_abort_after: punch_early_abort_duration(
+            if firewall_friendly {
+                if listen { 3500 } else { 2200 }
+            } else if listen {
+                4500
+            } else {
+                2500
+            },
+            max_time,
+        ),
     };
     let counters = Arc::new(MultiportPunchCounters::default());
     let mut futures = Vec::with_capacity(sockets.len());
-    for socket in sockets.into_iter() {
+    for (idx, socket) in sockets.into_iter().enumerate() {
         let tid =
             ((hbb_common::time_based_rand() as u64) << 32) | hbb_common::time_based_rand() as u64;
         futures.push(
-            punch_udp_multiport_socket(
+            punch_udp_multiport_socket_with_mode(
                 socket,
                 peer_ip,
                 targets.clone(),
@@ -3706,17 +3978,45 @@ pub async fn punch_udp_candidates(
                 limits,
                 tid,
                 counters.clone(),
+                firewall_friendly,
+                idx == 0,
             )
             .boxed(),
         );
     }
-    let ((socket, peer, init), _) = select_ok(futures).await.map_err(|err| anyhow!("{err}"))?;
-    let stats = MultiportPunchStats {
-        probes_sent: counters.probes_sent.load(Ordering::Relaxed),
-        probes_seen: counters.probes_seen.load(Ordering::Relaxed),
-        recv_errors: counters.recv_errors.load(Ordering::Relaxed),
-    };
-    Ok((socket, peer, init, stats))
+    match select_ok(futures).await {
+        Ok(((socket, peer, init), _)) => {
+            if is_public_ipv4(peer_ip) {
+                ipv4_punch::record_peer_firewall_result(peer_ip, true, false, false);
+            }
+            let stats = MultiportPunchStats {
+                probes_sent: counters.probes_sent.load(Ordering::Relaxed),
+                probes_seen: counters.probes_seen.load(Ordering::Relaxed),
+                recv_errors: counters.recv_errors.load(Ordering::Relaxed),
+            };
+            Ok((socket, peer, init, stats))
+        }
+        Err(err) => {
+            if is_public_ipv4(peer_ip) {
+                let any_reply = counters.any_reply.load(Ordering::Relaxed);
+                let hard_limit = if firewall_friendly { 2 } else { 3 };
+                let hard_reject = !any_reply
+                    && (counters.hard_rejects.load(Ordering::Relaxed) >= hard_limit
+                        || counters.recv_errors.load(Ordering::Relaxed) >= 24);
+                let silent_multiport = !firewall_friendly
+                    && !any_reply
+                    && counters.probes_sent.load(Ordering::Relaxed) >= 12
+                    && target_count >= 4;
+                ipv4_punch::record_peer_firewall_result(
+                    peer_ip,
+                    false,
+                    hard_reject,
+                    silent_multiport,
+                );
+            }
+            Err(anyhow!("{err}"))
+        }
+    }
 }
 
 /// Punch until one of our own probes is acknowledged. Both ends run this identically - each
@@ -3745,8 +4045,9 @@ pub async fn punch_udp(
     // `connect` does not flush the receive queue, so the NAT test's extra replies are still in it.
     while socket.try_recv(&mut data).is_ok() {}
 
-    let mut retry_interval = Duration::from_millis(20);
-    const MAX_INTERVAL: Duration = Duration::from_millis(200);
+    let firewall_friendly = get_firewall_friendly_punch_enabled();
+    let mut retry_interval = Duration::from_millis(if firewall_friendly { 80 } else { 20 });
+    let max_interval = Duration::from_millis(if firewall_friendly { 300 } else { 200 });
     // Both ends start within one rendezvous round trip of each other and the acknowledgement is
     // one peer round trip, so a pair that has not answered in this long is not going to. The old
     // 20s came from having no way to tell "not yet" from "never".
@@ -3755,15 +4056,24 @@ pub async fn punch_udp(
     let mut probes_seen = 0u32;
     let mut acked = false;
     let mut recv_errors = 0u32;
-    socket.send(&probe).await.ok();
-    probes_sent += 1;
+    let preopened = if listen || firewall_friendly {
+        send_connected_low_ttl_preopen(&socket, &probe).await
+    } else {
+        false
+    };
     let tm = Instant::now();
     // Absolute instants, not relative sleeps: `select!` rebuilds every arm each iteration, so a
     // peer that keeps the receive side ready restarts a relative timer before it can fire. That
     // both defeats MAX_TIME and starves the retransmit, and the peer decides the rate - an
     // old-build peer's empty datagrams match no arm below and loop without even a pause.
     let deadline = tm + MAX_TIME;
-    let mut next_probe = tm + retry_interval;
+    let mut next_probe = if preopened {
+        tm + Duration::from_millis(if listen { 50 } else { 25 })
+    } else {
+        socket.send(&probe).await.ok();
+        probes_sent += 1;
+        tm + retry_interval
+    };
 
     loop {
         tokio::select! {
@@ -3773,7 +4083,7 @@ pub async fn punch_udp(
             _ = tokio::time::sleep_until(next_probe) => {
                 socket.send(&probe).await.ok();
                 probes_sent += 1;
-                retry_interval = std::cmp::min(retry_interval.mul_f64(1.5), MAX_INTERVAL);
+                retry_interval = std::cmp::min(retry_interval.mul_f64(1.5), max_interval);
                 next_probe = Instant::now() + retry_interval;
             }
             res = socket.recv(&mut data) => match res {

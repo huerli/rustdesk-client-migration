@@ -1308,7 +1308,8 @@ impl Client {
                             .ok()
                             .and_then(|addrs| addrs.into_iter().find(|addr| addr.is_ipv4()));
                         if let Some(server) = server {
-                            let (sockets, ports) = Candidates::gather(sockets, server, None).await;
+                            let (sockets, ports) =
+                                Candidates::gather(sockets, server, None, None).await;
                             if !ports.is_empty() {
                                 log::debug!("advertising {} UDP punch candidates", ports.len());
                                 interface.connection_log(&format!(

@@ -21,18 +21,22 @@ use hbb_common::{
 };
 use kcp_sys::packet_def::{KcpPacket, KcpPacketHeader};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     net::{IpAddr, Ipv4Addr, SocketAddr},
     sync::{Arc, Mutex},
 };
 
 const FIELD: &str = "rdp1";
 const MAX_SOCKETS: usize = 32;
+const FIREWALL_MAX_SOCKETS: usize = 4;
+const FIREWALL_MAX_PORTS: usize = 8;
+const FIREWALL_MAX_PROBES: u32 = 36;
 const DEFAULT_BIRTHDAY_SOCKETS: usize = 192;
 const MAX_BIRTHDAY_SOCKETS: usize = 256;
 const PROBE_MS: u64 = 950;
 const BREAKER_MAX_ENTRIES: usize = 64;
 const BREAKER_FAILURE_THRESHOLD: u8 = 2;
+const FW_BREAKER_FAILURE_THRESHOLD: u8 = 2;
 const BREAKER_COOLDOWN_SECS: u64 = 600;
 const STUN_MAGIC_COOKIE: [u8; 4] = [0x21, 0x12, 0xA4, 0x42];
 const EXTRA_STUN_SERVERS: [&str; 3] = [
@@ -43,8 +47,10 @@ const EXTRA_STUN_SERVERS: [&str; 3] = [
 
 #[derive(Clone, Copy)]
 struct BreakerEntry {
-    failures: u8,
-    cooldown_until: Option<Instant>,
+    sym_failures: u8,
+    sym_cooldown_until: Option<Instant>,
+    fw_failures: u8,
+    fw_cooldown_until: Option<Instant>,
     updated_at: Instant,
 }
 
@@ -52,18 +58,35 @@ lazy_static::lazy_static! {
     static ref SYM_BREAKER: Mutex<HashMap<IpAddr, BreakerEntry>> = Mutex::new(HashMap::new());
 }
 
-fn breaker_in_cooldown(ip: IpAddr) -> bool {
+fn sym_breaker_in_cooldown(ip: IpAddr) -> bool {
     let Ok(mut map) = SYM_BREAKER.lock() else {
         return false;
     };
     let now = Instant::now();
     if let Some(entry) = map.get_mut(&ip) {
-        if let Some(until) = entry.cooldown_until {
+        if let Some(until) = entry.sym_cooldown_until {
             if now < until {
                 return true;
             }
-            entry.cooldown_until = None;
-            entry.failures = 0;
+            entry.sym_cooldown_until = None;
+            entry.sym_failures = 0;
+        }
+    }
+    false
+}
+
+pub(crate) fn is_peer_firewall_cooldown(ip: IpAddr) -> bool {
+    let Ok(mut map) = SYM_BREAKER.lock() else {
+        return false;
+    };
+    let now = Instant::now();
+    if let Some(entry) = map.get_mut(&ip) {
+        if let Some(until) = entry.fw_cooldown_until {
+            if now < until {
+                return true;
+            }
+            entry.fw_cooldown_until = None;
+            entry.fw_failures = 0;
         }
     }
     false
@@ -75,11 +98,19 @@ fn breaker_record_success(ip: IpAddr) {
     }
 }
 
-fn breaker_record_failure(ip: IpAddr) {
-    let Ok(mut map) = SYM_BREAKER.lock() else {
-        return;
-    };
-    let now = Instant::now();
+fn breaker_entry_mut<'a>(
+    map: &'a mut HashMap<IpAddr, BreakerEntry>,
+    ip: IpAddr,
+    now: Instant,
+) -> &'a mut BreakerEntry {
+    map.retain(|_, entry| {
+        let sym_active = entry.sym_cooldown_until.is_some_and(|t| now < t);
+        let fw_active = entry.fw_cooldown_until.is_some_and(|t| now < t);
+        sym_active
+            || fw_active
+            || now.saturating_duration_since(entry.updated_at)
+                < Duration::from_secs(BREAKER_COOLDOWN_SECS)
+    });
     if !map.contains_key(&ip) && map.len() >= BREAKER_MAX_ENTRIES {
         if let Some(oldest) = map
             .iter()
@@ -90,30 +121,87 @@ fn breaker_record_failure(ip: IpAddr) {
         }
     }
     let entry = map.entry(ip).or_insert(BreakerEntry {
-        failures: 0,
-        cooldown_until: None,
+        sym_failures: 0,
+        sym_cooldown_until: None,
+        fw_failures: 0,
+        fw_cooldown_until: None,
         updated_at: now,
     });
     entry.updated_at = now;
-    entry.failures = entry.failures.saturating_add(1);
-    if entry.failures >= BREAKER_FAILURE_THRESHOLD {
-        entry.cooldown_until = Some(now + Duration::from_secs(BREAKER_COOLDOWN_SECS));
+    entry
+}
+
+fn breaker_record_failure(ip: IpAddr) {
+    let Ok(mut map) = SYM_BREAKER.lock() else {
+        return;
+    };
+    let now = Instant::now();
+    let entry = breaker_entry_mut(&mut map, ip, now);
+    entry.sym_failures = entry.sym_failures.saturating_add(1);
+    if entry.sym_failures >= BREAKER_FAILURE_THRESHOLD {
+        entry.sym_cooldown_until = Some(now + Duration::from_secs(BREAKER_COOLDOWN_SECS));
         log::info!(
             "IPv4 UDP v1 symmetric birthday breaker tripped for peer after {} consecutive failures ({}s cooldown)",
-            entry.failures,
+            entry.sym_failures,
             BREAKER_COOLDOWN_SECS,
         );
     }
 }
 
-fn sym_birthday_allowed(local: Mapping, peer: Mapping, peer_ip: IpAddr) -> (bool, &'static str) {
+pub(crate) fn record_peer_firewall_result(
+    ip: IpAddr,
+    success: bool,
+    hard_reject: bool,
+    silent_multiport_fail: bool,
+) {
+    if success {
+        breaker_record_success(ip);
+        return;
+    }
+    if !hard_reject && !silent_multiport_fail {
+        return;
+    }
+    let Ok(mut map) = SYM_BREAKER.lock() else {
+        return;
+    };
+    let now = Instant::now();
+    let entry = breaker_entry_mut(&mut map, ip, now);
+    if hard_reject {
+        entry.fw_failures = FW_BREAKER_FAILURE_THRESHOLD;
+        entry.fw_cooldown_until = Some(now + Duration::from_secs(BREAKER_COOLDOWN_SECS));
+        log::info!(
+            "Firewall-friendly P2P breaker tripped immediately after active rejection ({}s cooldown)",
+            BREAKER_COOLDOWN_SECS,
+        );
+    } else if silent_multiport_fail {
+        entry.fw_failures = entry.fw_failures.saturating_add(1);
+        if entry.fw_failures >= FW_BREAKER_FAILURE_THRESHOLD {
+            entry.fw_cooldown_until = Some(now + Duration::from_secs(BREAKER_COOLDOWN_SECS));
+            log::info!(
+                "Firewall-friendly P2P breaker tripped after {} silent multiport failures ({}s cooldown)",
+                entry.fw_failures,
+                BREAKER_COOLDOWN_SECS,
+            );
+        }
+    }
+}
+
+fn sym_birthday_allowed(
+    local: Mapping,
+    peer: Mapping,
+    peer_ip: IpAddr,
+    firewall_friendly: bool,
+) -> (bool, &'static str) {
+    if firewall_friendly {
+        return (false, "firewall_friendly");
+    }
     if !super::get_ipv4_sym_punch_enabled() {
         return (false, "disabled_by_option");
     }
     if local == Mapping::MultiWan || peer == Mapping::MultiWan {
         return (false, "multi_wan");
     }
-    if breaker_in_cooldown(peer_ip) {
+    if sym_breaker_in_cooldown(peer_ip) {
         return (false, "cooldown");
     }
     (true, "ok")
@@ -355,10 +443,17 @@ async fn sample(
     socket: &UdpSocket,
     servers: &[SocketAddr],
     deadline: Instant,
+    firewall_friendly: bool,
 ) -> Vec<(IpAddr, SocketAddr)> {
+    let servers = if firewall_friendly {
+        &servers[..servers.len().min(4)]
+    } else {
+        servers
+    };
     if servers.is_empty() || Instant::now() >= deadline {
         return Vec::new();
     }
+    let spacing_ms = if firewall_friendly { 35 } else { 15 };
     let mut pending: Vec<(usize, [u8; 12], SocketAddr, bool)> = Vec::with_capacity(servers.len());
     let mut results: Vec<(usize, IpAddr, SocketAddr)> = Vec::new();
     let mut next_send = 0usize;
@@ -379,7 +474,7 @@ async fn sample(
                 pending.push((next_send, txid, server, false));
             }
             next_send += 1;
-            send_at = Instant::now() + Duration::from_millis(15);
+            send_at = Instant::now() + Duration::from_millis(spacing_ms);
             continue;
         }
         let wait_until = if next_send < servers.len() {
@@ -420,6 +515,8 @@ pub(crate) struct Candidates {
     local: Option<Profile>,
     peer: Option<Profile>,
     port_mapping: Option<super::port_mapper::PortMappingGuard>,
+    local_firewall_friendly: bool,
+    peer_firewall_friendly: bool,
 }
 
 impl Candidates {
@@ -427,8 +524,12 @@ impl Candidates {
         sockets: Vec<Arc<UdpSocket>>,
         server: SocketAddr,
         offer: Option<&str>,
+        peer_ip_hint: Option<IpAddr>,
     ) -> (Self, Vec<u16>) {
         let peer = offer.and_then(Profile::read);
+        let local_firewall_friendly = super::get_firewall_friendly_punch_enabled()
+            || peer_ip_hint.is_some_and(is_peer_firewall_cooldown);
+        let peer_firewall_friendly = offer.is_some_and(super::is_firewall_friendly_endpoint);
         let active = enabled() && (offer.is_none() || peer.is_some());
         let deadline = Instant::now() + Duration::from_millis(PROBE_MS);
         let anchor_local_port = sockets
@@ -473,6 +574,7 @@ impl Candidates {
                     &sockets[0],
                     &servers,
                     deadline.min(Instant::now() + Duration::from_millis(550)),
+                    local_firewall_friendly || peer_firewall_friendly,
                 )
                 .await;
                 let samples: Vec<SocketAddr> = raw_samples.iter().map(|(_, addr)| *addr).collect();
@@ -517,6 +619,8 @@ impl Candidates {
                 local,
                 peer,
                 port_mapping,
+                local_firewall_friendly,
+                peer_firewall_friendly,
             },
             ports,
         )
@@ -526,26 +630,46 @@ impl Candidates {
         if self.port_mapping.is_some() {
             return false;
         }
+        let firewall_friendly = self.local_firewall_friendly || self.peer_firewall_friendly;
         matches!(
             (self.local.map(|p| p.mapping), self.peer.map(|p| p.mapping)),
             (Some(Mapping::Irregular), Some(_)) | (Some(_), Some(Mapping::Irregular))
-        )
+        ) || (firewall_friendly
+            && matches!(
+                (self.local.map(|p| p.mapping), self.peer.map(|p| p.mapping)),
+                (Some(Mapping::MultiWan), Some(_)) | (Some(_), Some(Mapping::MultiWan))
+            ))
     }
 
     pub(crate) fn advertise(&self, endpoint: &str, ports: &[u16]) -> Option<String> {
         match self.local {
-            Some(profile) => {
-                super::endpoint_with_punch_data(endpoint, ports, Some((FIELD, profile.encode())))
-            }
-            None => super::endpoint_with_punch_ports(endpoint, ports),
+            Some(profile) => super::endpoint_with_punch_data(
+                endpoint,
+                ports,
+                Some((FIELD, profile.encode())),
+                self.local_firewall_friendly,
+            ),
+            None => super::endpoint_with_punch_data(
+                endpoint,
+                ports,
+                None,
+                self.local_firewall_friendly,
+            ),
         }
     }
 
     pub(crate) fn answer(&mut self, endpoint: &str) -> Option<String> {
+        self.peer_firewall_friendly = super::is_firewall_friendly_endpoint(endpoint);
         self.peer = self.local.and_then(|_| Profile::read(endpoint));
+        let ff_suffix = if self.local_firewall_friendly || self.peer_firewall_friendly {
+            " [firewall-friendly]"
+        } else {
+            ""
+        };
         Some(format!(
-            "IPv4 UDP v1: {:?} / {:?}",
-            self.local?.mapping, self.peer?.mapping
+            "IPv4 UDP v1: {:?} / {:?}{ff_suffix}",
+            self.local?.mapping,
+            self.peer?.mapping
         ))
     }
 
@@ -574,14 +698,38 @@ impl Candidates {
             bail!("unexpected IPv4 candidate address");
         }
         let peer_ip = first.ip();
-        let (allow_full_birthday, sym_reason) = sym_birthday_allowed(local.mapping, peer.mapping, peer_ip);
-        if !allow_full_birthday && (local.mapping == Mapping::Irregular || peer.mapping == Mapping::Irregular) {
+        let firewall_friendly = self.local_firewall_friendly
+            || self.peer_firewall_friendly
+            || is_peer_firewall_cooldown(peer_ip);
+        let (allow_full_birthday, sym_reason) =
+            sym_birthday_allowed(local.mapping, peer.mapping, peer_ip, firewall_friendly);
+        if !allow_full_birthday
+            && (local.mapping == Mapping::Irregular || peer.mapping == Mapping::Irregular)
+        {
             log::info!("IPv4 UDP v1 full birthday suppressed: reason={sym_reason}");
         }
-        let plan = Plan::new(local, peer, listen, &targets, allow_full_birthday);
+        let plan = Plan::new(
+            local,
+            peer,
+            listen,
+            &targets,
+            allow_full_birthday,
+            firewall_friendly,
+        );
         let frames = Frames::new(local, peer, listen);
         let mut stats = MultiportPunchStats::default();
-        match run(&self.sockets, &plan, frames, listen, max_time, &mut stats).await {
+        let mut outcome = RunOutcome::default();
+        match run(
+            &self.sockets,
+            &plan,
+            frames,
+            listen,
+            max_time,
+            &mut stats,
+            &mut outcome,
+        )
+        .await
+        {
             Ok((socket, addr, init)) => {
                 if let Some(guard) = self.port_mapping.as_mut() {
                     guard.keep_for_active_session();
@@ -593,6 +741,18 @@ impl Candidates {
                 if plan.full_birthday && stats.probes_seen == 0 {
                     breaker_record_failure(peer_ip);
                 }
+                if super::is_public_ipv4(peer_ip) {
+                    let silent_multiport = !plan.firewall_friendly
+                        && stats.probes_seen == 0
+                        && stats.probes_sent >= 12
+                        && outcome.distinct_ports_probed >= 4;
+                    record_peer_firewall_result(
+                        peer_ip,
+                        false,
+                        outcome.aborted_by_firewall,
+                        silent_multiport,
+                    );
+                }
                 Err(err)
             }
         }
@@ -600,25 +760,36 @@ impl Candidates {
 }
 
 // The answer is the common start signal. Both peers compute the same schedule
-// from the exchanged profiles. Overlap the stages to absorb transit time and
-// let the side creating mappings go first, without synchronized wall clocks.
-#[derive(Clone, Copy, Debug, PartialEq)]
+// from the exchanged profiles. Start with a low-rate single-socket Stealth
+// phase so Cone/UPnP/linear peers connect with 1-3 packets and zero port-scan
+// signature before escalating to wider stages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Strategy {
+    Stealth,
     Direct,
     Predict,
     DualPredict,
     Birthday,
 }
 
+#[derive(Default)]
+struct RunOutcome {
+    aborted_by_firewall: bool,
+    distinct_ports_probed: usize,
+}
+
 struct Plan {
     local: Profile,
     peer: Profile,
+    stealth_targets: Vec<SocketAddr>,
     known: Vec<SocketAddr>,
     predicted: Vec<SocketAddr>,
     spread: Vec<SocketAddr>,
     multi: bool,
     bilateral: bool,
     full_birthday: bool,
+    firewall_friendly: bool,
+    stealth_ms: u64,
     predict_ms: u64,
     birthday_ms: u64,
 }
@@ -650,6 +821,45 @@ fn predicted_ports(peer: Profile, dual: bool) -> Vec<u16> {
     ports
 }
 
+fn build_stealth_targets(
+    ip: IpAddr,
+    peer: Profile,
+    known: &[SocketAddr],
+    dual: bool,
+) -> Vec<SocketAddr> {
+    let mut ports = vec![peer.anchor];
+    if let Mapping::Sequential(delta) = peer.mapping {
+        let d = i32::from(delta);
+        let mut push_offset = |offset: i32| {
+            if ports.len() >= 3 {
+                return;
+            }
+            let p = i32::from(peer.anchor) + offset;
+            if (1024..=65535).contains(&p) {
+                let port = p as u16;
+                if !ports.contains(&port) {
+                    ports.push(port);
+                }
+            }
+        };
+        if dual {
+            push_offset(d * i32::from(peer.count / 2));
+        }
+        push_offset(d);
+        push_offset(2 * d);
+    } else if peer.mapping == Mapping::Unknown {
+        if let Some(first_known) = known.first().map(SocketAddr::port) {
+            if first_known != peer.anchor {
+                ports.push(first_known);
+            }
+        }
+    }
+    ports
+        .into_iter()
+        .map(|p| SocketAddr::new(ip, p))
+        .collect()
+}
+
 fn difficulty(mapping: Mapping) -> u8 {
     match mapping {
         Mapping::Stable => 0,
@@ -666,6 +876,7 @@ impl Plan {
         listen: bool,
         targets: &[SocketAddr],
         allow_full_birthday: bool,
+        firewall_friendly: bool,
     ) -> Self {
         use rand::seq::SliceRandom;
         let ip = targets[0].ip();
@@ -678,77 +889,139 @@ impl Plan {
         let (a, b) = (difficulty(local.mapping), difficulty(peer.mapping));
         let multi = a > b || (a == b && listen);
         let bilateral = a == 3 && b == 3;
-        let full_birthday = allow_full_birthday && (a == 3 || b == 3);
+        let full_birthday = !firewall_friendly && allow_full_birthday && (a == 3 || b == 3);
         let dual = a == 1 && b == 1;
-        let predicted = predicted_ports(peer, dual).into_iter().map(addr).collect();
-        let mut spread = Vec::new();
-        let mut rng = rand::thread_rng();
-        if full_birthday && peer.mapping == Mapping::Irregular {
-            // Irregular CGNATs jump across disjoint ephemeral pools; keep a small cluster
-            // around observed ports, then fill with uniform full-range samples without replacement.
-            let mut chosen = std::collections::HashSet::with_capacity(1600);
-            for base in
-                std::iter::once(peer.anchor).chain(targets.iter().map(SocketAddr::port).take(8))
-            {
-                let first = base.saturating_sub(64).max(1024);
-                let last = base.saturating_add(64);
+        let stealth_targets = build_stealth_targets(ip, peer, &known, dual);
+        let raw_predicted = predicted_ports(peer, dual);
+
+        let (known, predicted, spread, stealth_ms, predict_ms, birthday_ms) = if firewall_friendly {
+            // Hard anti-scan ceiling: never touch more than FIREWALL_MAX_PORTS (8) distinct
+            // destination ports across all stages combined, and completely disable Birthday.
+            let mut bounded_ports: Vec<u16> = stealth_targets.iter().map(SocketAddr::port).collect();
+            let mut push_bounded = |p: u16, cap: usize| {
+                if bounded_ports.len() < cap && !bounded_ports.contains(&p) {
+                    bounded_ports.push(p);
+                }
+            };
+            for &p in &raw_predicted {
+                push_bounded(p, FIREWALL_MAX_PORTS.min(6));
+            }
+            for target in &known {
+                push_bounded(target.port(), FIREWALL_MAX_PORTS);
+            }
+            for &p in &raw_predicted {
+                push_bounded(p, FIREWALL_MAX_PORTS);
+            }
+            let bounded_known: Vec<SocketAddr> = bounded_ports.iter().copied().map(addr).collect();
+            let bounded_predicted: Vec<SocketAddr> = raw_predicted
+                .into_iter()
+                .filter(|p| bounded_ports.contains(p))
+                .map(addr)
+                .collect();
+            let stealth_ms = 600;
+            let predict_ms = if a == 1 || b == 1 { stealth_ms } else { 0 };
+            (
+                bounded_known,
+                bounded_predicted,
+                Vec::new(),
+                stealth_ms,
+                predict_ms,
+                u64::MAX,
+            )
+        } else {
+            let predicted: Vec<SocketAddr> = raw_predicted.into_iter().map(addr).collect();
+            let mut spread = Vec::new();
+            let mut rng = rand::thread_rng();
+            let stealth_ms = if a == 0 && b == 0 {
+                360
+            } else if a == 1 || b == 1 {
+                280
+            } else if a == 3 || b == 3 {
+                240
+            } else {
+                300
+            };
+            let predict_ms = if a == 1 || b == 1 {
+                stealth_ms + 120
+            } else {
+                0
+            };
+            let birthday_ms = if full_birthday {
+                if peer.mapping == Mapping::Irregular {
+                    // Irregular CGNATs jump across disjoint ephemeral pools; keep a small cluster
+                    // around observed ports, then fill with uniform full-range samples without replacement.
+                    let mut chosen = HashSet::with_capacity(1600);
+                    for base in std::iter::once(peer.anchor)
+                        .chain(targets.iter().map(SocketAddr::port).take(8))
+                    {
+                        let first = base.saturating_sub(64).max(1024);
+                        let last = base.saturating_add(64);
+                        let mut window: Vec<u16> = (first..=last).collect();
+                        window.shuffle(&mut rng);
+                        for p in window.into_iter().take(24) {
+                            if chosen.insert(p) {
+                                spread.push(addr(p));
+                            }
+                        }
+                    }
+                    let mut full_pool: Vec<u16> =
+                        (1024..=65535).filter(|p| !chosen.contains(p)).collect();
+                    full_pool.shuffle(&mut rng);
+                    let need = 1600usize.saturating_sub(spread.len());
+                    spread.extend(full_pool.into_iter().take(need).map(addr));
+                    spread.shuffle(&mut rng);
+                } else {
+                    let first = peer.anchor.saturating_sub(64).max(1024);
+                    let last = peer.anchor.saturating_add(64);
+                    let mut window: Vec<u16> = (first..=last).collect();
+                    window.shuffle(&mut rng);
+                    spread.extend(window.into_iter().take(96).map(addr));
+                }
+                stealth_ms + 180 + if multi || bilateral { 0 } else { 130 }
+            } else if a == 0 && b == 0 {
+                // Two Stable NATs never benefit from blind random port spraying.
+                u64::MAX
+            } else {
+                // Keep non-birthday fallback tightly bounded around anchor (±32, max 64 ports)
+                // instead of spraying hundreds of ports across ±256.
+                let first = peer.anchor.saturating_sub(32).max(1024);
+                let last = peer.anchor.saturating_add(32);
                 let mut window: Vec<u16> = (first..=last).collect();
                 window.shuffle(&mut rng);
-                for p in window.into_iter().take(24) {
-                    if chosen.insert(p) {
-                        spread.push(addr(p));
-                    }
-                }
-            }
-            let mut full_pool: Vec<u16> = (1024..=65535).filter(|p| !chosen.contains(p)).collect();
-            full_pool.shuffle(&mut rng);
-            let need = 1600usize.saturating_sub(spread.len());
-            spread.extend(full_pool.into_iter().take(need).map(addr));
-            spread.shuffle(&mut rng);
-        } else {
-            // Sample without replacement, bounded to the peer's observed port neighborhoods.
-            for base in
-                std::iter::once(peer.anchor).chain(targets.iter().map(SocketAddr::port).take(8))
-            {
-                let first = base.saturating_sub(256).max(1024);
-                let last = base.saturating_add(256);
-                let mut window: Vec<_> = (first..=last).collect();
-                window.shuffle(&mut rng);
-                spread.extend(window.into_iter().take(128).map(addr));
-            }
-            spread.sort_unstable();
-            spread.dedup();
-            spread.shuffle(&mut rng);
-        }
-        let predict_ms = if a == 1 || b == 1 { 120 } else { 0 };
-        let base = if dual {
-            1250
-        } else if predict_ms > 0 {
-            850
-        } else if a == 0 && b == 0 {
-            1600
-        } else if a == 3 || b == 3 {
-            180
-        } else {
-            500
+                spread.extend(window.into_iter().take(64).map(addr));
+                let base = if dual {
+                    1250
+                } else if predict_ms > 0 {
+                    850
+                } else {
+                    500
+                };
+                stealth_ms + base + if multi || bilateral { 0 } else { 130 }
+            };
+            (known, predicted, spread, stealth_ms, predict_ms, birthday_ms)
         };
-        let birthday_ms = base + if multi || bilateral { 0 } else { 130 };
+
         Self {
             local,
             peer,
+            stealth_targets,
             known,
             predicted,
             spread,
             multi,
             bilateral,
             full_birthday,
+            firewall_friendly,
+            stealth_ms,
             predict_ms,
             birthday_ms,
         }
     }
 
     fn stage(&self, ms: u64) -> Strategy {
-        if ms >= self.birthday_ms {
+        if ms < self.stealth_ms {
+            Strategy::Stealth
+        } else if ms >= self.birthday_ms {
             Strategy::Birthday
         } else if self.predict_ms > 0 && ms >= self.predict_ms {
             if matches!(self.local.mapping, Mapping::Sequential(_))
@@ -769,15 +1042,21 @@ impl Plan {
         let round = seq / count;
         let known = self.known[(index + round) % self.known.len()];
         match stage {
+            Strategy::Stealth => (0, self.stealth_targets[seq % self.stealth_targets.len()]),
             Strategy::Direct => (index, known),
             Strategy::DualPredict => {
-                let target = self.predicted.first().copied().unwrap_or(known);
+                let target = if self.predicted.is_empty() {
+                    known
+                } else {
+                    self.predicted[round % self.predicted.len()]
+                };
                 (index, target)
             }
             Strategy::Predict if !self.predicted.is_empty() => {
                 (0, self.predicted[seq % self.predicted.len()])
             }
             Strategy::Predict => (index, self.known[0]),
+            Strategy::Birthday if self.spread.is_empty() => (index, known),
             Strategy::Birthday if self.bilateral => (index, self.spread[seq % self.spread.len()]),
             Strategy::Birthday if self.multi => {
                 let target = if !self.predicted.is_empty() {
@@ -790,6 +1069,24 @@ impl Plan {
                 (index, target)
             }
             Strategy::Birthday => (0, self.spread[seq % self.spread.len()]),
+        }
+    }
+
+    fn pacing(&self, stage: Strategy) -> (usize, Duration) {
+        if self.firewall_friendly {
+            match stage {
+                Strategy::Stealth => (1, Duration::from_millis(150)),
+                _ => (1, Duration::from_millis(90)),
+            }
+        } else {
+            match stage {
+                Strategy::Stealth => (1, Duration::from_millis(110)),
+                Strategy::Direct | Strategy::Predict | Strategy::DualPredict => {
+                    (2, Duration::from_millis(25))
+                }
+                Strategy::Birthday if self.full_birthday => (4, Duration::from_millis(15)),
+                Strategy::Birthday => (2, Duration::from_millis(30)),
+            }
         }
     }
 }
@@ -866,13 +1163,16 @@ async fn expand_birthday_sockets(sockets: &mut Vec<Arc<UdpSocket>>, target: usiz
     added
 }
 
-async fn send(socket: &UdpSocket, addr: SocketAddr, data: &Frame, sent: &mut u32, cap: u32) {
+/// Returns `true` when the send failed with an active firewall/route rejection error.
+async fn send(socket: &UdpSocket, addr: SocketAddr, data: &Frame, sent: &mut u32, cap: u32) -> bool {
     if *sent < cap {
         *sent += 1;
         if let Err(err) = socket.send_to(data, addr).await {
             log::trace!("IPv4 candidate send: {err}");
+            return super::is_hard_firewall_error(&err);
         }
     }
+    false
 }
 
 async fn run(
@@ -882,10 +1182,19 @@ async fn run(
     listen: bool,
     max_time: Duration,
     stats: &mut MultiportPunchStats,
+    outcome: &mut RunOutcome,
 ) -> ResultType<MultiportPunchWinner> {
     let start = Instant::now();
     let deadline = start + max_time;
-    let quiet_default = if listen {
+    let quiet_default = if plan.firewall_friendly {
+        if plan.bilateral {
+            if listen { 2000 } else { 1100 }
+        } else if listen {
+            3500
+        } else {
+            2200
+        }
+    } else if listen {
         5000
     } else if plan.full_birthday {
         4200
@@ -893,42 +1202,96 @@ async fn run(
         3500
     };
     let quiet_until = start + super::punch_early_abort_duration(quiet_default, max_time);
-    let default_cap = if plan.full_birthday { 1800 } else { 1200 };
-    let cap = super::multiport_punch_max_probes(default_cap).min(2000);
-    let probe_cap = cap.saturating_sub(if plan.full_birthday { 120 } else { (cap / 8).min(60) });
-    let mut sockets: Vec<Arc<UdpSocket>> = initial_sockets.to_vec();
+    let cap = if plan.firewall_friendly {
+        super::multiport_punch_max_probes(FIREWALL_MAX_PROBES).min(48)
+    } else if plan.full_birthday {
+        super::multiport_punch_max_probes(1800).min(2000)
+    } else {
+        super::multiport_punch_max_probes(600).min(1200)
+    };
+    let probe_cap = if plan.firewall_friendly {
+        cap.saturating_sub(8)
+    } else {
+        cap.saturating_sub(if plan.full_birthday { 120 } else { (cap / 8).min(60) })
+    };
+    let mut sockets: Vec<Arc<UdpSocket>> = if plan.firewall_friendly {
+        initial_sockets
+            .iter()
+            .take(FIREWALL_MAX_SOCKETS)
+            .cloned()
+            .collect()
+    } else {
+        initial_sockets.to_vec()
+    };
     let initial_len = sockets.len();
     let mut reads = FuturesUnordered::new();
     for (i, socket) in sockets.iter().enumerate() {
         reads.push(receive(i, socket.clone()));
     }
-    let mut tick = time::interval(Duration::from_millis(12));
-    tick.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
-    let mut stage = Strategy::Direct;
-    let mut seq = 0;
+    let peer_ip = plan.known[0].ip();
+    let use_preopen = super::is_public_ipv4(peer_ip) && super::punch_preopen_ttl().is_some();
+    let mut preopened_sockets = vec![false; initial_len];
+    let mut distinct_ports = HashSet::<u16>::with_capacity(if plan.firewall_friendly {
+        FIREWALL_MAX_PORTS
+    } else {
+        32
+    });
+    let mut hard_rejects = 0u32;
+    let hard_reject_limit = if plan.firewall_friendly { 2 } else { 3 };
+
+    let mut stage = Strategy::Stealth;
+    let mut seq = 0usize;
     let mut confirmed = vec![None; sockets.len()];
     let mut nomination: Option<(usize, SocketAddr, Instant)> = None;
     let mut next_confirm = start;
     let mut last_reverse = vec![None; sockets.len()];
     let mut birthday_expanded = false;
     log::info!(
-        "IPv4 UDP v1 plan: local={:?}(anchor={}), peer={:?}(anchor={}), listener={listen}, multi={}, bilateral={}, full_birthday={}, predict_ms={}, birthday_ms={}",
+        "IPv4 UDP v1 plan: local={:?}(anchor={}), peer={:?}(anchor={}), listener={listen}, ff={}, multi={}, bilateral={}, full_birthday={}, stealth_ms={}, predict_ms={}, birthday_ms={}",
         plan.local.mapping,
         plan.local.anchor,
         plan.peer.mapping,
         plan.peer.anchor,
+        plan.firewall_friendly,
         plan.multi,
         plan.bilateral,
         plan.full_birthday,
+        plan.stealth_ms,
         plan.predict_ms,
         plan.birthday_ms,
     );
-    let mut coverage = 0;
+
+    // Pre-open local NAT/firewall on socket 0 with a short TTL before normal probes leave,
+    // avoiding unsolicited packets slamming the peer's perimeter firewall while PunchHoleSent
+    // is still in flight via the rendezvous server.
+    let mut next_send_at = if use_preopen {
+        let primary = plan.stealth_targets[0];
+        if super::send_low_ttl_preopen(&sockets[0], primary, &frames.ping).await {
+            preopened_sockets[0] = true;
+            stats.probes_sent += 1;
+            distinct_ports.insert(primary.port());
+            start + Duration::from_millis(if listen { 55 } else { 30 })
+        } else {
+            start
+        }
+    } else {
+        start
+    };
+
+    let mut coverage = 0usize;
     loop {
+        let mut wake_at = if nomination.is_some() {
+            next_confirm
+        } else {
+            next_send_at
+        };
+        if stats.probes_seen == 0 && quiet_until < wake_at {
+            wake_at = quiet_until;
+        }
         tokio::select! {
             biased;
             _ = time::sleep_until(deadline) => break,
-            _ = tick.tick() => {
+            _ = time::sleep_until(wake_at) => {
                 let now = Instant::now();
                 if now >= quiet_until && stats.probes_seen == 0 {
                     break;
@@ -936,19 +1299,27 @@ async fn run(
                 if let Some((i, addr, since)) = nomination {
                     if now.duration_since(since) < Duration::from_millis(650) {
                         if now >= next_confirm {
-                            send(&sockets[i], addr, &frames.confirm, &mut stats.probes_sent, cap).await;
+                            if send(&sockets[i], addr, &frames.confirm, &mut stats.probes_sent, cap).await {
+                                hard_rejects += 1;
+                            }
                             next_confirm = now + Duration::from_millis(80);
                         }
                         continue;
                     }
                     nomination = None;
+                    next_send_at = now;
+                }
+                if now < next_send_at {
+                    continue;
                 }
                 let next = plan.stage(now.duration_since(start).as_millis() as u64);
                 if stage != next {
                     log::debug!(
-                        "IPv4 punch {next:?} after {}ms (listener={listen}, {} sent, {} replies)",
+                        "IPv4 punch {next:?} after {}ms (listener={listen}, ff={}, {} sent, {} ports, {} replies)",
                         start.elapsed().as_millis(),
+                        plan.firewall_friendly,
                         stats.probes_sent,
+                        distinct_ports.len(),
                         stats.probes_seen,
                     );
                     seq = 0;
@@ -980,18 +1351,20 @@ async fn run(
                         }
                     }
                 }
-                let count = if stage == Strategy::Direct && plan.predict_ms > 0 {
-                    1
-                } else if stage == Strategy::Birthday && plan.full_birthday {
-                    8
-                } else {
-                    4
-                };
-                for n in 0..count {
-                    // Finish the original candidate matrix even if an unknown
-                    // mapping escalated before all pairs could be visited.
-                    let (i, addr) = if stage == Strategy::Direct && plan.predict_ms > 0 {
-                        // Reserve the other sockets for the predicted sequence.
+                if stats.probes_sent >= probe_cap {
+                    next_send_at = deadline;
+                    continue;
+                }
+                let (batch, interval) = plan.pacing(stage);
+                let mut aborted = false;
+                for n in 0..batch {
+                    if stats.probes_sent >= probe_cap {
+                        break;
+                    }
+                    let (i, addr) = if stage == Strategy::Stealth {
+                        seq += 1;
+                        plan.target(Strategy::Stealth, seq - 1, 1)
+                    } else if stage == Strategy::Direct && plan.predict_ms > 0 && !plan.firewall_friendly {
                         (0, plan.known[0])
                     } else if stage == Strategy::Direct
                         || (stage == Strategy::Birthday
@@ -1005,20 +1378,71 @@ async fn run(
                         seq += 1;
                         plan.target(stage, seq - 1, sockets.len())
                     };
-                    send(&sockets[i], addr, &frames.ping, &mut stats.probes_sent, probe_cap).await;
+                    if distinct_ports.len() < 64 {
+                        distinct_ports.insert(addr.port());
+                    }
+                    // In firewall-friendly mode, pre-open each secondary socket once with low TTL
+                    // before its first normal-TTL probe goes out.
+                    if plan.firewall_friendly
+                        && use_preopen
+                        && i < preopened_sockets.len()
+                        && !preopened_sockets[i]
+                    {
+                        preopened_sockets[i] = true;
+                        stats.probes_sent += 1;
+                        let _ = super::send_low_ttl_preopen(&sockets[i], addr, &frames.ping).await;
+                        continue;
+                    }
+                    if send(&sockets[i], addr, &frames.ping, &mut stats.probes_sent, probe_cap).await {
+                        hard_rejects += 1;
+                        if stats.probes_seen == 0 && hard_rejects >= hard_reject_limit {
+                            outcome.aborted_by_firewall = true;
+                            aborted = true;
+                            break;
+                        }
+                    }
                 }
+                if aborted {
+                    log::warn!(
+                        "IPv4 punch aborted at {stage:?} after {hard_rejects} firewall rejections ({} sent, {} ports)",
+                        stats.probes_sent,
+                        distinct_ports.len(),
+                    );
+                    break;
+                }
+                next_send_at = if stats.probes_sent >= probe_cap {
+                    deadline
+                } else {
+                    Instant::now() + interval
+                };
             }
             Some((i, result, buf)) = reads.next() => {
                 let socket = &sockets[i];
                 reads.push(receive(i, socket.clone()));
                 let Ok((n, src)) = result else {
                     stats.recv_errors += 1;
+                    if let Err(err) = result {
+                        if super::is_hard_firewall_error(&err) {
+                            hard_rejects += 1;
+                        }
+                    }
+                    if stats.probes_seen == 0
+                        && (hard_rejects >= hard_reject_limit || stats.recv_errors >= 24)
+                    {
+                        outcome.aborted_by_firewall = true;
+                        log::warn!(
+                            "IPv4 punch aborted at {stage:?} after firewall/ICMP rejections (hard={hard_rejects}, recv_err={})",
+                            stats.recv_errors,
+                        );
+                        break;
+                    }
                     continue;
                 };
-                if src.ip() != plan.known[0].ip() { continue; }
+                if src.ip() != peer_ip { continue; }
                 if listen && confirmed[i] == Some(src) && n >= std::mem::size_of::<KcpPacketHeader>() {
                     let packet = KcpPacket::from(BytesMut::from(&buf[..n]));
                     if packet.header().is_syn() && !packet.header().is_ack() {
+                        outcome.distinct_ports_probed = distinct_ports.len();
                         return Ok((socket.clone(), src, Some(packet.inner())));
                     }
                     continue;
@@ -1026,23 +1450,24 @@ async fn run(
                 if n != frames.ping.len() { continue; }
                 let data = &buf[..n];
                 if memcmp(data, &frames.incoming) {
-                    send(socket, src, &frames.pong, &mut stats.probes_sent, cap).await;
+                    let _ = send(socket, src, &frames.pong, &mut stats.probes_sent, cap).await;
                     // Reinforce a new mapping even if it was absent from the offer.
                     if !listen && last_reverse[i] != Some(src) {
                         last_reverse[i] = Some(src);
-                        send(socket, src, &frames.ping, &mut stats.probes_sent, cap).await;
+                        let _ = send(socket, src, &frames.ping, &mut stats.probes_sent, cap).await;
                     }
                 } else if !listen && memcmp(data, &frames.reply) {
                     if nomination.is_none() {
                         nomination = Some((i, src, Instant::now()));
-                        send(socket, src, &frames.confirm, &mut stats.probes_sent, cap).await;
+                        let _ = send(socket, src, &frames.confirm, &mut stats.probes_sent, cap).await;
                         next_confirm = Instant::now() + Duration::from_millis(80);
                     }
                 } else if listen && memcmp(data, &frames.confirm) {
                     confirmed[i] = Some(src);
-                    send(socket, src, &frames.ack, &mut stats.probes_sent, cap).await;
+                    let _ = send(socket, src, &frames.ack, &mut stats.probes_sent, cap).await;
                 } else if !listen && memcmp(data, &frames.ack)
                     && nomination.is_some_and(|(index, addr, _)| index == i && addr == src) {
+                    outcome.distinct_ports_probed = distinct_ports.len();
                     return Ok((socket.clone(), src, None));
                 } else {
                     continue;
@@ -1051,9 +1476,12 @@ async fn run(
             }
         }
     }
+    outcome.distinct_ports_probed = distinct_ports.len();
     bail!(
-        "IPv4 punch timed out at {stage:?}, {} sent, {} valid replies",
+        "IPv4 punch timed out at {stage:?} (ff={}), {} sent, {} ports, {} valid replies",
+        plan.firewall_friendly,
         stats.probes_sent,
+        distinct_ports.len(),
         stats.probes_seen
     )
 }
