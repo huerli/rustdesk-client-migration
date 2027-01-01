@@ -3157,23 +3157,32 @@ impl Drop for TtlRestoreGuard<'_> {
 /// Open local NAT/stateful-firewall mappings with a short-TTL datagram that expires in transit
 /// before reaching a cross-WAN peer's perimeter IPS. RAII guarantees TTL restoration even if
 /// the send future is cancelled mid-await.
+pub(crate) async fn send_low_ttl_preopen_with_ttl(
+    socket: &UdpSocket,
+    addr: SocketAddr,
+    data: &[u8],
+    preopen_ttl: u32,
+) -> bool {
+    if !is_public_ipv4(addr.ip()) {
+        return false;
+    }
+    let orig_ttl = socket.ttl().unwrap_or(64).clamp(32, 255);
+    if socket.set_ttl(preopen_ttl.clamp(2, 8)).is_err() {
+        return false;
+    }
+    let _guard = TtlRestoreGuard { socket, orig_ttl };
+    socket.send_to(data, addr).await.is_ok()
+}
+
 pub(crate) async fn send_low_ttl_preopen(
     socket: &UdpSocket,
     addr: SocketAddr,
     data: &[u8],
 ) -> bool {
-    if !is_public_ipv4(addr.ip()) {
-        return false;
-    }
     let Some(preopen_ttl) = punch_preopen_ttl() else {
         return false;
     };
-    let orig_ttl = socket.ttl().unwrap_or(64).clamp(32, 255);
-    if socket.set_ttl(preopen_ttl).is_err() {
-        return false;
-    }
-    let _guard = TtlRestoreGuard { socket, orig_ttl };
-    socket.send_to(data, addr).await.is_ok()
+    send_low_ttl_preopen_with_ttl(socket, addr, data, preopen_ttl).await
 }
 
 async fn send_connected_low_ttl_preopen(socket: &UdpSocket, data: &[u8]) -> bool {

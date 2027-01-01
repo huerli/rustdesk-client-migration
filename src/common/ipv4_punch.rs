@@ -186,20 +186,39 @@ pub(crate) fn record_peer_firewall_result(
     }
 }
 
+fn is_one_sided_stable_irregular(local: Mapping, peer: Mapping) -> bool {
+    matches!(
+        (local, peer),
+        (Mapping::Irregular, Mapping::Stable) | (Mapping::Stable, Mapping::Irregular)
+    )
+}
+
+fn silent_birthday_ttl(index: usize) -> Option<u32> {
+    const BANDS: [u32; 4] = [4, 5, 6, 7];
+    match super::env_value::<u32>("RUSTDESK_PUNCH_PREOPEN_TTL") {
+        Some(0) => None,
+        Some(v) => Some(v.clamp(2, 8)),
+        None => Some(BANDS[index % BANDS.len()]),
+    }
+}
+
 fn sym_birthday_allowed(
     local: Mapping,
     peer: Mapping,
     peer_ip: IpAddr,
     firewall_friendly: bool,
 ) -> (bool, &'static str) {
-    if firewall_friendly {
-        return (false, "firewall_friendly");
-    }
     if !super::get_ipv4_sym_punch_enabled() {
         return (false, "disabled_by_option");
     }
     if local == Mapping::MultiWan || peer == Mapping::MultiWan {
         return (false, "multi_wan");
+    }
+    let silent_capable = is_one_sided_stable_irregular(local, peer)
+        && super::is_public_ipv4(peer_ip)
+        && super::punch_preopen_ttl().is_some();
+    if firewall_friendly && !silent_capable {
+        return (false, "firewall_friendly");
     }
     if sym_breaker_in_cooldown(peer_ip) {
         return (false, "cooldown");
@@ -788,10 +807,48 @@ struct Plan {
     multi: bool,
     bilateral: bool,
     full_birthday: bool,
+    silent_preopen: bool,
     firewall_friendly: bool,
     stealth_ms: u64,
     predict_ms: u64,
     birthday_ms: u64,
+}
+
+fn build_irregular_birthday_ports(
+    ip: IpAddr,
+    peer: Profile,
+    targets: &[SocketAddr],
+) -> Vec<SocketAddr> {
+    use rand::{seq::SliceRandom, Rng};
+    let mut rng = rand::thread_rng();
+    let mut chosen = HashSet::with_capacity(2800);
+    let mut spread = Vec::with_capacity(2800);
+    let addr = |p| SocketAddr::new(ip, p);
+    // Stride-24 grid over the full ephemeral range deterministically hits clustered
+    // CGNAT port blocks (e.g. width-31 sequential pools) while remaining uniformly
+    // distributed without replacement for truly random CGNATs.
+    let offset: u16 = rng.gen_range(0..24);
+    let mut port = 1024u32 + u32::from(offset);
+    while port <= 65535 {
+        let p = port as u16;
+        if chosen.insert(p) {
+            spread.push(addr(p));
+        }
+        port += 24;
+    }
+    for base in std::iter::once(peer.anchor).chain(targets.iter().map(SocketAddr::port).take(4)) {
+        let first = base.saturating_sub(32).max(1024);
+        let last = base.saturating_add(32);
+        let mut window: Vec<u16> = (first..=last).collect();
+        window.shuffle(&mut rng);
+        for p in window.into_iter().take(12) {
+            if chosen.insert(p) {
+                spread.push(addr(p));
+            }
+        }
+    }
+    spread.shuffle(&mut rng);
+    spread
 }
 
 fn predicted_ports(peer: Profile, dual: bool) -> Vec<u16> {
@@ -889,14 +946,31 @@ impl Plan {
         let (a, b) = (difficulty(local.mapping), difficulty(peer.mapping));
         let multi = a > b || (a == b && listen);
         let bilateral = a == 3 && b == 3;
-        let full_birthday = !firewall_friendly && allow_full_birthday && (a == 3 || b == 3);
+        let one_sided_stable_irregular = is_one_sided_stable_irregular(local.mapping, peer.mapping);
+        let low_ttl_available = super::is_public_ipv4(ip) && super::punch_preopen_ttl().is_some();
+        let full_birthday = allow_full_birthday
+            && (a == 3 || b == 3)
+            && (!firewall_friendly || (one_sided_stable_irregular && low_ttl_available));
+        // When local is Irregular and peer is Stable, peer sweeps outbound from peer.anchor.
+        // Local's birthday sockets only need to open pinholes on local's own CGNAT with low TTL
+        // so zero unsolicited flood packets ever hit peer's perimeter anti-attack firewall.
+        let silent_preopen = full_birthday
+            && multi
+            && !bilateral
+            && local.mapping == Mapping::Irregular
+            && peer.mapping == Mapping::Stable
+            && low_ttl_available;
+        if silent_preopen {
+            known = vec![addr(peer.anchor)];
+        }
         let dual = a == 1 && b == 1;
         let stealth_targets = build_stealth_targets(ip, peer, &known, dual);
         let raw_predicted = predicted_ports(peer, dual);
 
         let (known, predicted, spread, stealth_ms, predict_ms, birthday_ms) = if firewall_friendly {
             // Hard anti-scan ceiling: never touch more than FIREWALL_MAX_PORTS (8) distinct
-            // destination ports across all stages combined, and completely disable Birthday.
+            // destination ports across all stages combined, except for the silent one-sided
+            // birthday sweep where Irregular opens local CGNAT holes with low TTL.
             let mut bounded_ports: Vec<u16> = stealth_targets.iter().map(SocketAddr::port).collect();
             let mut push_bounded = |p: u16, cap: usize| {
                 if bounded_ports.len() < cap && !bounded_ports.contains(&p) {
@@ -918,16 +992,36 @@ impl Plan {
                 .filter(|p| bounded_ports.contains(p))
                 .map(addr)
                 .collect();
-            let stealth_ms = 600;
-            let predict_ms = if a == 1 || b == 1 { stealth_ms } else { 0 };
-            (
-                bounded_known,
-                bounded_predicted,
-                Vec::new(),
-                stealth_ms,
-                predict_ms,
-                u64::MAX,
-            )
+            if full_birthday && one_sided_stable_irregular {
+                let stealth_ms = 240;
+                let (spread, birthday_ms) = if silent_preopen {
+                    (Vec::new(), stealth_ms)
+                } else {
+                    (
+                        build_irregular_birthday_ports(ip, peer, targets),
+                        stealth_ms + 310,
+                    )
+                };
+                (
+                    bounded_known,
+                    bounded_predicted,
+                    spread,
+                    stealth_ms,
+                    0,
+                    birthday_ms,
+                )
+            } else {
+                let stealth_ms = 600;
+                let predict_ms = if a == 1 || b == 1 { stealth_ms } else { 0 };
+                (
+                    bounded_known,
+                    bounded_predicted,
+                    Vec::new(),
+                    stealth_ms,
+                    predict_ms,
+                    u64::MAX,
+                )
+            }
         } else {
             let predicted: Vec<SocketAddr> = raw_predicted.into_iter().map(addr).collect();
             let mut spread = Vec::new();
@@ -947,37 +1041,22 @@ impl Plan {
                 0
             };
             let birthday_ms = if full_birthday {
-                if peer.mapping == Mapping::Irregular {
-                    // Irregular CGNATs jump across disjoint ephemeral pools; keep a small cluster
-                    // around observed ports, then fill with uniform full-range samples without replacement.
-                    let mut chosen = HashSet::with_capacity(1600);
-                    for base in std::iter::once(peer.anchor)
-                        .chain(targets.iter().map(SocketAddr::port).take(8))
-                    {
-                        let first = base.saturating_sub(64).max(1024);
-                        let last = base.saturating_add(64);
+                if silent_preopen {
+                    // Skip multi-port Direct probing against a Stable peer and immediately open
+                    // low-TTL local CGNAT pinholes after the brief Stealth check.
+                    stealth_ms
+                } else {
+                    if peer.mapping == Mapping::Irregular {
+                        spread = build_irregular_birthday_ports(ip, peer, targets);
+                    } else {
+                        let first = peer.anchor.saturating_sub(64).max(1024);
+                        let last = peer.anchor.saturating_add(64);
                         let mut window: Vec<u16> = (first..=last).collect();
                         window.shuffle(&mut rng);
-                        for p in window.into_iter().take(24) {
-                            if chosen.insert(p) {
-                                spread.push(addr(p));
-                            }
-                        }
+                        spread.extend(window.into_iter().take(96).map(addr));
                     }
-                    let mut full_pool: Vec<u16> =
-                        (1024..=65535).filter(|p| !chosen.contains(p)).collect();
-                    full_pool.shuffle(&mut rng);
-                    let need = 1600usize.saturating_sub(spread.len());
-                    spread.extend(full_pool.into_iter().take(need).map(addr));
-                    spread.shuffle(&mut rng);
-                } else {
-                    let first = peer.anchor.saturating_sub(64).max(1024);
-                    let last = peer.anchor.saturating_add(64);
-                    let mut window: Vec<u16> = (first..=last).collect();
-                    window.shuffle(&mut rng);
-                    spread.extend(window.into_iter().take(96).map(addr));
+                    stealth_ms + 180 + if multi || bilateral { 0 } else { 130 }
                 }
-                stealth_ms + 180 + if multi || bilateral { 0 } else { 130 }
             } else if a == 0 && b == 0 {
                 // Two Stable NATs never benefit from blind random port spraying.
                 u64::MAX
@@ -1011,6 +1090,7 @@ impl Plan {
             multi,
             bilateral,
             full_birthday,
+            silent_preopen,
             firewall_friendly,
             stealth_ms,
             predict_ms,
@@ -1073,9 +1153,15 @@ impl Plan {
     }
 
     fn pacing(&self, stage: Strategy) -> (usize, Duration) {
+        if stage == Strategy::Birthday && self.silent_preopen {
+            // Low-TTL pre-open never reaches the peer WAN; open all local CGNAT pinholes
+            // within ~640ms so the Stable peer's grid sweep hits immediately.
+            return (8, Duration::from_millis(20));
+        }
         if self.firewall_friendly {
             match stage {
                 Strategy::Stealth => (1, Duration::from_millis(150)),
+                Strategy::Birthday if self.full_birthday => (3, Duration::from_millis(20)),
                 _ => (1, Duration::from_millis(90)),
             }
         } else {
@@ -1186,7 +1272,9 @@ async fn run(
 ) -> ResultType<MultiportPunchWinner> {
     let start = Instant::now();
     let deadline = start + max_time;
-    let quiet_default = if plan.firewall_friendly {
+    let quiet_default = if plan.full_birthday {
+        if listen { 5000 } else { 4200 }
+    } else if plan.firewall_friendly {
         if plan.bilateral {
             if listen { 2000 } else { 1100 }
         } else if listen {
@@ -1196,25 +1284,31 @@ async fn run(
         }
     } else if listen {
         5000
-    } else if plan.full_birthday {
-        4200
     } else {
         3500
     };
     let quiet_until = start + super::punch_early_abort_duration(quiet_default, max_time);
-    let cap = if plan.firewall_friendly {
-        super::multiport_punch_max_probes(FIREWALL_MAX_PROBES).min(48)
+    let cap = if plan.silent_preopen {
+        super::multiport_punch_max_probes((MAX_BIRTHDAY_SOCKETS as u32) + 96).min(600)
     } else if plan.full_birthday {
-        super::multiport_punch_max_probes(1800).min(2000)
+        if plan.firewall_friendly {
+            super::multiport_punch_max_probes(1600).min(1800)
+        } else {
+            super::multiport_punch_max_probes(2200).min(2800)
+        }
+    } else if plan.firewall_friendly {
+        super::multiport_punch_max_probes(FIREWALL_MAX_PROBES).min(48)
     } else {
         super::multiport_punch_max_probes(600).min(1200)
     };
-    let probe_cap = if plan.firewall_friendly {
+    let probe_cap = if plan.silent_preopen {
+        cap.saturating_sub(32)
+    } else if plan.firewall_friendly && !plan.full_birthday {
         cap.saturating_sub(8)
     } else {
         cap.saturating_sub(if plan.full_birthday { 120 } else { (cap / 8).min(60) })
     };
-    let mut sockets: Vec<Arc<UdpSocket>> = if plan.firewall_friendly {
+    let mut sockets: Vec<Arc<UdpSocket>> = if plan.firewall_friendly && !plan.silent_preopen {
         initial_sockets
             .iter()
             .take(FIREWALL_MAX_SOCKETS)
@@ -1246,8 +1340,9 @@ async fn run(
     let mut next_confirm = start;
     let mut last_reverse = vec![None; sockets.len()];
     let mut birthday_expanded = false;
+    let mut silent_opened = 0usize;
     log::info!(
-        "IPv4 UDP v1 plan: local={:?}(anchor={}), peer={:?}(anchor={}), listener={listen}, ff={}, multi={}, bilateral={}, full_birthday={}, stealth_ms={}, predict_ms={}, birthday_ms={}",
+        "IPv4 UDP v1 plan: local={:?}(anchor={}), peer={:?}(anchor={}), listener={listen}, ff={}, multi={}, bilateral={}, full_birthday={}, silent_preopen={}, stealth_ms={}, predict_ms={}, birthday_ms={}",
         plan.local.mapping,
         plan.local.anchor,
         plan.peer.mapping,
@@ -1256,6 +1351,7 @@ async fn run(
         plan.multi,
         plan.bilateral,
         plan.full_birthday,
+        plan.silent_preopen,
         plan.stealth_ms,
         plan.predict_ms,
         plan.birthday_ms,
@@ -1331,8 +1427,13 @@ async fn run(
                         && plan.local.mapping == Mapping::Irregular
                     {
                         birthday_expanded = true;
+                        let default_target = if plan.silent_preopen {
+                            MAX_BIRTHDAY_SOCKETS
+                        } else {
+                            DEFAULT_BIRTHDAY_SOCKETS
+                        };
                         let target = super::env_value::<usize>("RUSTDESK_BIRTHDAY_SOCKETS")
-                            .unwrap_or(DEFAULT_BIRTHDAY_SOCKETS)
+                            .unwrap_or(default_target)
                             .clamp(sockets.len(), MAX_BIRTHDAY_SOCKETS);
                         let before = sockets.len();
                         let added = expand_birthday_sockets(&mut sockets, target).await;
@@ -1343,16 +1444,53 @@ async fn run(
                                 reads.push(receive(i, socket.clone()));
                             }
                             log::info!(
-                                "IPv4 UDP v1 birthday sockets expanded: {} -> {} (target={})",
+                                "IPv4 UDP v1 birthday sockets expanded: {} -> {} (target={}, silent_preopen={})",
                                 before,
                                 sockets.len(),
                                 target,
+                                plan.silent_preopen,
                             );
                         }
                     }
                 }
                 if stats.probes_sent >= probe_cap {
                     next_send_at = deadline;
+                    continue;
+                }
+                if stage == Strategy::Birthday && plan.silent_preopen {
+                    let (batch, interval) = plan.pacing(stage);
+                    let addr = plan.known[0];
+                    distinct_ports.insert(addr.port());
+                    for _ in 0..batch {
+                        if silent_opened >= sockets.len() || stats.probes_sent >= probe_cap {
+                            break;
+                        }
+                        let idx = silent_opened;
+                        silent_opened += 1;
+                        if let Some(ttl) = silent_birthday_ttl(idx) {
+                            if super::send_low_ttl_preopen_with_ttl(
+                                &sockets[idx],
+                                addr,
+                                &frames.ping,
+                                ttl,
+                            )
+                            .await
+                            {
+                                stats.probes_sent += 1;
+                            }
+                        }
+                    }
+                    next_send_at = if silent_opened >= sockets.len() || stats.probes_sent >= probe_cap {
+                        log::debug!(
+                            "IPv4 silent low-TTL pre-open completed: {}/{} sockets armed toward {}",
+                            silent_opened,
+                            sockets.len(),
+                            addr,
+                        );
+                        deadline
+                    } else {
+                        Instant::now() + interval
+                    };
                     continue;
                 }
                 let (batch, interval) = plan.pacing(stage);
