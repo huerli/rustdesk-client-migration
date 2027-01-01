@@ -890,11 +890,31 @@ pub fn peer_exists(id: &str) -> bool {
 
 #[inline]
 pub fn get_lan_peers() -> Vec<HashMap<&'static str, String>> {
+    #[cfg(not(target_os = "ios"))]
+    let local_nets = crate::lan::local_lan_ipv4_nets();
     config::LanPeers::load()
         .peers
         .iter()
-        .map(|peer| {
-            let mut ips: Vec<&str> = peer.ip_mac.keys().map(String::as_str).collect();
+        .filter_map(|peer| {
+            let mut ips: Vec<&str> = peer
+                .ip_mac
+                .keys()
+                .map(String::as_str)
+                .filter(|ip| {
+                    #[cfg(not(target_os = "ios"))]
+                    {
+                        crate::lan::is_ip_in_local_lan_subnets(ip, &local_nets)
+                    }
+                    #[cfg(target_os = "ios")]
+                    {
+                        let _ = ip;
+                        true
+                    }
+                })
+                .collect();
+            if ips.is_empty() {
+                return None;
+            }
             ips.sort_by(|a, b| match (
                 a.parse::<std::net::Ipv4Addr>(),
                 b.parse::<std::net::Ipv4Addr>(),
@@ -904,14 +924,14 @@ pub fn get_lan_peers() -> Vec<HashMap<&'static str, String>> {
                 (Err(_), Ok(_)) => std::cmp::Ordering::Greater,
                 (Err(_), Err(_)) => a.cmp(b),
             });
-            HashMap::<&str, String>::from_iter([
+            Some(HashMap::<&str, String>::from_iter([
                 ("id", peer.id.clone()),
                 ("username", peer.username.clone()),
                 ("hostname", peer.hostname.clone()),
                 ("platform", peer.platform.clone()),
                 ("online", peer.online.to_string()),
                 ("ip_addresses", ips.join(",")),
-            ])
+            ]))
         })
         .collect()
 }

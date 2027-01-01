@@ -474,6 +474,52 @@ pub(crate) fn local_lan_ips() -> Vec<String> {
     gw_private
 }
 
+#[cfg(not(target_os = "ios"))]
+pub(crate) fn local_lan_ipv4_nets() -> Vec<default_net::ip::Ipv4Net> {
+    let mut nets = Vec::new();
+    for iface in get_interfaces() {
+        #[cfg(not(target_os = "android"))]
+        if !iface.is_up()
+            || !iface.is_broadcast()
+            || iface.is_loopback()
+            || iface.is_point_to_point()
+        {
+            continue;
+        }
+        #[cfg(target_os = "android")]
+        if !iface.is_up() || iface.is_loopback() || iface.is_tun() {
+            continue;
+        }
+        for net in ordered_interface_ipv4_nets(&iface) {
+            if (1..=30).contains(&net.prefix_len)
+                && !nets.iter().any(|n: &default_net::ip::Ipv4Net| {
+                    n.network() == net.network() && n.prefix_len == net.prefix_len
+                })
+            {
+                nets.push(net);
+            }
+        }
+    }
+    nets
+}
+
+#[cfg(not(target_os = "ios"))]
+pub(crate) fn is_ip_in_local_lan_subnets(
+    ip: &str,
+    local_nets: &[default_net::ip::Ipv4Net],
+) -> bool {
+    #[cfg(target_os = "android")]
+    if local_nets.is_empty() {
+        return true;
+    }
+    let Ok(v4) = ip.parse::<Ipv4Addr>() else {
+        return false;
+    };
+    local_nets
+        .iter()
+        .any(|net| net.network() < v4 && v4 < net.broadcast())
+}
+
 pub(crate) fn sync_known_peer_ip(peer_id: &str, ip: IpAddr) {
     #[cfg(all(feature = "flutter", not(any(target_os = "android", target_os = "ios"))))]
     if let IpAddr::V4(v4) = ip {

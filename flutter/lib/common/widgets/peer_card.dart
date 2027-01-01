@@ -131,6 +131,7 @@ Peer peerWithLanStatus(Peer peer, Iterable<Peer> lanPeers) {
   final normId = peer.id.replaceAll(' ', '');
   final trimmedId = peer.id.trim();
   for (final lan in lanPeers) {
+    if (!lan.online) continue;
     final lanNormId = lan.id.replaceAll(' ', '');
     final lanIps = lan.ipAddresses.isNotEmpty
         ? lan.ipAddresses
@@ -142,9 +143,7 @@ Peer peerWithLanStatus(Peer peer, Iterable<Peer> lanPeers) {
     if (lanNormId == normId || lanIps.contains(trimmedId)) {
       final copy =
           peer is AccountPeer ? AccountPeer.copy(peer) : Peer.copy(peer);
-      if (lan.online) {
-        copy.online = true;
-      }
+      copy.online = true;
       if (lan.ipAddresses.isNotEmpty) {
         copy.ipAddresses = lan.ipAddresses;
       }

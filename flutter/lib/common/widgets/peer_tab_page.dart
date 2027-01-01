@@ -404,6 +404,10 @@ class _PeerTabPageState extends State<PeerTabPage>
                       context,
                       filtered,
                       lan.map((p) => normalizePeerId(p.id)).toSet(),
+                      lan
+                          .where((p) => p.online)
+                          .map((p) => normalizePeerId(p.id))
+                          .toSet(),
                       query.isNotEmpty || group.isNotEmpty,
                       showLan)
                   : entries[switch (_desktopTab) {
@@ -683,14 +687,22 @@ class _PeerTabPageState extends State<PeerTabPage>
     );
   }
 
-  Widget _buildDesktopOverview(BuildContext context, List<Peer> devices,
-      Set<String> lanIds, bool filtering, bool showLan) {
+  Widget _buildDesktopOverview(
+      BuildContext context,
+      List<Peer> devices,
+      Set<String> lanIds,
+      Set<String> onlineLanIds,
+      bool filtering,
+      bool showLan) {
     final p = ClientPalette.of(context);
     final ui = peerCardUiType.value;
     final local = <Peer>[];
     final remote = <Peer>[];
     for (final peer in devices) {
-      final nearby = showLan && lanIds.contains(normalizePeerId(peer.id));
+      final id = normalizePeerId(peer.id);
+      final nearby = showLan &&
+          (onlineLanIds.contains(id) ||
+              (peer is! AccountPeer && !peer.online && lanIds.contains(id)));
       (nearby ? local : remote).add(peer);
     }
     final onlineLanCount = local.where((peer) => peer.online).length;
