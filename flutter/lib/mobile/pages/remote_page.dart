@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -159,7 +160,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual, overlays: []);
+      _enterImmersive();
       gFFI.dialogManager
           .showLoading(translate('Connecting...'), onCancel: closeConnection);
     });
@@ -257,9 +258,18 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
         overlays: SystemUiOverlay.values);
   }
 
+  void _enterImmersive() {
+    if (isAndroid) {
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    } else {
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual, overlays: []);
+    }
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      if (isAndroid) _enterImmersive();
       trySyncClipboard();
     } else if (_showQwerty) {
       _closeQwerty();
@@ -372,7 +382,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
         _mobileFocusNode.unfocus();
         _physicalFocusNode.requestFocus();
       }
-      SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual, overlays: []);
+      _enterImmersive();
       // [pi.version.isNotEmpty] -> check ready or not, avoid login without soft-keyboard
       if (gFFI.chatModel.chatWindowOverlayEntry == null &&
           gFFI.ffiModel.pi.version.isNotEmpty) {
@@ -399,8 +409,12 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       _timer?.cancel();
       _timer = Timer(kMobileDelaySoftKeyboardFocus, () {
         if (!mounted || _showQwerty) return;
-        SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual,
-            overlays: SystemUiOverlay.values);
+        if (!isAndroid) {
+          SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual,
+              overlays: SystemUiOverlay.values);
+        } else {
+          _enterImmersive();
+        }
         if (isAndroid && (!_showEdit || !_canType ||
             gFFI.chatModel.softKeyboardRequested.value)) return;
         _mobileFocusNode.requestFocus();
@@ -655,8 +669,12 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       _timer = Timer(kMobileDelaySoftKeyboardFocus, () {
         if (!mounted || !_showEdit || _showQwerty || (isAndroid && (!_canType ||
             !inputModel.keyboardInputAllowed || gFFI.chatModel.softKeyboardRequested.value))) return;
-        SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual,
-            overlays: SystemUiOverlay.values);
+        if (!isAndroid) {
+          SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual,
+              overlays: SystemUiOverlay.values);
+        } else {
+          _enterImmersive();
+        }
         _mobileFocusNode.requestFocus();
       });
     });
@@ -753,7 +771,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                     translate: translate,
                     mac: gFFI.ffiModel.pi.platform == kPeerPlatformMacOS,
                   )
-                else if (!isAndroid || !_showEdit)
+                else if (!isAndroid)
                   _bottomWidget(),
                 gFFI.ffiModel.pi.isSet.isFalse
                     ? emptyOverlay(MyTheme.canvasColor)
@@ -767,11 +785,18 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
             // is only evaluated on the first build.
             () => getRawPointerAndKeyBody(Overlay.wrap(
                 child: Builder(builder: (context) {
+                  final isAndroidLandscape = isAndroid &&
+                      MediaQuery.orientationOf(context) ==
+                          Orientation.landscape;
                   return Container(
                     color: kColorCanvas,
                     child: isWebDesktop
                         ? getBodyForDesktopWithListener()
                         : SafeArea(
+                            top: !isAndroidLandscape,
+                            bottom: !isAndroid,
+                            left: !isAndroidLandscape,
+                            right: !isAndroidLandscape,
                             child: LayoutBuilder(builder: (ctx, bounds) {
                               final orientation =
                                   bounds.maxWidth > bounds.maxHeight
@@ -824,6 +849,23 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
             AndroidEdgeToolbarHandle(
               onExpand: () => setState(() => _showBar = true),
             ),
+          if (isAndroid && !_showQwerty && !_showEdit)
+            Obx(() {
+              if (gFFI.ffiModel.pi.isSet.isFalse ||
+                  gFFI.ffiModel.waitForFirstImage.isTrue ||
+                  gFFI.ffiModel.pi.displays.isEmpty) {
+                return const SizedBox.shrink();
+              }
+              if (!_showGestureHelp && !_showBar) {
+                return const SizedBox.shrink();
+              }
+              return Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: _bottomWidget(),
+              );
+            }),
           if (isAndroid && !_showGestureHelp && !keyboardIsVisible && !_showQwerty)
             ValueListenableBuilder<bool>(
               valueListenable: AndroidRemotePrefs.showSessionHud,
@@ -1511,18 +1553,82 @@ class KeyHelpTools extends StatefulWidget {
 }
 
 class _KeyHelpToolsState extends State<KeyHelpTools> {
+  static const Duration _handleIdleDuration = Duration(seconds: 3);
   bool _more = !isAndroid;
   var _fn = false;
   var _pin = false;
+  bool _expanded = false;
+  double _handleYFraction = 0.5;
+  bool _handleDimmed = false;
+  Timer? _dimTimer;
   final _keyboardVisibilityController = KeyboardVisibilityController();
   final _key = GlobalKey();
   Timer? _boundsTimer;
 
   @override
+  void initState() {
+    super.initState();
+    if (isAndroid) {
+      AndroidRemotePrefs.ensureLoaded();
+      AndroidRemotePrefs.edgeHandleAutoDim.addListener(_onAutoDimChanged);
+      _scheduleHandleDim();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant KeyHelpTools oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!isAndroid) return;
+    if (!widget.requestShow && oldWidget.requestShow && !_pin) {
+      _expanded = false;
+      _fn = false;
+      _more = false;
+    } else if (widget.requestShow && !oldWidget.requestShow) {
+      _wakeHandle();
+    }
+  }
+
+  @override
   void dispose() {
     _boundsTimer?.cancel();
+    _dimTimer?.cancel();
+    if (isAndroid) {
+      AndroidRemotePrefs.edgeHandleAutoDim.removeListener(_onAutoDimChanged);
+    }
     super.dispose();
   }
+
+  void _onAutoDimChanged() {
+    if (!mounted) return;
+    if (!AndroidRemotePrefs.edgeHandleAutoDim.value) {
+      _dimTimer?.cancel();
+      if (_handleDimmed) setState(() => _handleDimmed = false);
+    } else {
+      _scheduleHandleDim();
+    }
+  }
+
+  void _scheduleHandleDim() {
+    _dimTimer?.cancel();
+    if (!isAndroid || !AndroidRemotePrefs.edgeHandleAutoDim.value) return;
+    _dimTimer = Timer(_handleIdleDuration, () {
+      if (mounted &&
+          AndroidRemotePrefs.edgeHandleAutoDim.value &&
+          !_expanded) {
+        setState(() => _handleDimmed = true);
+      }
+    });
+  }
+
+  void _wakeHandle() {
+    if (_handleDimmed) setState(() => _handleDimmed = false);
+    _scheduleHandleDim();
+  }
+
+  bool get _androidInputReady =>
+      inputModel.keyboardInputAllowed &&
+      inputModel.keyboardPerm &&
+      !inputModel.isViewOnly;
 
   InputModel get inputModel => gFFI.inputModel;
 
@@ -1545,58 +1651,487 @@ class _KeyHelpToolsState extends State<KeyHelpTools> {
             : Text(translate(text),
                 style: TextStyle(color: Colors.white, fontSize: 11)),
         onPressed: () {
-          if (isAndroid && (!inputModel.keyboardInputAllowed || !inputModel.keyboardPerm || inputModel.isViewOnly)) return;
+          if (isAndroid && !_androidInputReady) return;
           onPressed();
         });
   }
 
-  Widget _androidRow(List<Widget> modifiers, List<Widget> commands,
-      List<Widget> functionKeys, List<Widget> navigation) {
-    Widget strip(Iterable<Widget> buttons) => SingleChildScrollView(
-      primary: false,
-      scrollDirection: Axis.horizontal,
-      child: Row(children: [
-        for (final item in buttons)
-          if (item is! SizedBox)
-            ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
-              child: item,
-            ),
-      ]),
-    );
+  void _sendAndroidDrawerKey(VoidCallback action, {bool autoCollapse = true}) {
+    if (!_androidInputReady) return;
+    action();
+    if (autoCollapse && !_pin && mounted) {
+      setState(() {
+        _expanded = false;
+        _fn = false;
+      });
+      _scheduleHandleDim();
+    }
+  }
+
+  Widget _androidDrawerKey(
+    String label,
+    VoidCallback onTap, {
+    bool active = false,
+    bool accent = false,
+    bool danger = false,
+    IconData? icon,
+  }) {
+    final bg = active
+        ? MyTheme.accent
+        : danger
+            ? const Color(0x38EF4444)
+            : accent
+                ? const Color(0x333B82F6)
+                : const Color(0x18FFFFFF);
+    final fg = active
+        ? Colors.white
+        : danger
+            ? const Color(0xFFFCA5A5)
+            : accent
+                ? const Color(0xFF9FC5FF)
+                : Colors.white;
     return Material(
-      key: _key,
-      color: ClientPalette.sessionBar,
-      child: SingleChildScrollView(
-        primary: false,
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Row(children: [
-            if (widget.onQwerty != null)
-              TextButton.icon(
-                style: TextButton.styleFrom(
-                  foregroundColor: const Color(0xFF9FC5FF),
-                  minimumSize: const Size(72, 44),
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      color: bg,
+      borderRadius: BorderRadius.circular(7),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(7),
+        onTap: onTap,
+        child: Container(
+          height: 30,
+          alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: icon != null
+              ? Icon(icon, size: 16, color: fg)
+              : FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    style: TextStyle(
+                      color: fg,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
                 ),
-                onPressed: widget.onQwerty,
-                icon: const Icon(Icons.keyboard_alt_outlined, size: 18),
-                label: Text(translate('26 keys'),
-                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-              ),
-            Expanded(child: strip([...modifiers, ...commands])),
-            if (widget.onHide != null)
-              IconButton(
-                tooltip: translate('Hide keyboard'),
-                constraints: const BoxConstraints.tightFor(width: 44, height: 44),
-                icon: const Icon(Icons.keyboard_arrow_down_rounded, color: Colors.white),
-                onPressed: widget.onHide,
-              ),
-          ]),
-          if (_fn || _more) strip(_fn ? functionKeys : navigation),
-        ]),
+        ),
       ),
     );
+  }
+
+  Widget _androidGridRow(List<Widget> children) => Row(
+        children: [
+          for (var i = 0; i < children.length; i++) ...[
+            if (i > 0) const SizedBox(width: 5),
+            Expanded(child: children[i]),
+          ],
+        ],
+      );
+
+  Widget _androidFloatingHelper(bool isMac, bool isWin, bool isLinux) {
+    final modBadges = <String>[
+      if (inputModel.ctrl) 'C',
+      if (inputModel.alt) 'A',
+      if (inputModel.shift) 'S',
+      if (inputModel.command) (isMac ? '⌘' : 'W'),
+    ];
+    final hasMod = modBadges.isNotEmpty;
+    const double handleWidth = 18;
+    const double handleHeight = 58;
+
+    return LayoutBuilder(builder: (context, bounds) {
+      final usable =
+          (bounds.maxHeight - handleHeight).clamp(0.0, double.infinity);
+      final top = usable * _handleYFraction;
+
+      if (!_expanded) {
+        return SizedBox.expand(
+          child: Stack(
+            children: [
+              Positioned(
+                left: 0,
+                top: top,
+                child: AnimatedOpacity(
+                  duration: const Duration(milliseconds: 260),
+                  opacity: (!hasMod && _handleDimmed) ? 0.30 : 0.94,
+                  child: Tooltip(
+                    message: translate('Keyboard'),
+                    child: GestureDetector(
+                      onTap: () {
+                        _dimTimer?.cancel();
+                        setState(() {
+                          _handleDimmed = false;
+                          _expanded = true;
+                        });
+                      },
+                      onVerticalDragStart: (_) => _wakeHandle(),
+                      onVerticalDragUpdate: (details) {
+                        if (usable <= 0) return;
+                        setState(() {
+                          _handleYFraction = ((top + details.delta.dy) / usable)
+                              .clamp(0.12, 0.88);
+                        });
+                      },
+                      onVerticalDragEnd: (_) => _scheduleHandleDim(),
+                      child: Container(
+                        key: _key,
+                        width: handleWidth,
+                        height: handleHeight,
+                        decoration: BoxDecoration(
+                          color: hasMod
+                              ? MyTheme.accent
+                              : ClientPalette.sessionBar.withOpacity(0.88),
+                          borderRadius: const BorderRadius.horizontal(
+                            right: Radius.circular(9),
+                          ),
+                          border: Border(
+                            right: BorderSide(
+                                color: hasMod
+                                    ? const Color(0x999FC5FF)
+                                    : const Color(0x45FFFFFF)),
+                            top: BorderSide(
+                                color: hasMod
+                                    ? const Color(0x999FC5FF)
+                                    : const Color(0x45FFFFFF)),
+                            bottom: BorderSide(
+                                color: hasMod
+                                    ? const Color(0x999FC5FF)
+                                    : const Color(0x45FFFFFF)),
+                          ),
+                          boxShadow: const [
+                            BoxShadow(
+                              color: Color(0x55000000),
+                              blurRadius: 8,
+                              offset: Offset(2, 2),
+                            ),
+                          ],
+                        ),
+                        alignment: Alignment.center,
+                        child: hasMod
+                            ? Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  for (final ch in modBadges)
+                                    Text(
+                                      ch,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 9.5,
+                                        fontWeight: FontWeight.w700,
+                                        height: 1.05,
+                                      ),
+                                    ),
+                                ],
+                              )
+                            : const Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(Icons.keyboard_outlined,
+                                      size: 12, color: Color(0xFF9FC5FF)),
+                                  SizedBox(height: 2),
+                                  Icon(Icons.chevron_right_rounded,
+                                      size: 13, color: Colors.white),
+                                ],
+                              ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      }
+
+      final drawerWidth =
+          math.min(232.0, math.max(180.0, bounds.maxWidth - 16.0));
+      final alignY = (_handleYFraction * 2 - 1).clamp(-0.85, 0.85).toDouble();
+      final metaLabel = isMac ? 'Cmd' : 'Win';
+
+      Widget headerIcon(IconData icon, String tip, VoidCallback onTap,
+          {bool active = false}) {
+        return Tooltip(
+          message: tip,
+          child: Material(
+            color: active ? MyTheme.accent : const Color(0x18FFFFFF),
+            borderRadius: BorderRadius.circular(7),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(7),
+              onTap: onTap,
+              child: SizedBox(
+                width: 28,
+                height: 26,
+                child: Icon(icon, size: 15, color: Colors.white),
+              ),
+            ),
+          ),
+        );
+      }
+
+      return SizedBox.expand(
+        child: Align(
+          alignment: Alignment(-1, alignY),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+            child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: drawerWidth,
+              maxHeight: math.max(120.0, bounds.maxHeight - 16.0),
+            ),
+            child: Material(
+              key: _key,
+              color: ClientPalette.sessionBar.withOpacity(0.94),
+              elevation: 8,
+              shadowColor: const Color(0x88000000),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(13),
+                side: const BorderSide(color: Color(0x40FFFFFF)),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(8),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        if (widget.onQwerty != null)
+                          Expanded(
+                            child: _androidDrawerKey(
+                              translate('26 keys'),
+                              () {
+                                setState(() {
+                                  _expanded = false;
+                                  _fn = false;
+                                });
+                                widget.onQwerty?.call();
+                              },
+                              accent: true,
+                            ),
+                          )
+                        else
+                          const Spacer(),
+                        const SizedBox(width: 6),
+                        headerIcon(
+                          Icons.push_pin_rounded,
+                          'Pin',
+                          () => setState(() => _pin = !_pin),
+                          active: _pin,
+                        ),
+                        const SizedBox(width: 5),
+                        headerIcon(
+                          Icons.close_rounded,
+                          translate('Close'),
+                          () {
+                            setState(() {
+                              _expanded = false;
+                              _fn = false;
+                            });
+                            _scheduleHandleDim();
+                          },
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    _androidGridRow([
+                      _androidDrawerKey(
+                        'Ctrl',
+                        () => _sendAndroidDrawerKey(
+                          () => setState(
+                              () => inputModel.ctrl = !inputModel.ctrl),
+                          autoCollapse: false,
+                        ),
+                        active: inputModel.ctrl,
+                      ),
+                      _androidDrawerKey(
+                        'Alt',
+                        () => _sendAndroidDrawerKey(
+                          () =>
+                              setState(() => inputModel.alt = !inputModel.alt),
+                          autoCollapse: false,
+                        ),
+                        active: inputModel.alt,
+                      ),
+                      _androidDrawerKey(
+                        'Shift',
+                        () => _sendAndroidDrawerKey(
+                          () => setState(
+                              () => inputModel.shift = !inputModel.shift),
+                          autoCollapse: false,
+                        ),
+                        active: inputModel.shift,
+                      ),
+                      _androidDrawerKey(
+                        metaLabel,
+                        () => _sendAndroidDrawerKey(
+                          () => setState(
+                              () => inputModel.command = !inputModel.command),
+                          autoCollapse: false,
+                        ),
+                        active: inputModel.command,
+                      ),
+                    ]),
+                    const SizedBox(height: 6),
+                    if (!_fn) ...[
+                      _androidGridRow([
+                        _androidDrawerKey(
+                          'Esc',
+                          () => _sendAndroidDrawerKey(
+                              () => inputModel.inputKey('VK_ESCAPE')),
+                        ),
+                        _androidDrawerKey(
+                          'Tab',
+                          () => _sendAndroidDrawerKey(
+                              () => inputModel.inputKey('VK_TAB')),
+                        ),
+                        _androidDrawerKey(
+                          'Del',
+                          () => _sendAndroidDrawerKey(
+                              () => inputModel.inputKey('VK_DELETE')),
+                        ),
+                        _androidDrawerKey(
+                          'Enter',
+                          () => _sendAndroidDrawerKey(
+                              () => inputModel.inputKey('VK_ENTER')),
+                        ),
+                      ]),
+                      const SizedBox(height: 5),
+                      _androidGridRow([
+                        _androidDrawerKey(
+                          '←',
+                          () => _sendAndroidDrawerKey(
+                              () => inputModel.inputKey('VK_LEFT'),
+                              autoCollapse: false),
+                          icon: Icons.keyboard_arrow_left_rounded,
+                        ),
+                        _androidDrawerKey(
+                          '↑',
+                          () => _sendAndroidDrawerKey(
+                              () => inputModel.inputKey('VK_UP'),
+                              autoCollapse: false),
+                          icon: Icons.keyboard_arrow_up_rounded,
+                        ),
+                        _androidDrawerKey(
+                          '↓',
+                          () => _sendAndroidDrawerKey(
+                              () => inputModel.inputKey('VK_DOWN'),
+                              autoCollapse: false),
+                          icon: Icons.keyboard_arrow_down_rounded,
+                        ),
+                        _androidDrawerKey(
+                          '→',
+                          () => _sendAndroidDrawerKey(
+                              () => inputModel.inputKey('VK_RIGHT'),
+                              autoCollapse: false),
+                          icon: Icons.keyboard_arrow_right_rounded,
+                        ),
+                      ]),
+                      const SizedBox(height: 5),
+                      _androidGridRow([
+                        _androidDrawerKey(
+                          isMac ? 'Cmd+C' : 'Ctrl+C',
+                          () => _sendAndroidDrawerKey(
+                              () => sendPrompt(isMac, 'VK_C')),
+                        ),
+                        _androidDrawerKey(
+                          isMac ? 'Cmd+V' : 'Ctrl+V',
+                          () => _sendAndroidDrawerKey(
+                              () => sendPrompt(isMac, 'VK_V')),
+                        ),
+                        _androidDrawerKey(
+                          'Fn',
+                          () => setState(() => _fn = true),
+                          accent: true,
+                        ),
+                        if (widget.onHide != null)
+                          _androidDrawerKey(
+                            translate('Hide keyboard'),
+                            () {
+                              setState(() {
+                                _expanded = false;
+                                _fn = false;
+                              });
+                              widget.onHide?.call();
+                            },
+                            danger: true,
+                            icon: Icons.keyboard_hide_rounded,
+                          )
+                        else
+                          _androidDrawerKey(
+                            isMac ? 'Cmd+S' : 'Ctrl+S',
+                            () => _sendAndroidDrawerKey(
+                                () => sendPrompt(isMac, 'VK_S')),
+                          ),
+                      ]),
+                    ] else ...[
+                      for (var row = 0; row < 3; row++) ...[
+                        if (row > 0) const SizedBox(height: 5),
+                        _androidGridRow([
+                          for (var col = 1; col <= 4; col++)
+                            _androidDrawerKey(
+                              'F${row * 4 + col}',
+                              () => _sendAndroidDrawerKey(() => inputModel
+                                  .inputKey('VK_F${row * 4 + col}')),
+                            ),
+                        ]),
+                      ],
+                      const SizedBox(height: 5),
+                      _androidGridRow([
+                        _androidDrawerKey(
+                          'Home',
+                          () => _sendAndroidDrawerKey(
+                              () => inputModel.inputKey('VK_HOME')),
+                        ),
+                        _androidDrawerKey(
+                          'End',
+                          () => _sendAndroidDrawerKey(
+                              () => inputModel.inputKey('VK_END')),
+                        ),
+                        _androidDrawerKey(
+                          'PgUp',
+                          () => _sendAndroidDrawerKey(
+                              () => inputModel.inputKey('VK_PRIOR')),
+                        ),
+                        _androidDrawerKey(
+                          'PgDn',
+                          () => _sendAndroidDrawerKey(
+                              () => inputModel.inputKey('VK_NEXT')),
+                        ),
+                      ]),
+                      const SizedBox(height: 5),
+                      _androidGridRow([
+                        _androidDrawerKey(
+                          'Ins',
+                          () => _sendAndroidDrawerKey(
+                              () => inputModel.inputKey('VK_INSERT')),
+                        ),
+                        _androidDrawerKey(
+                          (isWin || isLinux) ? 'PrtScr' : 'Menu',
+                          () => _sendAndroidDrawerKey(() => inputModel.inputKey(
+                              (isWin || isLinux) ? 'VK_SNAPSHOT' : 'Apps')),
+                        ),
+                        _androidDrawerKey(
+                          isMac ? 'Cmd+S' : 'Ctrl+S',
+                          () => _sendAndroidDrawerKey(
+                              () => sendPrompt(isMac, 'VK_S')),
+                        ),
+                        _androidDrawerKey(
+                          translate('Back'),
+                          () => setState(() => _fn = false),
+                          accent: true,
+                        ),
+                      ]),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+      );
+    });
   }
 
   _updateRect() {
@@ -1627,12 +2162,16 @@ class _KeyHelpToolsState extends State<KeyHelpTools> {
           .keyHelpToolsVisibilityChanged(null, widget.keyboardIsVisible);
       return Offstage();
     }
-    final size = MediaQuery.of(context).size;
-
     final pi = gFFI.ffiModel.pi;
     final isMac = pi.platform == kPeerPlatformMacOS;
     final isWin = pi.platform == kPeerPlatformWindows;
     final isLinux = pi.platform == kPeerPlatformLinux;
+    if (isAndroid) {
+      _boundsTimer?.cancel();
+      _boundsTimer = Timer(const Duration(milliseconds: 500), _updateRect);
+      return _androidFloatingHelper(isMac, isWin, isLinux);
+    }
+    final size = MediaQuery.of(context).size;
     final modifiers = <Widget>[
       wrap('Ctrl ', () {
         setState(() => inputModel.ctrl = !inputModel.ctrl);
@@ -1762,7 +2301,6 @@ class _KeyHelpToolsState extends State<KeyHelpTools> {
     // Let the keyboard animation settle before measuring the visible toolbar.
     _boundsTimer?.cancel();
     _boundsTimer = Timer(const Duration(milliseconds: 500), _updateRect);
-    if (isAndroid) return _androidRow(modifiers, keys, fn, more);
     return Container(
         key: _key,
         color: Color(0xAA000000),

@@ -2461,18 +2461,24 @@ class CanvasModel with ChangeNotifier {
     double w = size.width - leftToEdge - rightToEdge;
     double h = size.height - topToEdge - bottomToEdge;
     if (isMobile) {
-      // Account for horizontal safe area insets on both orientations.
-      w = w - mediaData.padding.left - mediaData.padding.right;
-      // Vertically, subtract the bottom keyboard inset (viewInsets.bottom) and any
-      // bottom overlay (e.g. key-help tools) so the canvas is not covered.
+      final isPortrait = size.height > size.width;
+      // Android landscape remote sessions use full-bleed immersive layout.
+      if (!isAndroid || isPortrait) {
+        w = w - mediaData.padding.left - mediaData.padding.right;
+      }
+      // Vertically, subtract the bottom keyboard inset (viewInsets.bottom).
+      // On Android the key-help tools float as an on-demand overlay and must
+      // never shrink the remote canvas.
       h = h -
           mediaData.viewInsets.bottom -
-          (parent.target?.cursorModel.keyHelpToolsRectToAdjustCanvas?.bottom ??
-              0);
+          (isAndroid
+              ? 0
+              : (parent.target?.cursorModel.keyHelpToolsRectToAdjustCanvas
+                      ?.bottom ??
+                  0));
       // Orientation-specific handling:
       //  - Portrait: additionally subtract top padding (e.g. status bar / notch)
       //  - Landscape: does not subtract mediaData.padding.top/bottom (home indicator auto-hides)
-      final isPortrait = size.height > size.width;
       if (isPortrait) {
         // In portrait mode, subtract the top safe-area padding (e.g. status bar / notch)
         // so the remote image is not truncated, while keeping the bottom inset to avoid
@@ -2493,6 +2499,7 @@ class CanvasModel with ChangeNotifier {
 
   // mobile only
   double getAdjustY() {
+    if (isAndroid) return 0;
     final bottom =
         parent.target?.cursorModel.keyHelpToolsRectToAdjustCanvas?.bottom ?? 0;
     return max(bottom - MediaQueryData.fromView(ui.window).padding.top, 0);

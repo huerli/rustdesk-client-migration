@@ -291,20 +291,25 @@ class AndroidQuickShortcutStrip extends StatelessWidget {
     return ValueListenableBuilder<List<AndroidQuickShortcut>>(
       valueListenable: AndroidRemotePrefs.quickShortcuts,
       builder: (context, items, _) {
-        return ColoredBox(
-          color: const Color(0xff0a0f18),
-          child: Center(
-            child: Container(
-              constraints: const BoxConstraints(maxWidth: 700),
-              height: 34,
-              margin: const EdgeInsets.fromLTRB(6, 3, 6, 0),
-              padding: const EdgeInsets.symmetric(horizontal: 6),
-              decoration: BoxDecoration(
-                color: ClientPalette.sessionBar,
-                borderRadius: BorderRadius.circular(11),
-                border: Border.all(color: scheme.strongBorder),
-              ),
-              child: Material(
+        return Center(
+          child: Container(
+            constraints: const BoxConstraints(maxWidth: 700),
+            height: 34,
+            margin: const EdgeInsets.fromLTRB(6, 3, 6, 0),
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            decoration: BoxDecoration(
+              color: ClientPalette.sessionBar.withOpacity(0.90),
+              borderRadius: BorderRadius.circular(11),
+              border: Border.all(color: scheme.strongBorder),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x55000000),
+                  blurRadius: 10,
+                  offset: Offset(0, 3),
+                ),
+              ],
+            ),
+            child: Material(
                 type: MaterialType.transparency,
                 child: Row(
                   children: [
@@ -362,7 +367,6 @@ class AndroidQuickShortcutStrip extends StatelessWidget {
                   ],
                 ),
               ),
-            ),
           ),
         );
       },
@@ -625,6 +629,8 @@ class _AndroidEdgeToolbarHandleState extends State<AndroidEdgeToolbarHandle> {
     const double handleWidth = 20;
     const double handleHeight = 54;
     return SafeArea(
+      left: false,
+      right: false,
       child: LayoutBuilder(
         builder: (context, bounds) {
           final usable = (bounds.maxHeight - handleHeight).clamp(0.0, double.infinity);

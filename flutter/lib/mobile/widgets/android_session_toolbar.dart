@@ -244,22 +244,29 @@ class AndroidSessionToolbar extends StatelessWidget {
           active: orientation != SessionOrientation.system),
       action(Icons.more_horiz, 'More', onMore),
     ];
-    return ColoredBox(
-      color: const Color(0xff0a0f18),
-      child: SafeArea(
-          top: false,
-          child: SizedBox(
-            height: heightOf(context),
-            child: Center(
-                child: Container(
-              constraints: const BoxConstraints(maxWidth: 700),
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              margin: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-              decoration: BoxDecoration(
-                  color: ClientPalette.sessionBar,
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: scheme.strongBorder)),
-              child: Material(
+    return SafeArea(
+      top: false,
+      left: false,
+      right: false,
+      child: SizedBox(
+        height: heightOf(context),
+        child: Center(
+            child: Container(
+          constraints: const BoxConstraints(maxWidth: 700),
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          margin: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+          decoration: BoxDecoration(
+              color: ClientPalette.sessionBar.withOpacity(0.90),
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: scheme.strongBorder),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x66000000),
+                  blurRadius: 14,
+                  offset: Offset(0, 4),
+                ),
+              ]),
+          child: Material(
                 type: MaterialType.transparency,
                 child: LayoutBuilder(builder: (context, bounds) {
                   final pin = (bounds.maxWidth / 3).clamp(0.0, 48.0).toDouble();
@@ -299,7 +306,7 @@ class AndroidSessionToolbar extends StatelessWidget {
                 }),
               ),
             )),
-          )),
+      ),
     );
   }
 }
