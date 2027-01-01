@@ -342,6 +342,7 @@ impl<T: InvokeUiSession> Remote<T> {
                                     peer = upgrade.stream;
                                     kcp = Some(upgrade.kcp);
                                     direct = true;
+                                    self.last_auto_fps = None;
                                     last_recv_time = Instant::now();
                                     self.handler.lc.write().unwrap().set_direct_failure(0);
                                     self.handler.update_direct(Some(true));

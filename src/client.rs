@@ -348,8 +348,12 @@ pub(crate) async fn authenticate_direct_upgrade(
     let hash = match hbb_common::tokio::time::timeout(Duration::from_millis(2500), async {
         while let Some(Ok(bytes)) = peer.next().await {
             if let Ok(msg) = Message::parse_from_bytes(&bytes) {
-                if let Some(message::Union::Hash(h)) = msg.union {
-                    return Some(h);
+                match msg.union {
+                    Some(message::Union::Hash(h)) => return Some(h),
+                    Some(message::Union::TestDelay(t)) => {
+                        handle_test_delay(t, peer).await;
+                    }
+                    _ => {}
                 }
             }
         }
@@ -424,8 +428,14 @@ pub(crate) async fn authenticate_direct_upgrade(
         hbb_common::tokio::time::timeout(Duration::from_millis(2500), async {
             while let Some(Ok(bytes)) = peer.next().await {
                 if let Ok(msg) = Message::parse_from_bytes(&bytes) {
-                    if let Some(message::Union::LoginResponse(lr)) = msg.union {
-                        return matches!(lr.union, Some(login_response::Union::PeerInfo(_)));
+                    match msg.union {
+                        Some(message::Union::LoginResponse(lr)) => {
+                            return matches!(lr.union, Some(login_response::Union::PeerInfo(_)));
+                        }
+                        Some(message::Union::TestDelay(t)) => {
+                            handle_test_delay(t, peer).await;
+                        }
+                        _ => {}
                     }
                 }
             }
@@ -1990,19 +2000,24 @@ impl Client {
                     &peer_punch_ports,
                     Some(peer.port()),
                 );
+                let bg_timeout = if conn_type == ConnType::DEFAULT_CONN {
+                    direct_timeout.max(8_000)
+                } else {
+                    direct_timeout
+                };
                 let mut bg = DirectUpgradeHandle::spawn(
                     sockets,
                     targets,
-                    direct_timeout,
+                    bg_timeout,
                     peer_id.to_owned(),
                     signed_id_pk.clone(),
                     key.to_owned(),
                 );
-                // Allow a crisp 1.2s fast-direct window before falling through to relay-first.
+                // Allow a crisp 1.5s fast-direct window before falling through to relay-first.
                 // DEFAULT_CONN keeps the background punch alive for seamless hot-upgrade;
                 // secondary sessions (file transfer / terminal) cancel it on drop to avoid
                 // holding extra UDP sockets while immediately switching to relay.
-                match hbb_common::tokio::time::timeout(Duration::from_millis(1200), bg.wait()).await
+                match hbb_common::tokio::time::timeout(Duration::from_millis(1500), bg.wait()).await
                 {
                     Ok(Some(upgrade)) => {
                         if let Some(stop) = webrtc_bridge_stop {
@@ -2027,12 +2042,12 @@ impl Client {
                     Err(_) => {
                         if conn_type == ConnType::DEFAULT_CONN {
                             log::info!(
-                                "Fast direct window elapsed (1.2s) for irregular NAT; switching to relay-first while background IPv4 punch continues"
+                                "Fast direct window elapsed (1.5s) for irregular NAT; switching to relay-first while background IPv4 punch continues"
                             );
                             interface.get_lch().write().unwrap().bg_direct_upgrade = Some(bg);
                         } else {
                             log::info!(
-                                "Fast direct window elapsed (1.2s) for {conn_type:?}; cancelling direct punch and switching to relay"
+                                "Fast direct window elapsed (1.5s) for {conn_type:?}; cancelling direct punch and switching to relay"
                             );
                             drop(bg);
                         }
@@ -6649,7 +6664,7 @@ async fn udp_candidates_connect(
     let socket_count = sockets.len();
     let started = Instant::now();
     let (socket, peer, _, stats) = sockets
-        .connect(targets, false, Duration::from_millis(ms_timeout.clamp(4000, 5000)))
+        .connect(targets, false, Duration::from_millis(ms_timeout.clamp(4000, 8000)))
         .await?;
     log::info!(
         "candidate UDP punch confirmed in {:?}, {} probes sent, {} probes received, {} recv errors, {} sockets",

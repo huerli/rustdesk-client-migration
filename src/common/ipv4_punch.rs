@@ -1273,7 +1273,7 @@ async fn run(
     let start = Instant::now();
     let deadline = start + max_time;
     let quiet_default = if plan.full_birthday {
-        if listen { 5000 } else { 4200 }
+        if listen { 8500 } else { 7800 }
     } else if plan.firewall_friendly {
         if plan.bilateral {
             if listen { 2000 } else { 1100 }

@@ -2106,6 +2106,9 @@ impl Connection<'_> {
         self.lr.trusted_device_v2_token.clear();
         self.authorized = true;
         self.unauthorized_id = None;
+        // Never let an unanswered pre-auth TestDelay wedge VIDEO_QOS at 5 FPS / minimum bitrate
+        // or block post-auth TestDelay keepalives after direct P2P hot-switch authentication.
+        self.last_test_delay = None;
         // One-time means gone once it has let a peer in, not once that peer
         // leaves. This session's later logins come in on the password the
         // session remembers, so they are not affected.

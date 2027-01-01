@@ -1332,12 +1332,19 @@ fn should_start_server(
     uid: &mut String,
     desktop: &Desktop,
     cm0: &mut bool,
+    cm_idle_since: &mut Option<Instant>,
     last_restart: &mut Instant,
     server: &mut Option<Child>,
 ) -> bool {
     let cm = get_cm();
     let mut start_new = false;
     let mut should_kill = false;
+
+    if cm {
+        *cm_idle_since = None;
+    } else if *cm0 {
+        cm_idle_since.get_or_insert_with(Instant::now);
+    }
 
     if is_display_changed || desktop.uid != *uid && !desktop.uid.is_empty() {
         *uid = desktop.uid.clone();
@@ -1347,10 +1354,16 @@ fn should_start_server(
         should_kill = true;
     }
 
+    // Require `--cm` to stay absent continuously for 10s after a session ends before triggering
+    // the idle server restart workaround so transient gaps during P2P hot-switch or quick
+    // reconnects never kill an active `--server`.
+    let cm_idle_ready = *cm0
+        && cm_idle_since.is_some_and(|since| since.elapsed() >= Duration::from_secs(10))
+        && last_restart.elapsed().as_secs() > 60;
+
     if !should_kill
         && !cm
-        && ((*cm0 && last_restart.elapsed().as_secs() > 60)
-            || last_restart.elapsed().as_secs() > 3600)
+        && (cm_idle_ready || last_restart.elapsed().as_secs() > 3600)
     {
         let terminal_session_count = crate::ipc::get_terminal_session_count().unwrap_or(0);
         if terminal_session_count > 0 {
@@ -1370,6 +1383,8 @@ fn should_start_server(
             allow_err!(ps.kill());
             sleep_millis(30);
             *last_restart = Instant::now();
+            *cm_idle_since = None;
+            *cm0 = false;
         }
     }
 
@@ -1387,7 +1402,12 @@ fn should_start_server(
     if start_new && is_system_preparing_for_sleep() {
         start_new = false;
     }
-    *cm0 = cm;
+    if cm {
+        *cm0 = true;
+    } else if cm_idle_ready {
+        *cm0 = false;
+        *cm_idle_since = None;
+    }
     start_new
 }
 
@@ -1460,6 +1480,7 @@ pub fn start_os_service() {
     }
 
     let mut cm0 = false;
+    let mut cm_idle_since: Option<Instant> = None;
     let mut last_restart = Instant::now();
     #[cfg(feature = "drm")]
     let mut drm_capture = DrmCaptureSwitch::new();
@@ -1497,6 +1518,7 @@ pub fn start_os_service() {
                 &mut uid,
                 &desktop,
                 &mut cm0,
+                &mut cm_idle_since,
                 &mut last_restart,
                 &mut server,
             ) {
@@ -1560,6 +1582,7 @@ pub fn start_os_service() {
                 &mut uid,
                 &desktop,
                 &mut cm0,
+                &mut cm_idle_since,
                 &mut last_restart,
                 &mut user_server,
             ) {
