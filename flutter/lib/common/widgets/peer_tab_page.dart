@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common/widgets/address_book.dart';
 import 'package:flutter_hbb/common/widgets/client_palette.dart';
@@ -399,6 +401,12 @@ class _PeerTabPageState extends State<PeerTabPage>
                 if (showLan) _DesktopWorkspaceTab.lan: lan.length,
                 _DesktopWorkspaceTab.recent: recent.length,
               };
+              final tabWidget = entries[switch (_desktopTab) {
+                _DesktopWorkspaceTab.group => PeerTabIndex.group.index,
+                _DesktopWorkspaceTab.lan => PeerTabIndex.lan.index,
+                _ => PeerTabIndex.recent.index,
+              }]
+                  .widget;
               final child = overview
                   ? _buildDesktopOverview(
                       context,
@@ -409,13 +417,14 @@ class _PeerTabPageState extends State<PeerTabPage>
                           .map((p) => normalizePeerId(p.id))
                           .toSet(),
                       query.isNotEmpty || group.isNotEmpty,
-                      showLan)
-                  : entries[switch (_desktopTab) {
-                      _DesktopWorkspaceTab.group => PeerTabIndex.group.index,
-                      _DesktopWorkspaceTab.lan => PeerTabIndex.lan.index,
-                      _ => PeerTabIndex.recent.index,
-                    }]
-                      .widget;
+                      showLan,
+                      hPad)
+                  : (!isDesktop && _desktopTab == _DesktopWorkspaceTab.group)
+                      ? Padding(
+                          padding: EdgeInsets.only(left: hPad, bottom: 12),
+                          child: tabWidget,
+                        )
+                      : tabWidget;
               return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -452,10 +461,7 @@ class _PeerTabPageState extends State<PeerTabPage>
                               child: Text(translate('Retry'))),
                         ]),
                       ),
-                    Expanded(
-                        child: Padding(
-                            padding: EdgeInsets.fromLTRB(hPad, 0, hPad, 12),
-                            child: child)),
+                    Expanded(child: child),
                   ]);
             }),
           );
@@ -693,9 +699,11 @@ class _PeerTabPageState extends State<PeerTabPage>
       Set<String> lanIds,
       Set<String> onlineLanIds,
       bool filtering,
-      bool showLan) {
+      bool showLan,
+      double hPad) {
     final p = ClientPalette.of(context);
     final ui = peerCardUiType.value;
+    final rightPad = hPad + 4.0;
     final local = <Peer>[];
     final remote = <Peer>[];
     for (final peer in devices) {
@@ -721,9 +729,11 @@ class _PeerTabPageState extends State<PeerTabPage>
 
     return LayoutBuilder(builder: (context, space) {
       const gap = 10.0;
+      final contentWidth =
+          math.max(120.0, space.maxWidth - hPad - rightPad);
       final cols = ui == PeerUiType.list
           ? 1
-          : ((space.maxWidth + gap) / (peerCardMinWidth + gap))
+          : ((contentWidth + gap) / (peerCardMinWidth + gap))
               .floor()
               .clamp(1, 100)
               .toInt();
@@ -733,8 +743,12 @@ class _PeerTabPageState extends State<PeerTabPage>
         crossAxisSpacing: gap,
         mainAxisExtent: peerCardHeight(context, ui),
       );
+      Widget padded(Widget sliver) => SliverPadding(
+            padding: EdgeInsets.only(left: hPad, right: rightPad),
+            sliver: sliver,
+          );
       Widget cards(List<Peer> peers, {bool nearby = false}) {
-        return SliverGrid(
+        return padded(SliverGrid(
           gridDelegate: layout,
           delegate: SliverChildBuilderDelegate((context, i) {
             final peer = peers[i];
@@ -749,12 +763,13 @@ class _PeerTabPageState extends State<PeerTabPage>
             return RecentPeerCard(
                 key: key, peer: peer, menuPadding: _menuPadding());
           }, childCount: peers.length),
-        );
+        ));
       }
 
       return CustomScrollView(controller: _overviewScrollController, slivers: [
+        const SliverToBoxAdapter(child: SizedBox(height: 2)),
         if (showLan) ...[
-          SliverToBoxAdapter(
+          padded(SliverToBoxAdapter(
               child: Padding(
                   padding: const EdgeInsets.only(bottom: 8),
                   child: LayoutBuilder(
@@ -833,11 +848,11 @@ class _PeerTabPageState extends State<PeerTabPage>
                         ],
                       );
                     },
-                  ))),
+                  )))),
           if (local.isNotEmpty)
             cards(local, nearby: true)
           else
-            SliverToBoxAdapter(
+            padded(SliverToBoxAdapter(
                 child: Container(
               alignment: Alignment.center,
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
@@ -855,11 +870,11 @@ class _PeerTabPageState extends State<PeerTabPage>
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 12.5, color: p.muted),
               ),
-            )),
+            ))),
         ],
         if (remote.isNotEmpty) ...[
           if (showLan)
-            SliverToBoxAdapter(
+            padded(SliverToBoxAdapter(
                 child: Padding(
               padding: const EdgeInsets.only(top: 16, bottom: 8),
               child: Text(translate('Recent and remote devices'),
@@ -867,10 +882,10 @@ class _PeerTabPageState extends State<PeerTabPage>
                       fontSize: 13,
                       color: p.title,
                       fontWeight: FontWeight.w700)),
-            )),
+            ))),
           cards(remote),
         ] else if (local.isEmpty && (!filtering || !showLan))
-          SliverToBoxAdapter(
+          padded(SliverToBoxAdapter(
             child: Padding(
               padding: const EdgeInsets.only(top: 24),
               child: Text(
@@ -879,7 +894,8 @@ class _PeerTabPageState extends State<PeerTabPage>
                   textAlign: TextAlign.center,
                   style: TextStyle(fontSize: 12.5, color: p.muted)),
             ),
-          ),
+          )),
+        const SliverToBoxAdapter(child: SizedBox(height: 14)),
       ]);
     });
   }

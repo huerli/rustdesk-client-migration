@@ -198,10 +198,6 @@ class _QrLoginPageState extends State<QrLoginPage> {
           textAlign: TextAlign.center,
           style: TextStyle(
               fontSize: 19, fontWeight: FontWeight.w700, color: p.title)),
-      SizedBox(height: compact ? 3 : 6),
-      Text(translate('Check the four digits on your computer'),
-          textAlign: TextAlign.center,
-          style: TextStyle(fontSize: 13, height: 1.5, color: p.muted)),
       Container(
         width: double.infinity,
         margin: EdgeInsets.symmetric(vertical: compact ? 9 : 16),
@@ -236,29 +232,6 @@ class _QrLoginPageState extends State<QrLoginPage> {
       _detail(p, 'Login account', gFFI.userModel.accountLabelWithHandle),
       Divider(height: 1, color: p.border),
       _detail(p, 'Server', request.server.origin),
-      Container(
-        padding: EdgeInsets.all(compact ? 9 : 12),
-        margin: EdgeInsets.only(top: compact ? 7 : 12),
-        decoration: BoxDecoration(
-            color: p.recessedSurface, borderRadius: BorderRadius.circular(12)),
-        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Icon(Icons.shield_outlined, size: 16, color: p.warningFg),
-          const SizedBox(width: 8),
-          Expanded(
-              child: Text.rich(
-                  TextSpan(children: [
-                    TextSpan(
-                        text: translate('Only approve your own request.'),
-                        style: TextStyle(
-                            fontWeight: FontWeight.w600, color: p.title)),
-                    const TextSpan(text: ' '),
-                    TextSpan(
-                        text: translate(
-                            'Reject unfamiliar requests. This only signs you in, without linking the device or starting remote control.')),
-                  ]),
-                  style: TextStyle(fontSize: 12, height: 1.55, color: p.body))),
-        ]),
-      ),
     ]);
   }
 

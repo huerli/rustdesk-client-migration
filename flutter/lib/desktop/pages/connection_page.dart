@@ -445,14 +445,11 @@ class _ConnectionPageState extends State<ConnectionPage>
   /// UI for the responsive Quick Connect bar.
   Widget _buildRemoteIDTextField(BuildContext context) {
     final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
+    final p = ClientPalette.of(context);
+    final isDark = p.dark;
     final primary = theme.colorScheme.primary;
-    final borderColor =
-        isDark ? const Color(0xFF283040) : const Color(0xFFE2E8F0);
-    final titleColor =
-        isDark ? const Color(0xFFF1F5F9) : const Color(0xFF0F172A);
-    final mutedLabelColor =
-        isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+    final borderColor = p.strongBorder;
+    final titleColor = p.title;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -577,9 +574,7 @@ class _ConnectionPageState extends State<ConnectionPage>
                             borderRadius: BorderRadius.circular(6),
                             child: InkWell(
                               borderRadius: BorderRadius.circular(6),
-                              hoverColor: isDark
-                                  ? const Color(0xFF252E3F)
-                                  : const Color(0xFFEEF2F7),
+                              hoverColor: p.controlHover,
                               onTap: () {
                                 setState(() {
                                   _idController.id = '';
@@ -592,7 +587,7 @@ class _ConnectionPageState extends State<ConnectionPage>
                                   child: Icon(
                                     Icons.close_rounded,
                                     size: 14.5,
-                                    color: theme.hintColor,
+                                    color: p.muted,
                                   ),
                                 ),
                               ),
@@ -858,15 +853,33 @@ class _ConnectionPageState extends State<ConnectionPage>
         }) {
           return Obx(() {
             final focused = _idInputFocused.value;
-            return Container(
+            return AnimatedContainer(
+              duration: const Duration(milliseconds: 140),
               height: height,
               decoration: BoxDecoration(
-                color: theme.cardColor,
+                color: p.surface,
                 borderRadius: BorderRadius.circular(10),
                 border: Border.all(
-                  color: focused ? primary : borderColor,
+                  color: focused ? p.brand : borderColor,
                   width: focused ? 1.5 : 1,
                 ),
+                boxShadow: focused
+                    ? [
+                        BoxShadow(
+                          color: p.brand.withOpacity(isDark ? 0.22 : 0.14),
+                          blurRadius: 0,
+                          spreadRadius: 2,
+                        ),
+                      ]
+                    : (isDark
+                        ? null
+                        : const [
+                            BoxShadow(
+                              color: Color(0x0A0F172A),
+                              blurRadius: 6,
+                              offset: Offset(0, 1),
+                            ),
+                          ]),
               ),
               child: child,
             );
@@ -876,41 +889,45 @@ class _ConnectionPageState extends State<ConnectionPage>
         final leadingPrefix = GestureDetector(
           behavior: HitTestBehavior.translucent,
           onTap: () => _idFocusNode.requestFocus(),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              SizedBox(width: showLabel ? 12 : 10),
-              Icon(
-                Icons.desktop_windows_rounded,
-                size: 16,
-                color: primary,
-              ),
-              if (showLabel) ...[
-                const SizedBox(width: 7),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 200),
-                  child: Text(
-                    translate('Control Remote Desktop'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: mutedLabelColor,
+          child: Container(
+            height: stackButtons ? 26 : 30,
+            margin: EdgeInsets.only(
+              left: stackButtons ? 5 : 5,
+              right: showLabel ? 10 : 8,
+            ),
+            padding: EdgeInsets.symmetric(horizontal: showLabel ? 9 : 7),
+            decoration: BoxDecoration(
+              color: p.primaryBg,
+              borderRadius: BorderRadius.circular(7),
+              border: Border.all(color: p.primaryBorder, width: 1),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Icon(
+                  Icons.desktop_windows_rounded,
+                  size: 14.5,
+                  color: p.primaryFg,
+                ),
+                if (showLabel) ...[
+                  const SizedBox(width: 6),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 180),
+                    child: Text(
+                      translate('Control Remote Desktop'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: p.primaryFg,
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(width: 10),
-                Container(
-                  width: 1,
-                  height: 16,
-                  color: borderColor,
-                ),
-                const SizedBox(width: 10),
-              ] else
-                const SizedBox(width: 8),
-            ],
+                ],
+              ],
+            ),
           ),
         );
 

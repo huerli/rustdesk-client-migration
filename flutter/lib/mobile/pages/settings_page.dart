@@ -106,7 +106,6 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
   var _enableTrustedDevices = false;
   var _enableTcpPunch = false;
   var _enableUdpPunch = false;
-  var _allowFirewallFriendlyPunch = false;
   var _allowInsecureTlsFallback = false;
   var _disableUdp = false;
   var _enableIpv6Punch = false;
@@ -158,8 +157,6 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
     _enableTrustedDevices = mainGetBoolOptionSync(kOptionEnableTrustedDevices);
     _enableTcpPunch = mainGetLocalBoolOptionSync(kOptionEnableTcpPunch);
     _enableUdpPunch = mainGetLocalBoolOptionSync(kOptionEnableUdpPunch);
-    _allowFirewallFriendlyPunch =
-        mainGetBoolOptionSync(kOptionAllowFirewallFriendlyPunch);
     _enableIpv6Punch = mainGetLocalBoolOptionSync(kOptionEnableIpv6Punch);
     _enableWebrtc = mainGetLocalBoolOptionSync(kOptionEnableWebrtc);
     _allowAskForNoteAtEndOfConnection =
@@ -360,14 +357,7 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
         ),
       if (enable2fa)
         SettingsTile.switchTile(
-          title: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(translate('Enable trusted devices')),
-              Text('* ${translate('enable-trusted-devices-tip')}',
-                  style: Theme.of(context).textTheme.bodySmall),
-            ],
-          ),
+          title: Text(translate('Enable trusted devices')),
           initialValue: _enableTrustedDevices,
           onToggle: isOptionFixed(kOptionEnableTrustedDevices)
               ? null
@@ -593,13 +583,7 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
           0,
           SettingsTile.switchTile(
               initialValue: _ignoreBatteryOpt,
-              title: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(translate('Keep RustDesk background service')),
-                    Text('* ${translate('Ignore Battery Optimizations')}',
-                        style: Theme.of(context).textTheme.bodySmall),
-                  ]),
+              title: Text(translate('Keep RustDesk background service')),
               onToggle: (v) async {
                 if (v) {
                   await AndroidPermissionManager.request(
@@ -628,12 +612,7 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
     }
     enhancementsTiles.add(SettingsTile.switchTile(
         initialValue: _enableStartOnBoot,
-        title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(translate('Start on boot')),
-          Text(
-              '* ${translate('Start the screen sharing service on boot, requires special permissions')}',
-              style: Theme.of(context).textTheme.bodySmall),
-        ]),
+        title: Text(translate('Start on boot')),
         onToggle: (toValue) async {
           if (toValue) {
             // 1. request kIgnoreBatteryOptimizations
@@ -710,11 +689,7 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
 
     enhancementsTiles.add(SettingsTile.switchTile(
         initialValue: !_floatingWindowDisabled,
-        title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(translate('Floating window')),
-          Text('* ${translate('floating_window_tip')}',
-              style: Theme.of(context).textTheme.bodySmall),
-        ]),
+        title: Text(translate('Floating window')),
         onToggle: bind.mainIsOptionFixed(key: kOptionDisableFloatingWindow)
             ? null
             : onFloatingWindowChanged));
@@ -742,6 +717,10 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
             },
     ));
 
+    final isZh = translate('Network').contains('网') ||
+        translate('Network').contains('網') ||
+        translate('Auto') == '自动' ||
+        translate('Auto') == '自動';
     final disabledSettings = bind.isDisableSettings();
     final hideSecuritySettings =
         bind.mainGetBuildinOption(key: kOptionHideSecuritySetting) == 'Y';
@@ -822,8 +801,6 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
                 SettingsTile(
                     title: Text(translate('Deploy')),
                     leading: const Icon(Icons.dashboard_outlined),
-                    description:
-                        Text(translate('Deployment and configuration')),
                     onPressed: (context) {
                       showDeployDialog();
                     }),
@@ -908,27 +885,51 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
                         },
                 ),
               if (!isWeb)
-                SettingsTile.switchTile(
-                  title: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(translate('Firewall-friendly P2P mode')),
-                      Text(
-                        translate('firewall-friendly-p2p-tip'),
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ],
-                  ),
-                  initialValue: _allowFirewallFriendlyPunch,
-                  onToggle: isOptionFixed(kOptionAllowFirewallFriendlyPunch)
+                _getPopupDialogRadioEntry(
+                  title: isZh ? '穿透策略' : 'P2P Strategy',
+                  list: [
+                    _RadioEntry(isZh ? '智能自动' : 'Smart Auto', 'auto'),
+                    _RadioEntry(isZh ? '严格防火墙' : 'Firewall', 'strict'),
+                    _RadioEntry(isZh ? '基础直连' : 'Basic', 'basic'),
+                  ],
+                  getter: () {
+                    final raw = bind
+                        .mainGetOptionSync(key: 'p2p-punch-mode')
+                        .trim()
+                        .toLowerCase();
+                    if (raw == 'strict') return 'strict';
+                    if (raw == 'basic') return 'basic';
+                    return 'auto';
+                  },
+                  asyncSetter: isOptionFixed(kOptionAllowFirewallFriendlyPunch)
                       ? null
-                      : (v) async {
-                          await mainSetBoolOption(
-                              kOptionAllowFirewallFriendlyPunch, v);
-                          final newValue = mainGetBoolOptionSync(
-                              kOptionAllowFirewallFriendlyPunch);
+                      : (value) async {
+                          await bind.mainSetOption(
+                              key: 'p2p-punch-mode', value: value);
+                          if (value == 'strict') {
+                            await mainSetLocalBoolOption(
+                                kOptionEnableUdpPunch, true);
+                            await mainSetLocalBoolOption(
+                                kOptionEnableIpv4SymPunch, false);
+                            await mainSetBoolOption(
+                                kOptionAllowFirewallFriendlyPunch, true);
+                          } else if (value == 'basic') {
+                            await mainSetLocalBoolOption(
+                                kOptionEnableUdpPunch, true);
+                            await mainSetLocalBoolOption(
+                                kOptionEnableIpv4SymPunch, false);
+                            await mainSetBoolOption(
+                                kOptionAllowFirewallFriendlyPunch, false);
+                          } else {
+                            await mainSetLocalBoolOption(
+                                kOptionEnableUdpPunch, true);
+                            await mainSetLocalBoolOption(
+                                kOptionEnableIpv4SymPunch, true);
+                            await mainSetBoolOption(
+                                kOptionAllowFirewallFriendlyPunch, false);
+                          }
                           _updateIfMounted(() {
-                            _allowFirewallFriendlyPunch = newValue;
+                            _enableUdpPunch = true;
                           });
                         },
                 ),
@@ -1661,13 +1662,6 @@ class _AccountSection extends StatelessWidget {
                                               fontSize: 12,
                                               fontFamily: 'monospace')));
                                 }),
-                          if (!signedIn && allowScan)
-                            Padding(
-                                padding: const EdgeInsets.only(top: 4),
-                                child: Text(
-                                    translate('Sign in on your phone first'),
-                                    style: TextStyle(
-                                        color: p.muted, fontSize: 13))),
                         ])),
                     const SizedBox(width: 6),
                     if (signedIn)
@@ -1711,27 +1705,13 @@ class _AccountSection extends StatelessWidget {
                                       color: Colors.white, size: 22)),
                               const SizedBox(width: 12),
                               Expanded(
-                                  child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                    Text(
-                                        translate(
-                                            'Scan to sign in on a computer'),
-                                        style: TextStyle(
-                                            fontSize: 15,
-                                            color: p.title,
-                                            fontWeight: FontWeight.w600)),
-                                    const SizedBox(height: 3),
-                                    Text(
-                                        translate(signedIn
-                                            ? 'Scan the QR code on your computer'
-                                            : 'Sign in on your phone and scan again'),
-                                        style: TextStyle(
-                                            fontSize: 12,
-                                            height: 1.45,
-                                            color: p.label)),
-                                  ])),
+                                  child: Text(
+                                      translate(
+                                          'Scan to sign in on a computer'),
+                                      style: TextStyle(
+                                          fontSize: 15,
+                                          color: p.title,
+                                          fontWeight: FontWeight.w600))),
                               Icon(Icons.chevron_right_rounded,
                                   size: 19, color: p.primaryFg),
                             ])),

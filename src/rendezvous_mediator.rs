@@ -115,7 +115,7 @@ const WEBRTC_ANSWER_TIMEOUT_MS: u64 = CONNECT_TIMEOUT * 2;
 /// Listener-side probe phase cap for multiport and candidate UDP punching: aligned with the
 /// controller's background P2P upgrade probe window plus rendezvous RTT slack so one-sided
 /// firewall-friendly grid sweeps can complete while dead sweeps still stop promptly.
-const UDP_PUNCH_ACCEPT_TIMEOUT_MS: u64 = 9_000;
+const UDP_PUNCH_ACCEPT_TIMEOUT_MS: u64 = 10_500;
 /// Answerers between an offer and an open data channel. An offer arrives before any password or
 /// accept prompt, and each one builds a peer connection that binds a socket per interface and
 /// runs ICE for up to `WEBRTC_ANSWER_TIMEOUT_MS`, where a forged TCP punch costs one connect.

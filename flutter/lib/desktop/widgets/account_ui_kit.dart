@@ -677,25 +677,13 @@ class DesktopCheckboxRow extends StatelessWidget {
               ),
               const SizedBox(width: 9),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      label,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w500,
-                        color: enabled ? p.title : p.muted,
-                      ),
-                    ),
-                    if (subtitle != null && subtitle!.isNotEmpty) ...[
-                      const SizedBox(height: 2),
-                      Text(
-                        subtitle!,
-                        style: TextStyle(fontSize: 11.5, color: p.muted),
-                      ),
-                    ],
-                  ],
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w500,
+                    color: enabled ? p.title : p.muted,
+                  ),
                 ),
               ),
             ],
@@ -845,45 +833,26 @@ class DesktopDialogShell extends StatelessWidget {
                         ),
                         const SizedBox(width: 10),
                         Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
+                          child: Row(
                             children: [
-                              Row(
-                                children: [
-                                  Flexible(
-                                    child: Text(
-                                      title,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 14.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: p.title,
-                                      ),
-                                    ),
-                                  ),
-                                  if (badgeText != null &&
-                                      badgeText!.isNotEmpty) ...[
-                                    const SizedBox(width: 8),
-                                    DesktopBadge(
-                                      text: badgeText!,
-                                      monospace: badgeMonospace,
-                                    ),
-                                  ],
-                                ],
-                              ),
-                              if (subtitle != null &&
-                                  subtitle!.isNotEmpty) ...[
-                                const SizedBox(height: 2),
-                                Text(
-                                  subtitle!,
-                                  maxLines: 2,
+                              Flexible(
+                                child: Text(
+                                  title,
+                                  maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
-                                    fontSize: 11.5,
-                                    color: p.muted,
+                                    fontSize: 14.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: p.title,
                                   ),
+                                ),
+                              ),
+                              if (badgeText != null &&
+                                  badgeText!.isNotEmpty) ...[
+                                const SizedBox(width: 8),
+                                DesktopBadge(
+                                  text: badgeText!,
+                                  monospace: badgeMonospace,
                                 ),
                               ],
                             ],

@@ -174,7 +174,6 @@ class _ServerPageState extends State<ServerPage> with WidgetsBindingObserver {
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.start,
                       children: [
-                        buildPresetPasswordWarningMobile(),
                         const _SharingStatus(),
                         const ConnectionManager(),
                         const PermissionChecker(),
@@ -204,13 +203,7 @@ class _SharingStatus extends StatelessWidget {
         model.clients.where((c) => c.authorized && !c.disconnected).length;
 
     void toggle() {
-      if (!running &&
-          gFFI.userModel.userName.value.isEmpty &&
-          bind.mainGetLocalOption(key: 'show-scam-warning') != 'N') {
-        showScamWarning(context, model);
-      } else {
-        model.toggleService();
-      }
+      model.toggleService();
     }
 
     final status = model.connectStatus;
@@ -231,188 +224,77 @@ class _SharingStatus extends StatelessWidget {
             : 'Password or approval';
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-              color: p.subtleSurface,
-              border: Border.all(color: p.border),
-              borderRadius: BorderRadius.circular(16)),
-          child:
-              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Row(children: [
-              Container(
-                  width: 9,
-                  height: 9,
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+            color: p.subtleSurface,
+            border: Border.all(color: p.border),
+            borderRadius: BorderRadius.circular(16)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            Container(
+                width: 9,
+                height: 9,
+                decoration: BoxDecoration(
+                    color: ready
+                        ? p.successFg
+                        : running
+                            ? p.warningFg
+                            : p.muted,
+                    shape: BoxShape.circle)),
+            const SizedBox(width: 8),
+            Expanded(
+                flex: 3,
+                child: Text(
+                    [translate(state), if (running && active > 0) '$active']
+                        .join(' · '),
+                    style: TextStyle(
+                        fontSize: 14,
+                        color: p.title,
+                        fontWeight: FontWeight.w600))),
+            const SizedBox(width: 8),
+            Flexible(
+                flex: 2,
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                   decoration: BoxDecoration(
-                      color: ready
-                          ? p.successFg
-                          : running
-                              ? p.warningFg
-                              : p.muted,
-                      shape: BoxShape.circle)),
-              const SizedBox(width: 8),
-              Expanded(
-                  flex: 3,
-                  child: Text(
-                      [translate(state), if (running && active > 0) '$active']
-                          .join(' · '),
-                      style: TextStyle(
-                          fontSize: 14,
-                          color: p.title,
-                          fontWeight: FontWeight.w600))),
-              const SizedBox(width: 8),
-              Flexible(
-                  flex: 2,
+                      color: p.surface,
+                      border: Border.all(color: p.border),
+                      borderRadius: BorderRadius.circular(999)),
                   child: Text(translate(mode),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       textAlign: TextAlign.end,
-                      style: TextStyle(fontSize: 12, color: p.muted))),
-            ]),
-            Divider(color: p.border, height: 26),
-            if (running)
-              ServerInfo(model: model)
-            else
-              Text(translate('android_service_will_start_tip'),
-                  style: TextStyle(fontSize: 14, color: p.body, height: 1.45)),
-            if (!running || !hideStop) ...[
-              const SizedBox(height: 13),
-              FilledButton(
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size.fromHeight(46),
-                  backgroundColor: running ? p.dangerBg : p.brand,
-                  foregroundColor: running ? p.danger : Colors.white,
-                  side: running ? BorderSide(color: p.dangerBorder) : null,
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10)),
-                ),
-                onPressed: toggle,
-                child: Text(translate(running
-                    ? 'Stop sharing service'
-                    : 'Start sharing service')),
-              ),
-            ],
+                      style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w500,
+                          color: p.label)),
+                )),
           ]),
-        ),
-        const SizedBox(height: 12),
-        const SharingCaution(),
-      ]),
-    );
-  }
-}
-
-class SharingCaution extends StatelessWidget {
-  final bool incoming;
-  const SharingCaution({super.key, this.incoming = false});
-
-  @override
-  Widget build(BuildContext context) {
-    final p = ClientPalette.of(context);
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-          color: p.warningBg,
-          border: Border.all(color: p.warningBorder),
-          borderRadius: BorderRadius.circular(11)),
-      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Icon(Icons.gpp_maybe_outlined, size: 17, color: p.warningFg),
-        const SizedBox(width: 8),
-        Expanded(
-            child: Text(
-                translate(incoming
-                    ? 'Only accept requests from people you trust.'
-                    : 'Never share your ID or password with strangers. Beware of fake support calls.'),
-                style:
-                    TextStyle(fontSize: 13, height: 1.5, color: p.warningFg))),
-      ]),
-    );
-  }
-}
-
-class ScamWarningDialog extends StatefulWidget {
-  final ServerModel serverModel;
-
-  ScamWarningDialog({required this.serverModel});
-
-  @override
-  ScamWarningDialogState createState() => ScamWarningDialogState();
-}
-
-class ScamWarningDialogState extends State<ScamWarningDialog> {
-  int _countdown = bind.isCustomClient() ? 0 : 12;
-  bool show_warning = false;
-  late Timer _timer;
-  late ServerModel _serverModel;
-
-  @override
-  void initState() {
-    super.initState();
-    _serverModel = widget.serverModel;
-    startCountdown();
-  }
-
-  void startCountdown() {
-    const oneSecond = Duration(seconds: 1);
-    _timer = Timer.periodic(oneSecond, (timer) {
-      setState(() {
-        _countdown--;
-        if (_countdown <= 0) {
-          timer.cancel();
-        }
-      });
-    });
-  }
-
-  @override
-  void dispose() {
-    _timer.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final isButtonLocked = _countdown > 0;
-
-    final p = ClientPalette.of(context);
-    return AlertDialog(
-      scrollable: true,
-      icon: Icon(Icons.gpp_maybe_rounded, color: p.warningFg, size: 32),
-      title: Text(translate('scam_title'),
-          style: TextStyle(
-              color: p.danger, fontSize: 19, fontWeight: FontWeight.bold)),
-      content: Column(mainAxisSize: MainAxisSize.min, children: [
-        Text([translate('scam_text1'), translate('scam_text2')].join('\n\n'),
-            style: TextStyle(fontSize: 15, color: p.body, height: 1.45)),
-        CheckboxListTile(
-          contentPadding: EdgeInsets.zero,
-          title: Text(translate("Don't show again"),
-              style: const TextStyle(fontSize: 14)),
-          controlAffinity: ListTileControlAffinity.leading,
-          value: show_warning,
-          onChanged: (value) => setState(() => show_warning = value ?? false),
-        ),
-      ]),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: Text(translate('Decline')),
-        ),
-        FilledButton(
-          onPressed: isButtonLocked
-              ? null
-              : () {
-                  Navigator.of(context).pop();
-                  _serverModel.toggleService();
-                  if (show_warning) {
-                    bind.mainSetLocalOption(
-                        key: "show-scam-warning", value: "N");
-                  }
-                },
-          child: Text([
-            translate('I Agree'),
-            if (isButtonLocked) '($_countdown s)'
-          ].join(' ')),
-        ),
-      ],
+          if (running) ...[
+            Divider(color: p.border, height: 24),
+            ServerInfo(model: model),
+          ],
+          if (!running || !hideStop) ...[
+            SizedBox(height: running ? 13 : 14),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(46),
+                backgroundColor: running ? p.dangerBg : p.brand,
+                foregroundColor: running ? p.danger : Colors.white,
+                side: running ? BorderSide(color: p.dangerBorder) : null,
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10)),
+              ),
+              onPressed: toggle,
+              child: Text(translate(running
+                  ? 'Stop sharing service'
+                  : 'Start sharing service')),
+            ),
+          ],
+        ]),
+      ),
     );
   }
 }
@@ -607,8 +489,7 @@ class _PermissionCheckerState extends State<PermissionChecker> {
         !allowPermChangeInAcceptWindow;
     final p = ClientPalette.of(context);
     final ready = serverModel.mediaOk && serverModel.inputOk;
-    Widget core(IconData icon, String title, String hint, bool on,
-        [VoidCallback? toggle]) {
+    Widget core(IconData icon, String title, bool on, [VoidCallback? toggle]) {
       return Semantics(
           toggled: on,
           button: toggle != null,
@@ -620,25 +501,18 @@ class _PermissionCheckerState extends State<PermissionChecker> {
                 Icon(icon, color: p.label, size: 21),
                 const SizedBox(width: 14),
                 Expanded(
-                    child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                      Text(translate(title),
-                          style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w600,
-                              color: p.title)),
-                      const SizedBox(height: 3),
-                      Text(translate(hint),
-                          style: TextStyle(fontSize: 13, color: p.muted)),
-                    ])),
+                    child: Text(translate(title),
+                        style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            color: p.title))),
                 const SizedBox(width: 8),
                 Container(
                   decoration: BoxDecoration(
                       color: on ? p.successBg : p.trackSurface,
-                      borderRadius: BorderRadius.circular(6)),
+                      borderRadius: BorderRadius.circular(999)),
                   padding:
-                      const EdgeInsets.symmetric(vertical: 4, horizontal: 8),
+                      const EdgeInsets.symmetric(vertical: 4, horizontal: 10),
                   child: Text(translate(on ? 'On' : 'Off'),
                       style: TextStyle(
                           fontSize: 12,
@@ -664,13 +538,9 @@ class _PermissionCheckerState extends State<PermissionChecker> {
                   style: TextStyle(color: p.successFg, fontSize: 13)),
           ]),
           core(Icons.present_to_all_rounded, 'Screen Capture',
-              'Share your screen with approved devices', serverModel.mediaOk),
+              serverModel.mediaOk),
           Divider(height: 1, color: p.border, indent: 35),
-          core(
-              Icons.touch_app_outlined,
-              'Input Control',
-              'Allow remote taps and swipes',
-              serverModel.inputOk,
+          core(Icons.touch_app_outlined, 'Input Control', serverModel.inputOk,
               serverModel.toggleInput),
         ]),
       ),
@@ -704,18 +574,10 @@ class _PermissionCheckerState extends State<PermissionChecker> {
                 enabled: !permissionChangeLocked,
                 onTap: _selectFolder,
               ),
-            hasAudioPermission
-                ? PermissionRow(translate("Audio Capture"), serverModel.audioOk,
-                    serverModel.toggleAudio,
-                    enabled: !permissionChangeLocked)
-                : Row(children: [
-                    Icon(Icons.info_outline).marginOnly(right: 15),
-                    Expanded(
-                        child: Text(
-                      translate("android_version_audio_tip"),
-                      style: const TextStyle(color: MyTheme.darkGray),
-                    ))
-                  ]),
+            if (hasAudioPermission)
+              PermissionRow(translate("Audio Capture"), serverModel.audioOk,
+                  serverModel.toggleAudio,
+                  enabled: !permissionChangeLocked),
             PermissionRow(
               translate("Enable clipboard"),
               serverModel.clipboardOk,
@@ -870,8 +732,6 @@ class _AndroidConnectionRequestState extends State<AndroidConnectionRequest> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     ClientInfo(client),
-                    const SizedBox(height: 6),
-                    const SharingCaution(incoming: true),
                     if (_remote) ...[
                       const SizedBox(height: 8),
                       _permission('keyboard', 'Input Control',
@@ -962,12 +822,6 @@ class _ConnectionManagerState extends State<ConnectionManager> {
                                     client.unreadChatMessageCount))
                         ],
                       ),
-                      client.authorized
-                          ? const SizedBox.shrink()
-                          : Text(
-                              translate("android_new_connection_tip"),
-                              style: Theme.of(context).textTheme.bodyMedium,
-                            ).marginOnly(bottom: 5),
                       client.authorized
                           ? _buildDisconnectButton(context, serverModel, client)
                           : _buildNewConnectionHint(serverModel, client),
@@ -1072,25 +926,34 @@ class _ConnectionManagerState extends State<ConnectionManager> {
 
   List<Widget> _buildNewVoiceCallHint(
       BuildContext context, ServerModel serverModel, Client client) {
+    final p = ClientPalette.of(context);
     return [
-      Text(
-        translate("android_new_voice_call_tip"),
-        style: Theme.of(context).textTheme.bodyMedium,
-      ).marginOnly(bottom: 5),
-      Wrap(alignment: WrapAlignment.end, spacing: 12, children: [
+      Divider(height: 18, color: p.border),
+      Row(children: [
+        Icon(Icons.phone_in_talk_rounded, size: 16, color: p.primaryFg),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(
+            translate('Voice call'),
+            style: TextStyle(
+                fontSize: 13, fontWeight: FontWeight.w600, color: p.title),
+          ),
+        ),
         TextButton(
             child: Text(translate("Dismiss")),
             onPressed: () {
               serverModel.handleVoiceCall(client, false);
             }),
-        if (serverModel.approveMode != 'password')
+        if (serverModel.approveMode != 'password') ...[
+          const SizedBox(width: 4),
           ElevatedButton.icon(
-              icon: const Icon(Icons.check),
+              icon: const Icon(Icons.check, size: 18),
               label: Text(translate("Accept")),
               onPressed: () {
                 serverModel.handleVoiceCall(client, true);
               }),
-      ])
+        ],
+      ]),
     ];
   }
 }
@@ -1249,13 +1112,4 @@ void androidChannelInit() {
     }
     return "";
   });
-}
-
-void showScamWarning(BuildContext context, ServerModel serverModel) {
-  showDialog(
-    context: context,
-    builder: (BuildContext context) {
-      return ScamWarningDialog(serverModel: serverModel);
-    },
-  );
 }

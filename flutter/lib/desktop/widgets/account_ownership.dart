@@ -373,12 +373,6 @@ class ControllerAccount extends StatelessWidget {
               value: api.isEmpty ? translate('Not configured') : api,
               copyTooltip: translate('Copy server address'),
             ),
-            const SizedBox(height: 8),
-            Text(
-              translate(
-                  'Switching accounts or signing out does not unlink this computer.'),
-              style: TextStyle(fontSize: 12, color: p.muted),
-            ),
           ],
         );
       });
@@ -511,31 +505,14 @@ class LocalAccount extends StatelessWidget {
                     child: Row(
                       children: [
                         Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                translate(
-                                    'Allow passwordless connections from the owner and authorized accounts'),
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: mine ? p.title : p.muted,
-                                ),
-                              ),
-                              if (!mine) ...[
-                                const SizedBox(height: 2),
-                                Text(
-                                  [
-                                    translate(
-                                        'Sign in as the owner to change this setting.'),
-                                    "@${state['bound_owner_name']}"
-                                  ].join(' '),
-                                  style:
-                                      TextStyle(fontSize: 11.5, color: p.muted),
-                                ),
-                              ],
-                            ],
+                          child: Text(
+                            translate(
+                                'Allow passwordless connections from the owner and authorized accounts'),
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: mine ? p.title : p.muted,
+                            ),
                           ),
                         ),
                         const SizedBox(width: 10),

@@ -151,10 +151,6 @@ void changeIdDialog() {
       content: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(translate("id_change_tip")),
-          const SizedBox(
-            height: 12.0,
-          ),
           TextField(
             decoration: InputDecoration(
                 labelText: translate('Your new ID'),
@@ -228,14 +224,6 @@ void changeWhiteList({Function()? callback}) async {
       content: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(translate("whitelist_sep")),
-          const SizedBox(
-            height: 8.0,
-          ),
-          Text(translate("whitelist_cidr_tip")),
-          const SizedBox(
-            height: 8.0,
-          ),
           Row(
             children: [
               Expanded(
@@ -332,18 +320,6 @@ void changeIdWhiteList({Function()? callback}) async {
       content: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(translate("whitelist_sep")),
-          const SizedBox(
-            height: 8.0,
-          ),
-          Text(translate("id_whitelist_wildcard_tip")),
-          const SizedBox(
-            height: 8.0,
-          ),
-          Text(translate("id_whitelist_caveat_tip")),
-          const SizedBox(
-            height: 8.0,
-          ),
           Row(
             children: [
               Expanded(
@@ -719,7 +695,6 @@ class DialogEmailCodeField extends ValidationField {
       reRequestFocus: reRequestFocus,
       hintText: hintText,
       readyCallback: readyCallback,
-      helperText: translate('verification_tip'),
       onChanged: _onChanged,
       keyboardType: TextInputType.visiblePassword,
     );
@@ -1194,7 +1169,6 @@ Future<void> _connectDialog(
         if (!isDesktopUi) {
           return Column(
             children: [
-              descWidget(translate('verify_rustdesk_password_tip')),
               PasswordWidget(
                 controller: passwordController,
                 autoFocus: osUsernameController == null,
@@ -1218,8 +1192,6 @@ Future<void> _connectDialog(
             isDark ? const Color(0x663B82F6) : const Color(0xFFBFDBFE);
         final tagFg =
             isDark ? const Color(0xFF93C5FD) : const Color(0xFF1D4ED8);
-        final mutedFg =
-            isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
         final labelFg =
             isDark ? const Color(0xFFF1F5F9) : const Color(0xFF0F172A);
 
@@ -1274,51 +1246,26 @@ Future<void> _connectDialog(
               controller: passwordController,
               autoFocus: osUsernameController == null,
               title: '',
-              hintText: zh
-                  ? '输入访问密码，留空则请求对方批准'
-                  : 'Enter password, or leave blank to request approval',
               onSubmitted: (_) => submit(),
             ),
             ValueListenableBuilder<TextEditingValue>(
               valueListenable: passwordController,
               builder: (context, value, _) {
                 final hasPwd = value.text.trim().isNotEmpty;
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: Text(
-                        zh
-                            ? (hasPwd
-                                ? '已输入密码：按回车或点击「密码连接」直接验证登录'
-                                : '未输入密码：直接按回车或点击「提交连接请求」，请远端点击接受')
-                            : (hasPwd
-                                ? 'Press Enter or click Connect to sign in with password'
-                                : 'Leave blank and press Enter to request remote approval'),
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          color: hasPwd ? tagFg : mutedFg,
-                          height: 1.4,
-                        ),
-                      ),
+                return Opacity(
+                  opacity: hasPwd ? 1.0 : 0.48,
+                  child: IgnorePointer(
+                    ignoring: !hasPwd,
+                    child: rememberWidget(
+                      translate('Remember password'),
+                      rememberPassword,
+                      (v) {
+                        if (v != null) {
+                          setState(() => rememberPassword = v);
+                        }
+                      },
                     ),
-                    Opacity(
-                      opacity: hasPwd ? 1.0 : 0.48,
-                      child: IgnorePointer(
-                        ignoring: !hasPwd,
-                        child: rememberWidget(
-                          translate('Remember password'),
-                          rememberPassword,
-                          (v) {
-                            if (v != null) {
-                              setState(() => rememberPassword = v);
-                            }
-                          },
-                        ),
-                      ),
-                    ),
-                  ],
+                  ),
                 );
               },
             ),
@@ -1357,11 +1304,6 @@ Future<void> _connectDialog(
 
       return CustomAlertDialog(
         headerIcon: isDesktopUi ? Icons.lock_outline_rounded : null,
-        headerSubtitle: isDesktopUi && passwordController != null
-            ? (zh
-                ? '输入访问密码直接连接，或留空提交连接请求'
-                : 'Enter password or leave blank to request approval')
-            : null,
         dialogWidth: isDesktopUi ? 420 : null,
         title: isDesktopUi
             ? Text(passwordController != null
@@ -1439,9 +1381,6 @@ void showRequestElevationDialog(
     }
   }
 
-  // TODO get from theme
-  final double fontSizeNote = 13.00;
-
   Widget OptionRequestPermissions = Obx(
     () => Row(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1453,21 +1392,12 @@ void showRequestElevationDialog(
           onChanged: onRadioChanged,
         ).marginOnly(right: 10),
         Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              InkWell(
-                hoverColor: Colors.transparent,
-                onTap: () => groupValue.value = '',
-                child: Text(
-                  translate('Ask the remote user for authentication'),
-                ),
-              ).marginOnly(bottom: 10),
-              Text(
-                translate('Choose this if the remote account is administrator'),
-                style: TextStyle(fontSize: fontSizeNote),
-              ),
-            ],
+          child: InkWell(
+            hoverColor: Colors.transparent,
+            onTap: () => groupValue.value = '',
+            child: Text(
+              translate('Ask the remote user for authentication'),
+            ),
           ).marginOnly(top: 3),
         ),
       ],
@@ -1497,29 +1427,6 @@ void showRequestElevationDialog(
     ),
   );
 
-  Widget UacNote = Container(
-    padding: EdgeInsets.fromLTRB(10, 8, 8, 8),
-    decoration: BoxDecoration(
-      color: MyTheme.currentThemeMode() == ThemeMode.dark
-          ? Color.fromARGB(135, 87, 87, 90)
-          : Colors.grey[100],
-      borderRadius: BorderRadius.circular(8),
-      border: Border.all(color: Colors.grey),
-    ),
-    child: Row(
-      children: [
-        Icon(Icons.info_outline_rounded, size: 20).marginOnly(right: 10),
-        Expanded(
-          child: Text(
-            translate('still_click_uac_tip'),
-            style: TextStyle(
-                fontSize: fontSizeNote, fontWeight: FontWeight.normal),
-          ),
-        )
-      ],
-    ),
-  );
-
   var content = Obx(
     () => Column(
       children: [
@@ -1529,7 +1436,6 @@ void showRequestElevationDialog(
           offstage: 'logon' != groupValue.value,
           child: Column(
             children: [
-              UacNote.marginOnly(bottom: 10),
               DialogTextField(
                 controller: userController,
                 title: translate('Username'),
@@ -1674,12 +1580,9 @@ void showWaitAcceptDialog(
           isDark ? const Color(0xFF263042) : const Color(0xFFE2E8F0);
       final titleFg =
           isDark ? const Color(0xFFF1F5F9) : const Color(0xFF0F172A);
-      final mutedFg =
-          isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
 
       return CustomAlertDialog(
         headerIcon: Icons.schedule_rounded,
-        headerSubtitle: zh ? '等待远端确认连接' : null,
         dialogWidth: 420,
         title: Text(zh ? '已提交连接请求' : translate(title)),
         content: Container(
@@ -1690,44 +1593,23 @@ void showWaitAcceptDialog(
             border: Border.all(color: boxBorder, width: 1),
           ),
           child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              const Padding(
-                padding: EdgeInsets.only(top: 2),
-                child: SizedBox(
-                  width: 17,
-                  height: 17,
-                  child: CircularProgressIndicator(strokeWidth: 2.2),
-                ),
+              const SizedBox(
+                width: 17,
+                height: 17,
+                child: CircularProgressIndicator(strokeWidth: 2.2),
               ),
               const SizedBox(width: 11),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      translate(text),
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: titleFg,
-                        height: 1.4,
-                      ),
-                    ),
-                    if (onSwitchToPassword != null) ...[
-                      const SizedBox(height: 4),
-                      Text(
-                        zh
-                            ? '如果对方不在电脑前，或被控端启用了访问密码，可随时切换为密码连接。'
-                            : 'If the remote user is away or password access is enabled, you can switch to password sign-in at any time.',
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          color: mutedFg,
-                          height: 1.45,
-                        ),
-                      ),
-                    ],
-                  ],
+                child: Text(
+                  translate(text),
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: titleFg,
+                    height: 1.4,
+                  ),
                 ),
               ),
             ],
@@ -1977,9 +1859,6 @@ Future<void> runHeadlessRemotePowerAction({
               autofocus: true,
               decoration: InputDecoration(
                 labelText: translate('Password'),
-                hintText: zh
-                    ? '输入访问密码，留空则请求对方批准'
-                    : 'Enter password, or leave blank to request approval',
               ),
               onSubmitted: (_) => submit(),
             ),
@@ -2977,9 +2856,6 @@ void changeBot({Function()? callback}) async {
       content: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SelectableText(translate("enable-bot-desc"),
-                  style: TextStyle(fontSize: 12))
-              .marginOnly(bottom: 12),
           Row(children: [Expanded(child: codeField)]),
           if (errorText != '')
             Text(errorText, style: TextStyle(color: Colors.red))
@@ -3040,9 +2916,6 @@ void change2fa({Function()? callback}) async {
       content: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SelectableText(translate("enable-2fa-desc"),
-                  style: TextStyle(fontSize: 12))
-              .marginOnly(bottom: 12),
           SizedBox(
               width: 160,
               height: 160,
@@ -3349,14 +3222,6 @@ void setSharedAbPasswordDialog(String abName, Peer peer) {
                 ),
               ),
             ).workaroundFreezeLinuxMint(),
-            if (!gFFI.abModel.current.isPersonal())
-              Row(children: [
-                Icon(Icons.info, color: Colors.amber).marginOnly(right: 4),
-                Text(
-                  translate('share_warning_tip'),
-                  style: TextStyle(fontSize: 12),
-                )
-              ]).marginSymmetric(vertical: 10),
             // NOT use Offstage to wrap LinearProgressIndicator
             isInProgress.value ? const LinearProgressIndicator() : Offstage()
           ])),

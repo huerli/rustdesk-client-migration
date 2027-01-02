@@ -810,13 +810,6 @@ class _RemoteUpdateDialogState extends State<_RemoteUpdateDialog> {
     return '${val.toStringAsFixed(idx == 0 ? 0 : 1)} ${units[idx]}';
   }
 
-  String _platformLabel() {
-    if (_platform == kPeerPlatformWindows) return 'Windows MSI';
-    if (_platform == kPeerPlatformLinux) return 'Linux DEB';
-    if (_platform.isNotEmpty) return _platform;
-    return '远端设备';
-  }
-
   bool get _isBusyStage =>
       _stage == _RemoteUpdateStage.connecting ||
       _stage == _RemoteUpdateStage.checking ||
@@ -826,15 +819,9 @@ class _RemoteUpdateDialogState extends State<_RemoteUpdateDialog> {
   @override
   Widget build(BuildContext context) {
     final p = DesktopUiPalette.of(context);
-    final subtitleParts = <String>[
-      widget.peerDisplayName,
-      if (_platform.isNotEmpty) _platformLabel(),
-      if (_currentVersion.isNotEmpty) 'v$_currentVersion',
-    ];
     return DesktopDialogShell(
       icon: Icons.system_update_alt_rounded,
       title: '远程升级被控端',
-      subtitle: subtitleParts.join(' · '),
       badgeText: formatID(widget.peerId),
       badgeMonospace: true,
       width: 480,
@@ -856,9 +843,7 @@ class _RemoteUpdateDialogState extends State<_RemoteUpdateDialog> {
           title: _stage == _RemoteUpdateStage.connecting
               ? '正在连接远端设备'
               : '正在检查远端可用更新',
-          description: _message.isNotEmpty
-              ? _message
-              : '已建立安全连接，正在从官方更新源查询最新版本信息…',
+          description: _message,
         );
 
       case _RemoteUpdateStage.waitingAccept:
@@ -867,18 +852,13 @@ class _RemoteUpdateDialogState extends State<_RemoteUpdateDialog> {
           icon: Icons.hourglass_top_rounded,
           tone: DesktopBadgeTone.warning,
           title: '等待远端确认连接',
-          description: _message.isNotEmpty ? _message : '请在远端设备上同意连接请求。',
+          description: _message,
         );
 
       case _RemoteUpdateStage.passwordRequired:
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              '连接该远端设备以检查和执行远程升级前，需要验证访问密码。',
-              style: TextStyle(fontSize: 12.5, color: p.body, height: 1.45),
-            ),
-            const SizedBox(height: 12),
             const DesktopFieldLabel('访问密码'),
             TextField(
               controller: _passwordController,
@@ -933,9 +913,7 @@ class _RemoteUpdateDialogState extends State<_RemoteUpdateDialog> {
           icon: Icons.check_circle_outline_rounded,
           tone: DesktopBadgeTone.success,
           title: '远端已是最新版本',
-          description: _currentVersion.isNotEmpty
-              ? '远端当前运行 v$_currentVersion，无需升级。'
-              : '远端客户端已是最新版本。',
+          description: _currentVersion.isNotEmpty ? 'v$_currentVersion' : '',
         );
 
       case _RemoteUpdateStage.available:
@@ -1014,36 +992,6 @@ class _RemoteUpdateDialogState extends State<_RemoteUpdateDialog> {
                 ),
               ),
             ],
-            const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              decoration: BoxDecoration(
-                color: p.warningBg,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: p.warningBorder, width: 1),
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.only(top: 1),
-                    child: Icon(Icons.info_outline_rounded,
-                        size: 14.5, color: p.warningFg),
-                  ),
-                  const SizedBox(width: 7),
-                  Expanded(
-                    child: Text(
-                      '升级期间远端将直接从官方服务器下载并校验 SHA-256，安装完成后服务会自动重启并短暂断开连接。',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: p.warningFg,
-                        height: 1.4,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
           ],
         );
 
@@ -1124,7 +1072,7 @@ class _RemoteUpdateDialogState extends State<_RemoteUpdateDialog> {
           icon: Icons.verified_user_outlined,
           tone: DesktopBadgeTone.primary,
           title: '正在校验安装包完整性',
-          description: '远端正在核验安装包大小与 SHA-256 摘要，验证通过后将自动开始静默安装…',
+          description: '',
         );
 
       case _RemoteUpdateStage.installing:
@@ -1133,9 +1081,7 @@ class _RemoteUpdateDialogState extends State<_RemoteUpdateDialog> {
           icon: Icons.rocket_launch_outlined,
           tone: DesktopBadgeTone.primary,
           title: '远端正在静默安装并重启服务',
-          description: _message.isNotEmpty
-              ? _message
-              : '安装包校验通过，远端正在执行静默更新。当前远程会话将短暂断开，并在服务重启后自动重连。',
+          description: _message,
         );
 
       case _RemoteUpdateStage.waitingReconnect:
@@ -1144,8 +1090,7 @@ class _RemoteUpdateDialogState extends State<_RemoteUpdateDialog> {
           icon: Icons.autorenew_rounded,
           tone: DesktopBadgeTone.primary,
           title: '远端正在安装 v$_latestVersion 并重启服务',
-          description:
-              '安装包已通过 SHA-256 校验并启动后台静默安装，正在等待远端恢复在线（已等待 ${_reconnectElapsedSec}s）…\n您可以直接关闭此窗口，远端会在后台自行完成更新。',
+          description: '已等待 ${_reconnectElapsedSec}s',
         );
 
       case _RemoteUpdateStage.completed:
@@ -1155,8 +1100,8 @@ class _RemoteUpdateDialogState extends State<_RemoteUpdateDialog> {
           tone: DesktopBadgeTone.success,
           title: '远端升级完成',
           description: _currentVersion.isNotEmpty && _latestVersion.isNotEmpty
-              ? '远端服务已重启并恢复在线，版本已从 v$_currentVersion 升级至 v$_latestVersion。'
-              : '远端客户端已完成升级并恢复在线。',
+              ? 'v$_currentVersion → v$_latestVersion'
+              : '',
         );
 
       case _RemoteUpdateStage.cancelled:
@@ -1165,7 +1110,7 @@ class _RemoteUpdateDialogState extends State<_RemoteUpdateDialog> {
           icon: Icons.cancel_outlined,
           tone: DesktopBadgeTone.neutral,
           title: '已取消远程升级',
-          description: _message.isNotEmpty ? _message : '远端升级已中止，未修改远端当前安装。',
+          description: _message,
         );
 
       case _RemoteUpdateStage.error:
@@ -1240,15 +1185,17 @@ class _RemoteUpdateDialogState extends State<_RemoteUpdateDialog> {
                     color: p.title,
                   ),
                 ),
-                const SizedBox(height: 4),
-                SelectableText(
-                  description,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: p.body,
-                    height: 1.45,
+                if (description.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  SelectableText(
+                    description,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: p.body,
+                      height: 1.45,
+                    ),
                   ),
-                ),
+                ],
               ],
             ),
           ),

@@ -163,7 +163,6 @@ class _DesktopHomePageState extends State<DesktopHomePage>
         bind.mainGetCommonSync(key: 'toolbox-updater') == 'true';
 
     final topChildren = <Widget>[
-      if (!isOutgoingOnly) buildPresetPasswordWarning(),
       if (bind.isCustomClient())
         Align(
           alignment: Alignment.center,
@@ -173,7 +172,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
         alignment: Alignment.center,
         child: loadLogo(),
       ),
-      buildTip(context),
+      if (!isOutgoingOnly) _buildLocalDesktopHeader(context),
       if (DesktopSettingPage.tabKeys.contains(SettingsTabKey.account))
         AccountEntry(
             open: bind.isDisableSettings()
@@ -184,21 +183,6 @@ class _DesktopHomePageState extends State<DesktopHomePage>
         const SizedBox(height: 8),
         _buildLocalDesktopCard(context),
         buildActiveSessionPill(context),
-        Padding(
-          padding: const EdgeInsets.only(top: 9),
-          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Icon(Icons.verified_user_outlined,
-                size: 14, color: Theme.of(context).colorScheme.primary),
-            const SizedBox(width: 5),
-            Expanded(
-                child: Text(
-                    translate('Only accept requests from people you trust.'),
-                    style: Theme.of(context)
-                        .textTheme
-                        .bodySmall
-                        ?.copyWith(fontSize: 11.5, height: 1.4))),
-          ]),
-        ),
       ],
       Obx(() {
         final card = buildHelpCards(stateGlobal.updateUrl.value);
@@ -311,8 +295,8 @@ class _DesktopHomePageState extends State<DesktopHomePage>
               child: SingleChildScrollView(
                 controller: _leftPaneScrollController,
                 padding: isIncomingOnly
-                    ? const EdgeInsets.fromLTRB(12, 12, 12, 8)
-                    : const EdgeInsets.fromLTRB(12, 12, 12, 10),
+                    ? const EdgeInsets.fromLTRB(12, 12, 14, 8)
+                    : const EdgeInsets.fromLTRB(12, 12, 14, 10),
                 child: Column(
                   key: _childKey,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -942,13 +926,31 @@ class _DesktopHomePageState extends State<DesktopHomePage>
               const SizedBox(height: 6),
               Row(children: [
                 Expanded(
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
                     child: Tooltip(
-                  message: summary,
-                  child: Text(approval,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: mutedColor, fontSize: 11.5)),
-                )),
+                      message: summary,
+                      child: buildPill(
+                        icon: permanent
+                            ? Icons.lock_outline_rounded
+                            : Icons.verified_user_outlined,
+                        text: permanent
+                            ? translate('Permanent password')
+                            : approval,
+                        bg: permanent
+                            ? primary.withOpacity(isDark ? 0.18 : 0.08)
+                            : slatePillBg,
+                        fg: permanent
+                            ? (isDark ? const Color(0xFF93C5FD) : primary)
+                            : slatePillFg,
+                        border: permanent
+                            ? primary.withOpacity(isDark ? 0.40 : 0.22)
+                            : slatePillBorder,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
                 _SidebarIconButton(
                   icon: _revealOtp
                       ? Icons.visibility_off_outlined
@@ -1122,22 +1124,12 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     });
   }
 
-  Widget buildTip(BuildContext context) {
-    final isOutgoingOnly = bind.isOutgoingOnly();
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
+  Widget _buildLocalDesktopHeader(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final titleColor =
         isDark ? const Color(0xFFF1F5F9) : const Color(0xFF0F172A);
     final mutedColor =
         isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
-
-    if (isOutgoingOnly) {
-      return Text(
-        translate("outgoing_only_desk_tip"),
-        overflow: TextOverflow.clip,
-        style: theme.textTheme.bodySmall,
-      );
-    }
 
     return Row(
       children: [
@@ -1974,9 +1966,6 @@ void setPasswordDialog({VoidCallback? notEmptyCallback}) async {
   var errMsg1 = "";
   final localPasswordSet =
       (await bind.mainGetCommon(key: "local-permanent-password-set")) == "true";
-  final permanentPasswordSet =
-      (await bind.mainGetCommon(key: "permanent-password-set")) == "true";
-  final presetPassword = permanentPasswordSet && !localPasswordSet;
   var canSubmit = false;
   final RxString rxPass = "".obs;
   final rules = [
@@ -1987,11 +1976,6 @@ void setPasswordDialog({VoidCallback? notEmptyCallback}) async {
     MinCharactersValidationRule(8),
   ];
   final maxLength = bind.mainMaxEncryptLen();
-  final statusTip = localPasswordSet
-      ? translate('password-hidden-tip')
-      : (presetPassword ? translate('preset-password-in-use-tip') : '');
-  final showStatusTipOnMobile =
-      statusTip.isNotEmpty && !isDesktop && !isWebDesktop;
 
   gFFI.dialogManager.show((setState, close, context) {
     updateCanSubmit() {
@@ -2095,9 +2079,7 @@ void setPasswordDialog({VoidCallback? notEmptyCallback}) async {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            SizedBox(
-              height: showStatusTipOnMobile ? 0.0 : 6.0,
-            ),
+            const SizedBox(height: 6.0),
             Row(
               children: [
                 Expanded(
@@ -2124,10 +2106,8 @@ void setPasswordDialog({VoidCallback? notEmptyCallback}) async {
               children: [
                 Expanded(child: PasswordStrengthIndicator(password: rxPass)),
               ],
-            ).marginOnly(top: 2, bottom: showStatusTipOnMobile ? 2 : 8),
-            SizedBox(
-              height: showStatusTipOnMobile ? 0.0 : 8.0,
-            ),
+            ).marginOnly(top: 2, bottom: 8),
+            const SizedBox(height: 8.0),
             Row(
               children: [
                 Expanded(
@@ -2148,23 +2128,9 @@ void setPasswordDialog({VoidCallback? notEmptyCallback}) async {
                 ),
               ],
             ),
-            if (statusTip.isNotEmpty)
-              Row(
-                children: [
-                  Icon(Icons.info, color: Colors.amber, size: 18)
-                      .marginOnly(right: 6),
-                  Expanded(
-                      child: Text(
-                    statusTip,
-                    style: const TextStyle(fontSize: 13, height: 1.1),
-                  ))
-                ],
-              ).marginOnly(top: 6, bottom: 2),
-            SizedBox(
-              height: showStatusTipOnMobile ? 0.0 : 8.0,
-            ),
+            const SizedBox(height: 8.0),
             Obx(() => Wrap(
-                  runSpacing: showStatusTipOnMobile ? 2.0 : 8.0,
+                  runSpacing: 8.0,
                   spacing: 4,
                   children: rules.map((e) {
                     var checked = e.validate(rxPass.value.trim());

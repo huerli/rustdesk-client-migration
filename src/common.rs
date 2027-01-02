@@ -1415,23 +1415,50 @@ pub fn get_udp_punch_enabled() -> bool {
     )
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum P2pPunchMode {
+    Auto,
+    Strict,
+    Basic,
+}
+
+pub fn get_p2p_punch_mode() -> P2pPunchMode {
+    if let Ok(raw) = std::env::var("RUSTDESK_P2P_PUNCH_MODE") {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "strict" => return P2pPunchMode::Strict,
+            "basic" => return P2pPunchMode::Basic,
+            "auto" => return P2pPunchMode::Auto,
+            _ => {}
+        }
+    }
+    if let Some(v) = env_value::<u8>("RUSTDESK_FIREWALL_FRIENDLY_PUNCH") {
+        return if v != 0 {
+            P2pPunchMode::Strict
+        } else {
+            P2pPunchMode::Auto
+        };
+    }
+    let opt = {
+        let global = Config::get_option("p2p-punch-mode");
+        if global.trim().is_empty() {
+            get_local_option("p2p-punch-mode")
+        } else {
+            global
+        }
+    };
+    match opt.trim().to_ascii_lowercase().as_str() {
+        "strict" => P2pPunchMode::Strict,
+        "basic" => P2pPunchMode::Basic,
+        _ => P2pPunchMode::Auto,
+    }
+}
+
 pub fn get_ipv4_sym_punch_enabled() -> bool {
-    config::option2bool(
-        keys::OPTION_ENABLE_IPV4_SYM_PUNCH,
-        &get_local_option(keys::OPTION_ENABLE_IPV4_SYM_PUNCH),
-    )
+    matches!(get_p2p_punch_mode(), P2pPunchMode::Auto)
 }
 
 pub fn get_firewall_friendly_punch_enabled() -> bool {
-    if let Some(v) = env_value::<u8>("RUSTDESK_FIREWALL_FRIENDLY_PUNCH") {
-        return v != 0;
-    }
-    if Config::get_option(keys::OPTION_ALLOW_FIREWALL_FRIENDLY_PUNCH) == "Y"
-        || get_local_option(keys::OPTION_ALLOW_FIREWALL_FRIENDLY_PUNCH) == "Y"
-    {
-        return true;
-    }
-    !get_ipv4_sym_punch_enabled()
+    matches!(get_p2p_punch_mode(), P2pPunchMode::Strict)
 }
 
 pub fn get_ipv6_punch_enabled() -> bool {
@@ -3614,7 +3641,7 @@ fn ensure_multiport_fd_budget(socket_count: usize) {
             log::warn!("Failed to read RLIMIT_NOFILE for multiport UDP");
             return;
         }
-        let desired = (socket_count.max(256).saturating_add(512) as libc::rlim_t)
+        let desired = (socket_count.max(384).saturating_add(512) as libc::rlim_t)
             .min(libc::RLIM_INFINITY);
         if limits.rlim_cur >= desired {
             return;

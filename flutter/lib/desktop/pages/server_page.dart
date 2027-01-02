@@ -246,7 +246,6 @@ class ConnectionManagerState extends State<ConnectionManager>
 
   bool _cardExpanded = false;
   bool _permsExpanded = false;
-  static const double _warningHeight = 54;
   final _restricting = <int>{};
   bool _suppressNextBadgeTap = false;
   Size? _lastRequestedWindowSize;
@@ -551,9 +550,6 @@ class ConnectionManagerState extends State<ConnectionManager>
       height += 30.0;
     }
     height += 46.0;
-    if (!activeClient.authorized && !activeClient.disconnected) {
-      height += _warningHeight;
-    }
     if (showPermsPanel) {
       height += _computePermsPanelHeight(permItems.length);
     }
@@ -1736,9 +1732,6 @@ class ConnectionManagerState extends State<ConnectionManager>
       canElevate: canElevate,
     );
 
-    final warning = !activeClient.authorized && !activeClient.disconnected
-        ? _buildTrustWarning(palette)
-        : null;
     final bottomBar = _buildBottomActionBar(
       palette: palette,
       serverModel: serverModel,
@@ -1759,27 +1752,6 @@ class ConnectionManagerState extends State<ConnectionManager>
                 child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                            color: palette.warningBg,
-                            border: Border.all(color: palette.warningBorder),
-                            borderRadius: BorderRadius.circular(10)),
-                        child: Row(children: [
-                          Icon(Icons.shield_outlined,
-                              size: 17, color: palette.warningFg),
-                          const SizedBox(width: 9),
-                          Expanded(
-                              child: Text(
-                                  translate(
-                                      'Only accept requests from people you trust.'),
-                                  style: TextStyle(
-                                      fontSize: 13,
-                                      color: palette.warningFg,
-                                      height: 1.45))),
-                        ]),
-                      ),
-                      const SizedBox(height: 14),
                       Container(
                         decoration: BoxDecoration(
                             color: palette.surface,
@@ -1806,7 +1778,6 @@ class ConnectionManagerState extends State<ConnectionManager>
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (sessionStrip != null) _wrapControlSecurity(sessionStrip),
-            if (warning != null) warning,
             identityRow,
             Expanded(
               child: permsPanel != null
@@ -1833,7 +1804,6 @@ class ConnectionManagerState extends State<ConnectionManager>
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (sessionStrip != null) _wrapControlSecurity(sessionStrip),
-          if (warning != null) warning,
           identityRow,
           if (permsPanel != null) _wrapControlSecurity(permsPanel),
           if (contextualStrip != null) _wrapControlSecurity(contextualStrip),
@@ -1841,33 +1811,6 @@ class ConnectionManagerState extends State<ConnectionManager>
         ],
       ),
     );
-  }
-
-  Widget _buildTrustWarning(_CmPalette p) {
-    final warning = translate('Only accept requests from people you trust.');
-    return Tooltip(
-        message: warning,
-        child: SizedBox(
-            height: _warningHeight,
-            child: Container(
-                margin: const EdgeInsets.fromLTRB(9, 6, 9, 2),
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                    color: p.warningBg,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: p.warningBorder)),
-                child: Row(children: [
-                  Icon(Icons.shield_outlined, size: 15, color: p.warningFg),
-                  const SizedBox(width: 7),
-                  Expanded(
-                      child: Text(warning,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                              fontSize: 11.5,
-                              height: 1.35,
-                              color: p.warningFg)))
-                ]))));
   }
 
   Widget _buildSessionStrip({

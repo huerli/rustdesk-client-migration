@@ -1914,7 +1914,7 @@ impl Client {
         udp_candidates: Option<Candidates>,
         peer_punch_ports: Vec<u16>,
         webrtc_offerer: Option<WebRTCStream>,
-        webrtc_bridge_stop: Option<oneshot::Sender<()>>,
+        mut webrtc_bridge_stop: Option<oneshot::Sender<()>>,
         allow_tcp_punch: bool,
         punch_type: &str,
     ) -> ResultType<(
@@ -1995,13 +1995,19 @@ impl Client {
 
         if relay_first_bg {
             if let Some(sockets) = udp_candidates {
+                async fn poll_opt_future<T>(fut: &mut Option<BoxFuture<'_, T>>) -> T {
+                    match fut.as_mut() {
+                        Some(f) => f.await,
+                        None => std::future::pending().await,
+                    }
+                }
                 let targets = crate::common::expand_punch_targets(
                     peer.ip(),
                     &peer_punch_ports,
                     Some(peer.port()),
                 );
                 let bg_timeout = if conn_type == ConnType::DEFAULT_CONN {
-                    direct_timeout.max(8_000)
+                    direct_timeout.max(9_500)
                 } else {
                     direct_timeout
                 };
@@ -2013,52 +2019,165 @@ impl Client {
                     signed_id_pk.clone(),
                     key.to_owned(),
                 );
-                // Allow a crisp 1.5s fast-direct window before falling through to relay-first.
-                // DEFAULT_CONN keeps the background punch alive for seamless hot-upgrade;
+                let mut ipv6_fut = udp_socket_v6.map(|sock| {
+                    async move { udp_nat_connect(sock, "IPv6", direct_timeout).await }.boxed()
+                });
+                let mut webrtc_fut = webrtc_guard
+                    .as_ref()
+                    .and_then(OffererGuard::stream)
+                    .map(|stream| {
+                        let mut raced = stream.clone();
+                        async move {
+                            raced.wait_connected(1500).await?;
+                            let relayed = raced.is_relayed().await.unwrap_or(true);
+                            Ok::<_, hbb_common::anyhow::Error>((raced, relayed))
+                        }
+                        .boxed()
+                    });
+                // Allow a crisp 1.5s fast-direct window co-racing IPv4 punch, native IPv6 UDP,
+                // and direct WebRTC ICE before falling through to relay-first.
+                // DEFAULT_CONN keeps the background IPv4 punch alive for seamless hot-upgrade;
                 // secondary sessions (file transfer / terminal) cancel it on drop to avoid
                 // holding extra UDP sockets while immediately switching to relay.
-                match hbb_common::tokio::time::timeout(Duration::from_millis(1500), bg.wait()).await
-                {
-                    Ok(Some(upgrade)) => {
-                        if let Some(stop) = webrtc_bridge_stop {
-                            let _ = stop.send(());
+                let fast_deadline =
+                    hbb_common::tokio::time::Instant::now() + Duration::from_millis(1500);
+                let mut bg_done = false;
+                while !bg_done || ipv6_fut.is_some() || webrtc_fut.is_some() {
+                    tokio::select! {
+                        _ = hbb_common::tokio::time::sleep_until(fast_deadline) => {
+                            break;
                         }
-                        drop(webrtc_guard.take());
-                        log::info!(
-                            "{:?} used to establish direct {} connection within fast window",
-                            start.elapsed(),
-                            upgrade.typ,
-                        );
-                        interface.connection_log(&format!(
-                            "Established {} in {:.1}s ({punch_type} punch, direct)",
-                            upgrade.typ,
-                            start.elapsed().as_secs_f64(),
-                        ));
-                        return Ok((upgrade.stream, true, upgrade.pk, Some(upgrade.kcp), upgrade.typ));
-                    }
-                    Ok(None) => {
-                        log::debug!("Background IPv4 direct upgrade exited within fast window");
-                    }
-                    Err(_) => {
-                        if conn_type == ConnType::DEFAULT_CONN {
-                            log::info!(
-                                "Fast direct window elapsed (1.5s) for irregular NAT; switching to relay-first while background IPv4 punch continues"
-                            );
-                            interface.get_lch().write().unwrap().bg_direct_upgrade = Some(bg);
-                        } else {
-                            log::info!(
-                                "Fast direct window elapsed (1.5s) for {conn_type:?}; cancelling direct punch and switching to relay"
-                            );
-                            drop(bg);
+                        res = bg.wait(), if !bg_done => {
+                            match res {
+                                Some(upgrade) => {
+                                    if let Some(stop) = webrtc_bridge_stop.take() {
+                                        let _ = stop.send(());
+                                    }
+                                    drop(webrtc_guard.take());
+                                    log::info!(
+                                        "{:?} used to establish direct {} connection within fast window",
+                                        start.elapsed(),
+                                        upgrade.typ,
+                                    );
+                                    interface.connection_log(&format!(
+                                        "Established {} in {:.1}s ({punch_type} punch, direct)",
+                                        upgrade.typ,
+                                        start.elapsed().as_secs_f64(),
+                                    ));
+                                    return Ok((upgrade.stream, true, upgrade.pk, Some(upgrade.kcp), upgrade.typ));
+                                }
+                                None => {
+                                    bg_done = true;
+                                    log::debug!("Background IPv4 direct upgrade exited within fast window");
+                                }
+                            }
+                        }
+                        res = poll_opt_future(&mut ipv6_fut), if ipv6_fut.is_some() => {
+                            ipv6_fut = None;
+                            match res {
+                                Ok((mut conn, kcp, typ)) => {
+                                    match Self::secure_connection(peer_id, signed_id_pk.clone(), key, &mut conn).await {
+                                        Ok(pk) => {
+                                            if let Some(stop) = webrtc_bridge_stop.take() {
+                                                let _ = stop.send(());
+                                            }
+                                            drop(webrtc_guard.take());
+                                            drop(bg);
+                                            log::info!(
+                                                "{:?} used to establish direct {typ} connection within fast window",
+                                                start.elapsed(),
+                                            );
+                                            interface.connection_log(&format!(
+                                                "Established {typ} in {:.1}s ({punch_type} punch, direct)",
+                                                start.elapsed().as_secs_f64(),
+                                            ));
+                                            return Ok((conn, true, pk, kcp, typ));
+                                        }
+                                        Err(e) => {
+                                            log::warn!(
+                                                "IPv6 fast-window secure handshake failed ({e}), continuing race"
+                                            );
+                                        }
+                                    }
+                                }
+                                Err(err) => {
+                                    log::debug!("IPv6 direct attempt exited within fast window: {err}");
+                                }
+                            }
+                        }
+                        res = poll_opt_future(&mut webrtc_fut), if webrtc_fut.is_some() => {
+                            webrtc_fut = None;
+                            match res {
+                                Ok((raced, false)) => {
+                                    let mut conn = Stream::WebRTC(raced);
+                                    match Self::secure_connection(peer_id, signed_id_pk.clone(), key, &mut conn).await {
+                                        Ok(pk) => {
+                                            if let Some(stop) = webrtc_bridge_stop.take() {
+                                                let _ = stop.send(());
+                                            }
+                                            if let Some(guard) = webrtc_guard.take() {
+                                                let _ = guard.into_inner();
+                                            }
+                                            drop(bg);
+                                            log::info!(
+                                                "{:?} used to establish direct WebRTC connection within fast window",
+                                                start.elapsed(),
+                                            );
+                                            interface.connection_log(&format!(
+                                                "Established WebRTC in {:.1}s ({punch_type} punch, direct)",
+                                                start.elapsed().as_secs_f64(),
+                                            ));
+                                            return Ok((conn, true, pk, None, "WebRTC"));
+                                        }
+                                        Err(e) => {
+                                            log::warn!(
+                                                "WebRTC fast-window direct secure handshake failed ({e}), continuing race"
+                                            );
+                                            if let Some(stop) = webrtc_bridge_stop.take() {
+                                                let _ = stop.send(());
+                                            }
+                                            drop(webrtc_guard.take());
+                                        }
+                                    }
+                                }
+                                Ok((_, true)) => {
+                                    log::debug!(
+                                        "WebRTC connected via relay within fast window; keeping direct race"
+                                    );
+                                }
+                                Err(err) => {
+                                    log::debug!("WebRTC direct attempt exited within fast window: {err}");
+                                }
+                            }
                         }
                     }
                 }
-                if let Some(stop) = webrtc_bridge_stop {
+                drop(ipv6_fut);
+                drop(webrtc_fut);
+                let bg_active = !bg_done && conn_type == ConnType::DEFAULT_CONN;
+                if bg_active {
+                    log::info!(
+                        "Fast direct window elapsed (1.5s) for irregular NAT; switching to relay-first while background IPv4 punch continues"
+                    );
+                    interface.get_lch().write().unwrap().bg_direct_upgrade = Some(bg);
+                } else {
+                    if !bg_done {
+                        log::info!(
+                            "Fast direct window elapsed (1.5s) for {conn_type:?}; cancelling direct punch and switching to relay"
+                        );
+                    }
+                    drop(bg);
+                }
+                if let Some(stop) = webrtc_bridge_stop.take() {
                     let _ = stop.send(());
                 }
                 drop(webrtc_guard.take());
                 let switch_code = interface.get_switch_code();
-                interface.connection_log("Requesting relay (background P2P upgrade active)");
+                interface.connection_log(if bg_active {
+                    "Requesting relay (background P2P upgrade active)"
+                } else {
+                    "Requesting relay"
+                });
                 let mut relay_conn = Self::request_relay(
                     peer_id,
                     relay_server.to_owned(),
@@ -2082,8 +2201,13 @@ impl Client {
                     start.elapsed()
                 );
                 interface.connection_log(&format!(
-                    "Established Relay in {:.1}s (upgrading to P2P in background)",
+                    "Established Relay in {:.1}s{}",
                     start.elapsed().as_secs_f64(),
+                    if bg_active {
+                        " (upgrading to P2P in background)"
+                    } else {
+                        ""
+                    },
                 ));
                 return Ok((relay_conn, false, pk, None, "Relay"));
             }

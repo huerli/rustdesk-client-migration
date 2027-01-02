@@ -341,31 +341,39 @@ class _PeersViewState extends State<_PeersView>
             },
           );
         }
-        if (uiType == PeerUiType.list) {
-          return ListView.builder(
-            controller: _scrollController,
-            itemCount: peers.length,
-            itemBuilder: (BuildContext context, int index) {
-              return buildOnePeer(peers[index], false, uiType).marginOnly(
-                  right: space,
-                  top: index == 0 ? 0 : space / 2,
-                  bottom: space / 2);
-            },
-          );
-        }
-        const double spacing = 10.0;
-        const double minCardWidth = peerCardMinWidth;
-        final cardHeight = peerCardHeight(context, uiType);
         return LayoutBuilder(
           builder: (context, constraints) {
-            final maxWidth = math.max(120.0, constraints.maxWidth);
+            final hPad = constraints.maxWidth < 500 ? 12.0 : 16.0;
+            final rightPad = hPad + 4.0;
+            final viewPadding = EdgeInsets.fromLTRB(hPad, 2, rightPad, 14);
+            if (uiType == PeerUiType.list) {
+              return ListView.builder(
+                controller: _scrollController,
+                padding: viewPadding,
+                itemCount: peers.length,
+                itemBuilder: (BuildContext context, int index) {
+                  return Padding(
+                    padding: EdgeInsets.only(
+                      top: index == 0 ? 0 : 4,
+                      bottom: 4,
+                    ),
+                    child: buildOnePeer(peers[index], false, uiType),
+                  );
+                },
+              );
+            }
+            const double spacing = 10.0;
+            const double minCardWidth = peerCardMinWidth;
+            final cardHeight = peerCardHeight(context, uiType);
+            final maxWidth =
+                math.max(120.0, constraints.maxWidth - hPad - rightPad);
             final cols = math.max(
               1,
               ((maxWidth + spacing) / (minCardWidth + spacing)).floor(),
             );
             return GridView.builder(
               controller: _scrollController,
-              padding: EdgeInsets.zero,
+              padding: viewPadding,
               gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                 crossAxisCount: cols,
                 mainAxisSpacing: spacing,

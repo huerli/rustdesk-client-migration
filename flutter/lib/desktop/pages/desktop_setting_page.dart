@@ -8,7 +8,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/common/widgets/audio_input.dart';
 import 'package:flutter_hbb/common/widgets/dialog.dart';
-import 'package:flutter_hbb/common/widgets/keyboard_shortcuts/page_body.dart';
 import 'package:flutter_hbb/common/widgets/setting_widgets.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_home_page.dart';
@@ -164,8 +163,8 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
 
   final RxBool _block = false.obs;
   final RxBool _canBeBlocked = false.obs;
-  final RxBool _securityLocked = (!isWeb && bind.mainIsInstalled()).obs;
-  final RxBool _networkLocked = (!isWeb && bind.mainIsInstalled()).obs;
+  final RxBool _securityLocked = false.obs;
+  final RxBool _networkLocked = false.obs;
 
   String _searchQuery = '';
   Timer? _videoConnTimer;
@@ -415,7 +414,6 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
             'keep-awake-during-incoming-sessions-label',
             'Enable RDP session sharing',
             'allow-only-conn-window-open-tip',
-            'Unlock with PIN',
             'enable-2fa-title',
             'Telegram bot',
             'Enable trusted devices',
@@ -498,6 +496,9 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
           tab: SettingsTabKey.network,
           titleKey: 'TUN bypass and P2P',
           keywords: const [
+            'P2P Strategy',
+            '穿透策略',
+            'p2p-punch-mode',
             'Automatically bypass TUN',
             'Enable UDP hole punching',
             'Enable TCP hole punching',
@@ -671,14 +672,6 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
           children.add(_SettingsTabScrollView(
             title: translate('Security'),
             children: [
-              if (!isWeb && bind.mainIsInstalled())
-                Obx(() => _UnlockBanner(
-                      locked: _securityLocked.value,
-                      unlockLabel: translate('Unlock Security Settings'),
-                      unlockedLabel: translate('Security'),
-                      onUnlock: () => _securityLocked.value = false,
-                      onLock: () => _securityLocked.value = true,
-                    )),
               _SafetyIncomingCard(lockedRx: _securityLocked),
               _SafetyLanDirectCard(lockedRx: _securityLocked),
               _SafetyPermissionsCard(lockedRx: _securityLocked),
@@ -691,14 +684,6 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
           children.add(_SettingsTabScrollView(
             title: translate('Network'),
             children: [
-              if (!isWeb && bind.mainIsInstalled())
-                Obx(() => _UnlockBanner(
-                      locked: _networkLocked.value,
-                      unlockLabel: translate('Unlock Network Settings'),
-                      unlockedLabel: translate('Network'),
-                      onUnlock: () => _networkLocked.value = false,
-                      onLock: () => _networkLocked.value = true,
-                    )),
               if (!hideServer) _NetworkServerCard(lockedRx: _networkLocked),
               _NetworkTunP2pCard(lockedRx: _networkLocked),
             ],
@@ -717,8 +702,6 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
         case SettingsTabKey.account:
           children.add(_SettingsTabScrollView(
             title: translate('Account'),
-            description: translate(
-                'Signing in does not change ownership of this device.'),
             children: [
               _GroupCard(
                   icon: Icons.person_outline,
@@ -1103,18 +1086,16 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
   Widget _buildSearchResults(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final horizontalPadding =
-        MediaQuery.sizeOf(context).width < _kCompactBreakpoint ? 12.0 : 22.0;
+    final compact = MediaQuery.sizeOf(context).width < _kCompactBreakpoint;
+    final leftPadding = compact ? 12.0 : 22.0;
+    final rightPadding = compact ? 18.0 : 24.0;
     final query = _searchQuery.trim();
     final matched =
         _buildCardSpecs().where((spec) => spec.matches(query)).toList();
-    final hasSafety = matched.any((s) => s.tab == SettingsTabKey.safety);
-    final hasNetwork = matched.any((s) => s.tab == SettingsTabKey.network);
 
     return SingleChildScrollView(
       controller: _searchScrollController,
-      padding:
-          EdgeInsets.fromLTRB(horizontalPadding, 18, horizontalPadding, 24),
+      padding: EdgeInsets.fromLTRB(leftPadding, 18, rightPadding, 24),
       child: Align(
         alignment: Alignment.topLeft,
         child: ConstrainedBox(
@@ -1144,26 +1125,6 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
                 ],
               ),
               const SizedBox(height: 13),
-              if (hasSafety && !isWeb && bind.mainIsInstalled()) ...[
-                Obx(() => _UnlockBanner(
-                      locked: _securityLocked.value,
-                      unlockLabel: translate('Unlock Security Settings'),
-                      unlockedLabel: translate('Security'),
-                      onUnlock: () => _securityLocked.value = false,
-                      onLock: () => _securityLocked.value = true,
-                    )),
-                const SizedBox(height: 12),
-              ],
-              if (hasNetwork && !isWeb && bind.mainIsInstalled()) ...[
-                Obx(() => _UnlockBanner(
-                      locked: _networkLocked.value,
-                      unlockLabel: translate('Unlock Network Settings'),
-                      unlockedLabel: translate('Network'),
-                      onUnlock: () => _networkLocked.value = false,
-                      onLock: () => _networkLocked.value = true,
-                    )),
-                const SizedBox(height: 12),
-              ],
               if (matched.isEmpty)
                 _GroupCard(
                   icon: Icons.search_off_rounded,
@@ -1258,12 +1219,10 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
 
 class _SettingsTabScrollView extends StatefulWidget {
   final String title;
-  final String? description;
   final List<Widget> children;
 
   const _SettingsTabScrollView({
     required this.title,
-    this.description,
     required this.children,
   });
 
@@ -1287,12 +1246,12 @@ class _SettingsTabScrollViewState extends State<_SettingsTabScrollView>
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    final horizontalPadding =
-        MediaQuery.sizeOf(context).width < _kCompactBreakpoint ? 12.0 : 22.0;
+    final compact = MediaQuery.sizeOf(context).width < _kCompactBreakpoint;
+    final leftPadding = compact ? 12.0 : 22.0;
+    final rightPadding = compact ? 18.0 : 24.0;
     return SingleChildScrollView(
       controller: _scrollController,
-      padding:
-          EdgeInsets.fromLTRB(horizontalPadding, 18, horizontalPadding, 24),
+      padding: EdgeInsets.fromLTRB(leftPadding, 18, rightPadding, 24),
       child: Align(
         alignment: Alignment.topLeft,
         child: ConstrainedBox(
@@ -1308,20 +1267,6 @@ class _SettingsTabScrollViewState extends State<_SettingsTabScrollView>
                   color: Theme.of(context).colorScheme.onSurface,
                 ),
               ),
-              if (widget.description != null &&
-                  widget.description!.isNotEmpty) ...[
-                const SizedBox(height: 5),
-                Text(
-                  widget.description!,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    color: Theme.of(context).brightness == Brightness.dark
-                        ? const Color(0xFF94A3B8)
-                        : const Color(0xFF64748B),
-                    height: 1.4,
-                  ),
-                ),
-              ],
               const SizedBox(height: 13),
               for (int i = 0; i < widget.children.length; i++) ...[
                 widget.children[i],
@@ -1533,8 +1478,6 @@ class _SegmentedControl<T> extends StatelessWidget {
 class _SettingRow extends StatelessWidget {
   final String title;
   final Widget? titleBadge;
-  final String? tipKey;
-  final String? tooltipText;
   final Widget trailing;
   final bool showTopBorder;
   final bool enabled;
@@ -1543,8 +1486,6 @@ class _SettingRow extends StatelessWidget {
   const _SettingRow({
     required this.title,
     this.titleBadge,
-    this.tipKey,
-    this.tooltipText,
     required this.trailing,
     this.showTopBorder = true,
     this.enabled = true,
@@ -1578,20 +1519,6 @@ class _SettingRow extends StatelessWidget {
           const SizedBox(width: 8),
           titleBadge!,
         ],
-        if (tipKey != null) InfoTooltipIcon(tipKey: tipKey!),
-        if (tooltipText != null)
-          Tooltip(
-            message: tooltipText!,
-            waitDuration: const Duration(milliseconds: 250),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6),
-              child: Icon(
-                Icons.help_outline,
-                size: 16,
-                color: theme.hintColor,
-              ),
-            ),
-          ),
       ],
     );
 
@@ -1701,15 +1628,11 @@ class _SwitchCell extends StatelessWidget {
   final String label;
   final bool value;
   final ValueChanged<bool>? onChanged;
-  final String? tipKey;
-  final String? tooltipText;
 
   const _SwitchCell({
     required this.label,
     required this.value,
     required this.onChanged,
-    this.tipKey,
-    this.tooltipText,
   });
 
   @override
@@ -1735,35 +1658,15 @@ class _SwitchCell extends StatelessWidget {
           child: Row(
             children: [
               Expanded(
-                child: Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        label,
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w500,
-                          color: enabled
-                              ? theme.colorScheme.onSurface
-                              : disabledTextColor(context, false),
-                        ),
-                      ),
-                    ),
-                    if (tipKey != null) InfoTooltipIcon(tipKey: tipKey!),
-                    if (tooltipText != null)
-                      Tooltip(
-                        message: tooltipText!,
-                        waitDuration: const Duration(milliseconds: 250),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 4),
-                          child: Icon(
-                            Icons.help_outline,
-                            size: 15,
-                            color: theme.hintColor,
-                          ),
-                        ),
-                      ),
-                  ],
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w500,
+                    color: enabled
+                        ? theme.colorScheme.onSurface
+                        : disabledTextColor(context, false),
+                  ),
                 ),
               ),
               const SizedBox(width: 6),
@@ -1782,8 +1685,6 @@ class _OptionSwitchCell extends StatefulWidget {
   final bool isServer;
   final bool enabled;
   final bool? fakeValue;
-  final String? tipKey;
-  final String? tooltipText;
   final bool Function()? optGetter;
   final Future<void> Function(String, bool)? optSetter;
   final ValueChanged<bool>? onUpdated;
@@ -1794,8 +1695,6 @@ class _OptionSwitchCell extends StatefulWidget {
     this.isServer = true,
     this.enabled = true,
     this.fakeValue,
-    this.tipKey,
-    this.tooltipText,
     this.optGetter,
     this.optSetter,
     this.onUpdated,
@@ -1827,8 +1726,6 @@ class _OptionSwitchCellState extends State<_OptionSwitchCell> {
     return _SwitchCell(
       label: translate(widget.labelKey),
       value: current,
-      tipKey: widget.tipKey,
-      tooltipText: widget.tooltipText,
       onChanged: canEdit
           ? (next) async {
               final setter = widget.optSetter ??
@@ -2048,97 +1945,6 @@ class _CompactButton extends StatelessWidget {
       return Tooltip(message: tooltip!, child: btn);
     }
     return btn;
-  }
-}
-
-class _UnlockBanner extends StatelessWidget {
-  final bool locked;
-  final String unlockLabel;
-  final String unlockedLabel;
-  final VoidCallback onUnlock;
-  final VoidCallback onLock;
-
-  const _UnlockBanner({
-    required this.locked,
-    required this.unlockLabel,
-    required this.unlockedLabel,
-    required this.onUnlock,
-    required this.onLock,
-  });
-
-  Future<void> _handleUnlock() async {
-    final unlockPin = bind.mainGetUnlockPin();
-    if (unlockPin.isEmpty || isUnlockPinDisabled()) {
-      final checked = await callMainCheckSuperUserPermission();
-      if (checked) {
-        onUnlock();
-      }
-    } else {
-      checkUnlockPinDialog(unlockPin, onUnlock);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final fg = locked
-        ? (isDark ? const Color(0xFFFBBF24) : const Color(0xFFB45309))
-        : (isDark ? const Color(0xFF34D399) : const Color(0xFF059669));
-    final bg = locked
-        ? (isDark ? const Color(0x24F59E0B) : const Color(0xFFFFFBEB))
-        : (isDark ? const Color(0x2410B981) : const Color(0xFFECFDF5));
-    final border = locked
-        ? (isDark ? const Color(0x4DFBBF24) : const Color(0xFFFDE68A))
-        : (isDark ? const Color(0x4734D399) : const Color(0xFFA7F3D0));
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(9),
-        border: Border.all(color: border, width: 1),
-      ),
-      child: Row(
-        children: [
-          Icon(
-            locked ? Icons.lock_outline_rounded : Icons.lock_open_rounded,
-            size: 16,
-            color: fg,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              locked ? unlockLabel : unlockedLabel,
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-                color: fg,
-              ),
-            ),
-          ),
-          const SizedBox(width: 10),
-          SizedBox(
-            height: 27,
-            child: OutlinedButton(
-              onPressed: locked ? _handleUnlock : onLock,
-              style: OutlinedButton.styleFrom(
-                backgroundColor: theme.cardColor,
-                foregroundColor: fg,
-                side: BorderSide(color: fg.withOpacity(0.7), width: 1),
-                padding: const EdgeInsets.symmetric(horizontal: 11),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                textStyle:
-                    const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-              ),
-              child: Text(locked ? unlockLabel : translate('Lock')),
-            ),
-          ),
-        ],
-      ),
-    );
   }
 }
 
@@ -2425,7 +2231,6 @@ class _GeneralWindowServiceCardState extends State<_GeneralWindowServiceCard> {
           labelKey: 'Enable Unicode input',
           optionKey: kOptionAllowUnicodeInput,
           isServer: false,
-          tipKey: 'unicode-input-tip',
         ),
       if (!incomingOnly)
         _OptionSwitchCell(
@@ -2439,7 +2244,6 @@ class _GeneralWindowServiceCardState extends State<_GeneralWindowServiceCard> {
           labelKey: 'Sync clipboard between sessions',
           optionKey: kOptionAllowSyncClipboardBetweenSessions,
           isServer: false,
-          tipKey: 'sync-clipboard-between-sessions-tip',
         ),
       if (!incomingOnly)
         const _OptionSwitchCell(
@@ -2515,7 +2319,6 @@ class _GeneralShortcutsCardState extends State<_GeneralShortcutsCard> {
         if (enabled) ...[
           _SettingRow(
             title: translate('Pass-through to remote'),
-            tipKey: 'shortcut-passthrough-tip',
             enabled: !isFixed,
             trailing: _CleanSwitch(
               value: ShortcutModel.isPassThrough(),
@@ -2802,8 +2605,6 @@ class _SafetyIncomingCardState extends State<_SafetyIncomingCard> {
                 ),
                 _SettingRow(
                   title: translate('Connection approval'),
-                  tooltipText:
-                      translate('Only accept requests from people you trust.'),
                   enabled: !locked && !isApproveModeFixed,
                   wrap: true,
                   trailing: _SegmentedControl<String>(
@@ -2979,7 +2780,6 @@ class _SafetyLanDirectCardState extends State<_SafetyLanDirectCard> {
       final hasBot = bind.mainHasValidBotSync();
       final trustedDevicesOn =
           mainGetBoolOptionSync(kOptionEnableTrustedDevices);
-      final unlockPin = bind.mainGetUnlockPin();
 
       final securityCells = <Widget>[
         _OptionSwitchCell(
@@ -3094,7 +2894,6 @@ class _SafetyLanDirectCardState extends State<_SafetyLanDirectCard> {
           ),
           _SettingRow(
             title: translate('Use IP Whitelisting'),
-            tipKey: 'whitelist_tip',
             enabled: enabled && !isOptionFixed(kOptionWhitelist),
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
@@ -3120,7 +2919,6 @@ class _SafetyLanDirectCardState extends State<_SafetyLanDirectCard> {
           ),
           _SettingRow(
             title: translate('Use ID whitelisting'),
-            tipKey: 'id_whitelist_tip',
             enabled: enabled && !isOptionFixed(kOptionIdWhitelist),
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
@@ -3211,21 +3009,6 @@ class _SafetyLanDirectCardState extends State<_SafetyLanDirectCard> {
             ),
           ),
           _SwitchMatrix(cells: securityCells, showTopBorder: true),
-          if (bind.mainIsInstalled() && !isUnlockPinDisabled())
-            _SettingRow(
-              title: translate('Unlock with PIN'),
-              enabled: enabled && !isOptionFixed(kOptionWhitelist),
-              trailing: _CleanSwitch(
-                value: unlockPin.isNotEmpty,
-                onChanged: enabled && !isOptionFixed(kOptionWhitelist)
-                    ? (_) {
-                        changeUnlockPinDialog(unlockPin, () {
-                          if (mounted) setState(() {});
-                        });
-                      }
-                    : null,
-              ),
-            ),
           _SettingRow(
             title: translate('enable-2fa-title'),
             enabled: enabled,
@@ -3252,7 +3035,6 @@ class _SafetyLanDirectCardState extends State<_SafetyLanDirectCard> {
           if (has2fa) ...[
             _SettingRow(
               title: translate('Telegram bot'),
-              tipKey: 'enable-bot-tip',
               enabled: enabled,
               trailing: _CleanSwitch(
                 value: hasBot,
@@ -3276,7 +3058,6 @@ class _SafetyLanDirectCardState extends State<_SafetyLanDirectCard> {
             ),
             _SettingRow(
               title: translate('Enable trusted devices'),
-              tipKey: 'enable-trusted-devices-tip',
               enabled: enabled && !isOptionFixed(kOptionEnableTrustedDevices),
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
@@ -3691,8 +3472,6 @@ class _NetworkServerCardState extends State<_NetworkServerCard> {
                         ),
                         decoration: _compactInputDecoration(
                           context,
-                          hintText: translate(
-                              'Optional, leave blank for ID-only P2P'),
                           errorText: _relayErr.value,
                         ),
                       ).workaroundFreezeLinuxMint()),
@@ -3732,7 +3511,6 @@ class _NetworkServerCardState extends State<_NetworkServerCard> {
                 ),
                 decoration: _compactInputDecoration(
                   context,
-                  hintText: 'http://服务器:21114 或 https://域名（登录后自动下发 ID 服务器与 Key）',
                   errorText: _apiErr.value,
                 ),
               ).workaroundFreezeLinuxMint()),
@@ -3813,8 +3591,6 @@ class _NetworkTunP2pCardState extends State<_NetworkTunP2pCard> {
 
     final webrtcEnabled =
         !incomingOnly && mainGetLocalBoolOptionSync(kOptionEnableWebrtc);
-    final firewallFriendlyEnabled =
-        !isWeb && mainGetBoolOptionSync(kOptionAllowFirewallFriendlyPunch);
     final relayAvailable =
         isWeb || bind.mainGetCommonSync(key: 'relay-available') != 'false';
     final relayDelayFixed = isOptionFixed(kOptionRelayFallbackDelay);
@@ -3823,6 +3599,20 @@ class _NetworkTunP2pCardState extends State<_NetworkTunP2pCard> {
     final relayValid =
         !typedRelay.endsWith('.') && double.tryParse(typedRelay) != 0;
 
+    final rawP2pMode = bind.mainGetOptionSync(key: 'p2p-punch-mode').trim();
+    final String p2pMode;
+    if (rawP2pMode == 'strict') {
+      p2pMode = 'strict';
+    } else if (rawP2pMode == 'basic') {
+      p2pMode = 'basic';
+    } else {
+      p2pMode = 'auto';
+    }
+    final p2pModeFixed = isOptionFixed('p2p-punch-mode');
+    final isZh = translate('Network').contains('网') ||
+        bind.mainGetLocalOption(key: kCommConfKeyLang).startsWith('zh') ||
+        translate('Auto') == '自动';
+
     final cells = <Widget>[
       if (!isWeb && (isWindows || isLinux || isMacOS))
         _OptionSwitchCell(
@@ -3830,7 +3620,6 @@ class _NetworkTunP2pCardState extends State<_NetworkTunP2pCard> {
           optionKey: kOptionEnableTunBypass,
           isServer: true,
           enabled: !locked,
-          tipKey: 'tun-bypass-tip',
         ),
       if (!isWeb && !incomingOnly) ...[
         _OptionSwitchCell(
@@ -3838,29 +3627,6 @@ class _NetworkTunP2pCardState extends State<_NetworkTunP2pCard> {
           optionKey: kOptionEnableUdpPunch,
           isServer: false,
         ),
-        _OptionSwitchCell(
-          labelKey: 'Enable symmetric NAT hole punching',
-          optionKey: kOptionEnableIpv4SymPunch,
-          isServer: false,
-          enabled: !firewallFriendlyEnabled,
-          fakeValue: firewallFriendlyEnabled ? false : null,
-          tipKey: firewallFriendlyEnabled
-              ? 'ipv4-sym-punch-suppressed-tip'
-              : 'ipv4-sym-punch-tip',
-        ),
-      ],
-      if (!isWeb)
-        _OptionSwitchCell(
-          labelKey: 'Firewall-friendly P2P mode',
-          optionKey: kOptionAllowFirewallFriendlyPunch,
-          isServer: true,
-          enabled: !locked,
-          tipKey: 'firewall-friendly-p2p-tip',
-          onUpdated: (_) {
-            if (mounted) setState(() {});
-          },
-        ),
-      if (!isWeb && !incomingOnly) ...[
         _OptionSwitchCell(
           labelKey: 'Enable TCP hole punching',
           optionKey: kOptionEnableTcpPunch,
@@ -3886,7 +3652,6 @@ class _NetworkTunP2pCardState extends State<_NetworkTunP2pCard> {
           labelKey: 'Reuse one connection for port forwarding',
           optionKey: kOptionEnablePortForwardMux,
           isServer: false,
-          tipKey: 'port-forward-mux-tip',
         ),
       if (!hideWebSocket)
         _OptionSwitchCell(
@@ -3894,8 +3659,6 @@ class _NetworkTunP2pCardState extends State<_NetworkTunP2pCard> {
           optionKey: kOptionAllowWebSocket,
           isServer: true,
           enabled: !locked,
-          tooltipText:
-              '${translate('websocket_tip')}\n\n${translate('server-oss-not-support-tip')}',
         ),
       if (!isWeb && !isPublicServer) ...[
         _OptionSwitchCell(
@@ -3903,7 +3666,6 @@ class _NetworkTunP2pCardState extends State<_NetworkTunP2pCard> {
           optionKey: kOptionAllowInsecureTLSFallback,
           isServer: true,
           enabled: !locked,
-          tipKey: 'allow-insecure-tls-fallback-tip',
         ),
         if (!outgoingOnly)
           _OptionSwitchCell(
@@ -3915,8 +3677,6 @@ class _NetworkTunP2pCardState extends State<_NetworkTunP2pCard> {
                 bind.mainGetOptionSync(key: kOptionDisableUdp) == 'Y',
             optSetter: (k, v) async =>
                 await bind.mainSetOption(key: k, value: v ? 'Y' : 'N'),
-            tooltipText:
-                '${translate('disable-udp-tip')}\n\n${translate('server-oss-not-support-tip')}',
           ),
       ],
     ];
@@ -3925,11 +3685,65 @@ class _NetworkTunP2pCardState extends State<_NetworkTunP2pCard> {
       icon: Icons.bolt_rounded,
       title: translate('TUN bypass and P2P'),
       children: [
-        _SwitchMatrix(cells: cells),
+        if (!isWeb)
+          _SettingRow(
+            title: isZh ? '穿透策略' : 'P2P Strategy',
+            titleBadge: _StatusPill(
+              isOk: true,
+              text: isZh
+                  ? (p2pMode == 'auto'
+                      ? '自适应激活'
+                      : (p2pMode == 'strict' ? '防火墙模式' : '基础直连'))
+                  : (p2pMode == 'auto'
+                      ? 'Adaptive'
+                      : (p2pMode == 'strict' ? 'Firewall' : 'Basic')),
+            ),
+            showTopBorder: false,
+            enabled: !locked && !p2pModeFixed,
+            wrap: true,
+            trailing: _SegmentedControl<String>(
+              value: p2pMode,
+              enabled: !locked && !p2pModeFixed,
+              options: [
+                _SegmentOption('auto', isZh ? '智能自动' : 'Smart Auto'),
+                _SegmentOption('strict', isZh ? '严格防火墙' : 'Firewall'),
+                _SegmentOption('basic', isZh ? '基础直连' : 'Basic'),
+              ],
+              onChanged: !locked && !p2pModeFixed
+                  ? (v) async {
+                      await bind.mainSetOption(
+                          key: 'p2p-punch-mode', value: v);
+                      if (v == 'auto') {
+                        await mainSetLocalBoolOption(
+                            kOptionEnableUdpPunch, true);
+                        await mainSetLocalBoolOption(
+                            kOptionEnableIpv4SymPunch, true);
+                        await mainSetBoolOption(
+                            kOptionAllowFirewallFriendlyPunch, false);
+                      } else if (v == 'strict') {
+                        await mainSetLocalBoolOption(
+                            kOptionEnableUdpPunch, true);
+                        await mainSetLocalBoolOption(
+                            kOptionEnableIpv4SymPunch, false);
+                        await mainSetBoolOption(
+                            kOptionAllowFirewallFriendlyPunch, true);
+                      } else {
+                        await mainSetLocalBoolOption(
+                            kOptionEnableUdpPunch, true);
+                        await mainSetLocalBoolOption(
+                            kOptionEnableIpv4SymPunch, false);
+                        await mainSetBoolOption(
+                            kOptionAllowFirewallFriendlyPunch, false);
+                      }
+                      if (mounted) setState(() {});
+                    }
+                  : null,
+            ),
+          ),
+        _SwitchMatrix(cells: cells, showTopBorder: !isWeb),
         if (webrtcEnabled && relayAvailable)
           _SettingRow(
             title: translate('Relay fallback delay in seconds'),
-            tipKey: 'relay-fallback-delay-tip',
             enabled: !relayDelayFixed,
             wrap: true,
             trailing: Row(
@@ -4091,14 +3905,12 @@ class _DisplayHwCodecCardState extends State<_DisplayHwCodecCard> {
           optGetter: bind.mainGetUseTextureRender,
           optSetter: (k, v) async =>
               await bind.mainSetLocalOption(key: k, value: v ? 'Y' : 'N'),
-          tipKey: 'texture_render_tip',
         ),
       if (!isWeb && isWindows)
         const _OptionSwitchCell(
           labelKey: 'Use D3D rendering',
           optionKey: kOptionD3DRender,
           isServer: false,
-          tipKey: 'd3d_render_tip',
         ),
       if (!isWeb && !outgoingOnly)
         const _OptionSwitchCell(
@@ -4111,7 +3923,6 @@ class _DisplayHwCodecCardState extends State<_DisplayHwCodecCard> {
           labelKey: 'Always use software rendering',
           optionKey: kOptionAllowAlwaysSoftwareRender,
           isServer: true,
-          tipKey: 'software_render_tip',
         ),
     ];
 
@@ -4474,7 +4285,6 @@ class _WaylandCardState extends State<WaylandCard> {
 
     return _SettingRow(
       title: translate('Clear Wayland screen selection'),
-      tipKey: 'clear_Wayland_screen_selection_tip',
       showTopBorder: showTopBorder,
       trailing: _CompactButton(
         label: translate('Clear'),
@@ -4520,7 +4330,6 @@ class _WaylandCardState extends State<WaylandCard> {
               )),
         _SettingRow(
           title: translate('Reset keyboard shortcuts permission'),
-          tipKey: 'clear-shortcuts-inhibitor-permission-tip',
           showTopBorder: showTopBorder,
           trailing: _CompactButton(
             label: translate('Clear'),
@@ -4553,7 +4362,6 @@ class _WaylandCardState extends State<WaylandCard> {
           if (showDrm)
             _SettingRow(
               title: translate('Use DRM screen capture'),
-              tipKey: 'drm-capture-tip',
               showTopBorder: false,
               enabled: !isOptionFixed(kOptionAllowDrmCapture),
               trailing: _CleanSwitch(
@@ -4636,54 +4444,59 @@ class _PrinterOutgoingCardState extends State<_PrinterOutgoingCard> {
     final isPrinterInstalled =
         bind.mainGetCommonSync(key: 'is-printer-installed') == 'true';
 
+    final isZh = translate('Printer').contains('打印') ||
+        bind.mainGetLocalOption(key: kCommConfKeyLang).startsWith('zh');
+
     final children = <Widget>[];
     if (!isSupportPrinterDriver) {
-      children.add(Text(
-        translate('printer-os-requirement-tip'),
-        style: const TextStyle(fontSize: 13),
+      children.add(Align(
+        alignment: Alignment.centerLeft,
+        child: _StatusPill(isOk: false, text: translate('Unsupported')),
       ));
     } else if (!installed) {
-      children.add(Text(
-        translate('printer-requires-installed-{$appName}-client-tip'),
-        style: const TextStyle(fontSize: 13),
+      children.add(Align(
+        alignment: Alignment.centerLeft,
+        child: _StatusPill(
+          isOk: false,
+          text: isZh ? '未安装' : 'Not installed',
+        ),
       ));
     } else if (!isPrinterInstalled) {
       children.add(Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (_failedMsg.isEmpty)
-            Text(
-              translate('printer-{$appName}-not-installed-tip'),
-              style: const TextStyle(fontSize: 13),
-            )
-          else
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              _StatusPill(
+                isOk: false,
+                text: isZh ? '未安装' : 'Not installed',
+              ),
+              _CompactButton(
+                label: translate('Install {$appName} Printer'),
+                primary: true,
+                onPressed: () {
+                  setState(() => _failedMsg = '');
+                  bind.mainSetCommon(key: 'install-printer', value: '');
+                },
+              ),
+            ],
+          ),
+          if (_failedMsg.isNotEmpty) ...[
+            const SizedBox(height: 8),
             Text(
               _failedMsg,
-              style: const TextStyle(fontSize: 13, color: Colors.red),
+              style: const TextStyle(fontSize: 12.5, color: Colors.red),
             ),
-          const SizedBox(height: 10),
-          _CompactButton(
-            label: translate('Install {$appName} Printer'),
-            primary: true,
-            onPressed: () {
-              setState(() => _failedMsg = '');
-              bind.mainSetCommon(key: 'install-printer', value: '');
-            },
-          ),
+          ],
         ],
       ));
     } else {
-      children.add(Row(
-        children: [
-          _StatusPill(isOk: true, text: translate('Ready')),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              translate('printer-{$appName}-ready-tip'),
-              style: const TextStyle(fontSize: 13),
-            ),
-          ),
-        ],
+      children.add(Align(
+        alignment: Alignment.centerLeft,
+        child: _StatusPill(isOk: true, text: translate('Ready')),
       ));
     }
 
@@ -5118,27 +4931,9 @@ void changeSocks5Proxy() async {
                   if (!isMobile)
                     ConstrainedBox(
                       constraints: const BoxConstraints(minWidth: 140),
-                      child: Align(
-                        alignment: Alignment.centerRight,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(translate('Server')).marginOnly(right: 4),
-                            Tooltip(
-                              waitDuration: Duration.zero,
-                              message: translate('default_proxy_tip'),
-                              child: Icon(
-                                Icons.help_outline_outlined,
-                                size: 16,
-                                color: Theme.of(context)
-                                    .textTheme
-                                    .titleLarge
-                                    ?.color
-                                    ?.withOpacity(0.5),
-                              ),
-                            ),
-                          ],
-                        ),
+                      child: Text(
+                        '${translate('Server')}:',
+                        textAlign: TextAlign.right,
                       ).marginOnly(right: 10),
                     ),
                   Expanded(
@@ -5146,9 +4941,6 @@ void changeSocks5Proxy() async {
                       decoration: InputDecoration(
                         errorText: proxyMsg.isNotEmpty ? proxyMsg : null,
                         labelText: isMobile ? translate('Server') : null,
-                        helperText:
-                            isMobile ? translate('default_proxy_tip') : null,
-                        helperMaxLines: isMobile ? 3 : null,
                       ),
                       controller: proxyController,
                       autofocus: true,

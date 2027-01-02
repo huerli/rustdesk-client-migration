@@ -235,13 +235,6 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                         fontWeight: FontWeight.bold,
                         color: p.title),
                     textAlign: TextAlign.center),
-                const SizedBox(height: 8),
-                Text(
-                    translate(
-                        'Choose a QR image from your gallery or allow camera access in system settings.'),
-                    textAlign: TextAlign.center,
-                    style:
-                        TextStyle(fontSize: 14, height: 1.55, color: p.label)),
               ]),
       );
     }

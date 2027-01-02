@@ -50,16 +50,12 @@ String _details(AndroidUpdateController u) {
       UpdateStage.downloading => u.total > 0
           ? '${_size(u.received)} / ${_size(u.total)}  ·  ${u.arch}'
           : translate('Getting package information…'),
-      UpdateStage.verifying => translate(
-          'Checking SHA-256, signing certificate and CPU architecture.'),
       UpdateStage.session => translate(
           'Finish remote sessions and stop screen sharing first. The verified APK is saved.'),
       UpdateStage.permission => translate(
           'In Android settings, allow installs from this source. Return here to confirm the update.'),
       UpdateStage.denied => translate(
           'Permission is still off. Allow this source in Android settings to continue.'),
-      UpdateStage.installing => translate(
-          'The package is rechecked before Android asks for confirmation.'),
       UpdateStage.installed =>
         translate('Restart the app to use the new version.'),
       UpdateStage.cancelled =>
@@ -195,10 +191,10 @@ class AndroidUpdateStatus extends StatelessWidget {
           if (permission) {
             return Text(translate(u.allowed ? 'Allowed' : 'Not allowed'));
           }
-          return Text(
-              u.stage == UpdateStage.idle
-                  ? translate('Manage Android app updates')
-                  : _headline(u),
+          if (u.stage == UpdateStage.idle) {
+            return const SizedBox.shrink();
+          }
+          return Text(_headline(u),
               style: TextStyle(
                   color: u.showBadge
                       ? ClientPalette.of(context).primaryFg

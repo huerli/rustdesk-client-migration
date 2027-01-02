@@ -24,8 +24,17 @@ class AccountDevices extends StatelessWidget {
         final username = gFFI.userModel.userName.value;
         if (username.isEmpty) {
           gFFI.peerTabModel.setCurrentTabCachedPeers([]);
-          return _emptyPanel(context, translate('Sign in to view devices'),
-              login: true);
+          return LayoutBuilder(
+            builder: (context, space) {
+              final hPad = space.maxWidth < 500 ? 12.0 : 16.0;
+              return Padding(
+                padding: EdgeInsets.fromLTRB(hPad, 0, hPad, 14),
+                child: _emptyPanel(
+                    context, translate('Sign in to view devices'),
+                    login: true),
+              );
+            },
+          );
         }
         if (!isInHomePage()) return const SizedBox.shrink();
         return _DeviceList(key: ValueKey(username));
@@ -176,42 +185,56 @@ class _DeviceListState extends State<_DeviceList> with WindowListener {
     gFFI.peerTabModel.setCurrentTabCachedPeers(devices);
     final busy = model.groupLoading.value;
     final uiType = peerCardUiType.value;
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      _toolbar(context, tags, selectedTag, online.length, busy),
-      const SizedBox(height: 10),
-      if (model.groupLoadError.isNotEmpty)
-        Text(model.groupLoadError.value,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(color: Theme.of(context).colorScheme.error)),
-      Expanded(
-          child: devices.isEmpty
-              ? _emptyPanel(
-                  context,
-                  translate(busy
-                      ? 'Loading devices...'
-                      : all.isEmpty
-                          ? 'No devices yet. Link this computer in your account settings.'
-                          : 'No matching devices'))
-              : SingleChildScrollView(
-                  controller: scroll,
-                  child: buildResponsivePeerCollection(
-                    peers: devices,
-                    uiType: uiType,
-                    cardBuilder: (Peer peer) => VisibilityDetector(
-                      key: ValueKey((this, peer.id)),
-                      onVisibilityChanged: (info) {
-                        if (!mounted) return;
-                        if (info.visibleFraction > 0) {
-                          visible.add(peer.id);
-                        } else {
-                          visible.remove(peer.id);
-                        }
-                      },
-                      child: AccountPeerCard(peer: peer as AccountPeer),
-                    ),
-                  ))),
-    ]);
+    return LayoutBuilder(builder: (context, space) {
+      final hPad = space.maxWidth < 500 ? 12.0 : 16.0;
+      final rightPad = hPad + 4.0;
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: hPad),
+          child: _toolbar(context, tags, selectedTag, online.length, busy),
+        ),
+        const SizedBox(height: 10),
+        if (model.groupLoadError.isNotEmpty)
+          Padding(
+            padding: EdgeInsets.fromLTRB(hPad, 0, hPad, 6),
+            child: Text(model.groupLoadError.value,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: Theme.of(context).colorScheme.error)),
+          ),
+        Expanded(
+            child: devices.isEmpty
+                ? Padding(
+                    padding: EdgeInsets.fromLTRB(hPad, 0, hPad, 14),
+                    child: _emptyPanel(
+                        context,
+                        translate(busy
+                            ? 'Loading devices...'
+                            : all.isEmpty
+                                ? 'No devices yet. Link this computer in your account settings.'
+                                : 'No matching devices')),
+                  )
+                : SingleChildScrollView(
+                    controller: scroll,
+                    padding: EdgeInsets.fromLTRB(hPad, 2, rightPad, 14),
+                    child: buildResponsivePeerCollection(
+                      peers: devices,
+                      uiType: uiType,
+                      cardBuilder: (Peer peer) => VisibilityDetector(
+                        key: ValueKey((this, peer.id)),
+                        onVisibilityChanged: (info) {
+                          if (!mounted) return;
+                          if (info.visibleFraction > 0) {
+                            visible.add(peer.id);
+                          } else {
+                            visible.remove(peer.id);
+                          }
+                        },
+                        child: AccountPeerCard(peer: peer as AccountPeer),
+                      ),
+                    ))),
+      ]);
+    });
   }
 
   Widget _toolbar(BuildContext context, List<String> tags, String selectedTag,
@@ -384,13 +407,6 @@ Widget _emptyPanel(BuildContext context, String message, {bool login = false}) {
           ),
         ),
         if (login) ...[
-          const SizedBox(height: 4),
-          Text(
-            translate(
-                'Sign in by QR code or password, or use a deployment code.'),
-            textAlign: TextAlign.center,
-            style: TextStyle(color: p.muted, fontSize: 12),
-          ),
           const SizedBox(height: 14),
           Wrap(
             spacing: 8,

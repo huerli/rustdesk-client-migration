@@ -244,8 +244,10 @@ class _ManagerState extends State<_Manager> {
             Row(
               children: [
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  child: Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       Text(
                         '一次性短码',
@@ -255,11 +257,7 @@ class _ManagerState extends State<_Manager> {
                           color: p.title,
                         ),
                       ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '15 分钟有效 · 仅限单台设备绑定一次',
-                        style: TextStyle(fontSize: 11.5, color: p.muted),
-                      ),
+                      const DesktopBadge(text: '15m', monospace: true),
                     ],
                   ),
                 ),
@@ -282,8 +280,10 @@ class _ManagerState extends State<_Manager> {
             Row(
               children: [
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  child: Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       Text(
                         '批量部署令牌',
@@ -293,11 +293,7 @@ class _ManagerState extends State<_Manager> {
                           color: p.title,
                         ),
                       ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '30 天有效 · 按台数限额批量绑定',
-                        style: TextStyle(fontSize: 11.5, color: p.muted),
-                      ),
+                      const DesktopBadge(text: '30d', monospace: true),
                     ],
                   ),
                 ),
@@ -380,11 +376,6 @@ class _ManagerState extends State<_Manager> {
                   ),
                 ],
               ),
-              const SizedBox(height: 4),
-              Text(
-                '可在目标设备登录窗切换「部署码 / Key 接入」输入 API 地址与凭证，或以管理员身份运行下方命令。',
-                style: TextStyle(fontSize: 11.5, color: p.body, height: 1.4),
-              ),
               const SizedBox(height: 10),
               if (showSelfHostedApi) ...[
                 DesktopCopyField(
@@ -431,7 +422,7 @@ class _ManagerState extends State<_Manager> {
               onSubmitted: (_) => _submitShare(),
               decoration: desktopInputDecoration(
                 context,
-                hintText: '输入要共享给的用户名（不含 @ 也可）',
+                hintText: '用户名',
                 prefixIcon: Icon(Icons.alternate_email_rounded,
                     size: 15, color: p.muted),
               ),
@@ -536,14 +527,6 @@ class _ManagerState extends State<_Manager> {
                     fontWeight: FontWeight.w600,
                     color: p.body,
                   ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  deploy
-                      ? '生成一次性短码或批量令牌后，记录将显示在这里'
-                      : '添加用户后，对方即可在账户设备列表中访问此设备',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 11.5, color: p.muted),
                 ),
               ],
             ),
@@ -725,16 +708,10 @@ class _ManagerState extends State<_Manager> {
         : widget.edit
             ? '修改别名与标签'
             : '共享设置';
-    final dialogSubtitle = deploy
-        ? '生成短码或批量令牌，将新设备接入当前账户'
-        : widget.edit
-            ? '自定义设备展示名称与分组标签'
-            : '向同服务器其他账户授予临时或长期访问权限';
 
     return DesktopDialogShell(
       icon: dialogIcon,
       title: dialogTitle,
-      subtitle: dialogSubtitle,
       badgeText: widget.peer == null ? null : formatID(widget.peer!.id),
       badgeMonospace: true,
       width: widget.edit ? 440 : 540,
@@ -774,10 +751,7 @@ class _ManagerState extends State<_Manager> {
               enabled: !busy,
               style: TextStyle(fontSize: 13, color: p.title),
               onSubmitted: (_) => _submitEdit(),
-              decoration: desktopInputDecoration(
-                context,
-                hintText: '留空则默认显示主机名',
-              ),
+              decoration: desktopInputDecoration(context),
             ).workaroundFreezeLinuxMint(),
             const SizedBox(height: 12),
             const DesktopFieldLabel('设备标签'),
@@ -788,14 +762,9 @@ class _ManagerState extends State<_Manager> {
               onSubmitted: (_) => _submitEdit(),
               decoration: desktopInputDecoration(
                 context,
-                hintText: '多个标签用逗号分隔，例如：办公, 机房',
+                hintText: '标签1, 标签2',
               ),
             ).workaroundFreezeLinuxMint(),
-            const SizedBox(height: 6),
-            Text(
-              '支持中英文逗号分隔，可在账户设备列表按标签快速筛选。',
-              style: TextStyle(fontSize: 11.5, color: p.muted),
-            ),
           ] else ...[
             if (deploy) ..._deployment(context) else ..._sharing(context),
             _buildRecordList(context),

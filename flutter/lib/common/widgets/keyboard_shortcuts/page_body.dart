@@ -223,7 +223,6 @@ class KeyboardShortcutsPageBodyState extends State<KeyboardShortcutsPageBody> {
   @override
   Widget build(BuildContext context) {
     final enabled = ShortcutModel.isEnabled();
-    final theme = Theme.of(context);
 
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -244,16 +243,8 @@ class KeyboardShortcutsPageBodyState extends State<KeyboardShortcutsPageBody> {
               'Pass-through to remote',
               (v) => _setPassThrough(v),
             ),
+          const SizedBox(height: 8),
         ],
-        const SizedBox(height: 8),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          child: Text(
-            translate('shortcut-page-description'),
-            style: TextStyle(color: theme.hintColor),
-          ),
-        ),
-        const SizedBox(height: 16),
         // Bindings list and configuration entry only show when shortcuts are
         // enabled — there is nothing to configure while the matcher is off.
         if (enabled)
@@ -269,8 +260,7 @@ class KeyboardShortcutsPageBodyState extends State<KeyboardShortcutsPageBody> {
   }
 
   Widget _toggleRow(
-      bool value, String labelKey, Future<void> Function(bool) onChanged,
-      {String? tooltipKey}) {
+      bool value, String labelKey, Future<void> Function(bool) onChanged) {
     return Row(
       children: [
         Checkbox(
@@ -288,7 +278,6 @@ class KeyboardShortcutsPageBodyState extends State<KeyboardShortcutsPageBody> {
             child: Text(translate(labelKey)),
           ),
         ),
-        if (tooltipKey != null) InfoTooltipIcon(tipKey: tooltipKey),
       ],
     );
   }

@@ -136,25 +136,14 @@ class _PortForwardPageState extends State<PortForwardPage>
                                     size: 22, color: p.primaryFg),
                                 const SizedBox(width: 12),
                                 Expanded(
-                                    child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                      Text(
-                                          translate(active
-                                              ? 'Listening ...'
-                                              : 'TCP tunneling'),
-                                          style: TextStyle(
-                                              fontSize: 14,
-                                              color: p.title,
-                                              fontWeight: FontWeight.w600)),
-                                      const SizedBox(height: 4),
-                                      Text(translate('not_close_tcp_tip'),
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                              fontSize: 12, color: p.muted)),
-                                    ])),
+                                    child: Text(
+                                        translate(active
+                                            ? 'Listening ...'
+                                            : 'TCP tunneling'),
+                                        style: TextStyle(
+                                            fontSize: 14,
+                                            color: p.title,
+                                            fontWeight: FontWeight.w600))),
                                 if (!widget.isRDP)
                                   Text(pfs.length.toString(),
                                       style: TextStyle(
